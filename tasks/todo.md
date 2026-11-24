@@ -15,10 +15,18 @@
 - [x] 10. Compact mobile overview and charts
 - [x] 11. Add observation search/filter/sticky ID (Chrome combined-filter/print test passed)
 - [x] 12. Enforce Edge checks before Windows packaging (implementation; Windows execution pending below)
-- [ ] Final Chrome suite, synthetic previews, publication and dependency checks
+- [x] Final Chrome suite, synthetic previews, publication and dependency checks
 - [ ] Windows build and missing-Edge failure verified on Windows
 - [ ] Chrome + VoiceOver manual verification
 
 ## Evidence
 
-Implementation in progress. Windows and assistive-technology checks must remain unchecked unless actually performed.
+Implementation complete; platform-specific verification remains pending above.
+
+- Source commit f29d343: **608 passed** with Chrome enabled, in 368.39 seconds.
+- Full suite includes the 10,000-case mixed and edge scenarios and PDF restoration.
+- Separate 5,000-case preview: all seven sections checked at 320/768/1024/1440px, no console errors or external requests; 14 data disclosures.
+- Package-ID column remained fixed while horizontally scrolling. Search/reason intersection, reset, and printing all rows passed Chrome checks.
+- Publication scan and dependency consistency passed. The completeness-guard mutation was detected by its regression tests; original source restored.
+- Synthetic preview and review screenshots are retained under the ignored outputs/audit-fixes directory.
+- No live tenant SSO, Windows executable, or Chrome + VoiceOver session was exercised. Windows build/missing-Edge verification and VoiceOver remain required before claiming those checks passed.
