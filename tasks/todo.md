@@ -1,0 +1,24 @@
+# Audit remediation checklist
+
+- [x] 1. Block unvalidated API exports (104 focused tests passed)
+- [ ] 2. Remove duplicate setup/CSP
+- [ ] 3. Strengthen keyboard focus
+- [ ] Checkpoint: data trust and small corrections
+- [ ] 4. Display Insufficient Data for unavailable metrics
+- [ ] 5. Replace step-median donut with bars
+- [ ] 6. Add categorical chart data alternatives
+- [ ] Checkpoint: metric presentation and categorical charts
+- [ ] 7. Add synchronized trend data alternatives
+- [ ] 8. Complete matrix alternatives
+- [ ] 9. Collapse mobile navigation
+- [ ] Checkpoint: alternatives and navigation
+- [ ] 10. Compact mobile overview and charts
+- [ ] 11. Add observation search/filter/sticky ID
+- [ ] 12. Enforce Edge checks before Windows packaging
+- [ ] Final Chrome suite, synthetic previews, publication and dependency checks
+- [ ] Windows build and missing-Edge failure verified on Windows
+- [ ] Chrome + VoiceOver manual verification
+
+## Evidence
+
+Implementation in progress. Windows and assistive-technology checks must remain unchecked unless actually performed.

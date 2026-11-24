@@ -10,6 +10,7 @@ from typing import Iterable
 import pandas as pd
 
 from .analytics import build_analytics
+from .api_client import PaginationIntegrityError
 from .config import DashboardConfig
 from .dashboard_html import render_dashboard
 from .excel_export import export_workbook
@@ -120,6 +121,8 @@ def generate_dashboard(config: DashboardConfig, records, fetch_meta, *, source="
 
 def _generate_dashboard(config, records, fetch_meta, *, source, generated_at):
     """Generate files only from an already-completed fetch, with no authentication."""
+    if source == "api" and fetch_meta.get("pagination_validated") is not True:
+        raise PaginationIntegrityError("The API did not confirm a complete result. No dashboard files were created.")
     if config.api_token is not None or any(k.casefold() in ("authorization", "cookie") for k in config.headers):
         raise ValueError("Dashboard generation requires credential-free configuration")
     generated_at = generated_at if generated_at is not None else pd.Timestamp.now(tz="UTC")

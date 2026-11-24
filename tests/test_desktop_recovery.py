@@ -171,6 +171,20 @@ def complete(harness):
     harness.root.tick()
 
 
+def test_unvalidated_result_explains_completeness_failure(monkeypatch, harness):
+    from workflow_dashboard.api_client import PaginationIntegrityError
+    def fail(*args, **kwargs):
+        raise PaginationIntegrityError('private source details')
+    monkeypatch.setattr(desktop, 'fetch_and_generate', fail)
+    harness.selections.append(str(harness.chosen))
+    harness.app.generate()
+    complete(harness)
+    assert harness.app.state == DesktopState.ERROR
+    assert 'complete result' in harness.app.status.get()
+    assert 'private source' not in harness.app.status.get()
+    assert not harness.app.config.history_db_path.exists()
+
+
 def test_no_picker_and_dialog_cancellation_restores_previous_screen(harness):
     app = harness.app
     assert not any("values" in widget.options for widget in harness.widgets)

@@ -353,6 +353,7 @@ class DesktopApp:
                 self.events.put((run_id, 'error', 'A dashboard operation failed. Use Send Error Logs to copy technical diagnostics.'))
 
     def _work(self, run_id, selection, cancel, rendering):
+        from .api_client import PaginationIntegrityError
         from .browser_auth import BrowserAuthError
         from .normalization import WorkflowPopulationError
 
@@ -399,6 +400,8 @@ class DesktopApp:
                 cancel=cancel, progress=progress,
             )
             send("done", result)
+        except PaginationIntegrityError:
+            send("error", "The API did not confirm a complete result. No dashboard files were created. Contact the dashboard administrator.")
         except WorkflowPopulationError:
             emit('generation.workflow.failed')
             send("error", "The transcript evaluation workflow is unavailable. Check your eTrieve access "

@@ -41,7 +41,8 @@ python -m workflow_dashboard run --source api
 
 `inspect` checks one page and prints field names and counts without record values
 or writing files. `run` fetches all pages and validates completeness before
-creating outputs. Existing bearer-token integrations can explicitly use
+creating outputs. Live generation requires a validated total; unvalidated results
+are rejected without changing reports or history. Existing bearer-token integrations can explicitly use
 `--auth env`; only that mode loads saved credentials.
 
 For larger fictional datasets and multi-year history, see
