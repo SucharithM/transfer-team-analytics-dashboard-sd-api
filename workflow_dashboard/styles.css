@@ -25,7 +25,7 @@
   --dialog-backdrop: rgba(23, 32, 51, 0.45);
   --help-border: #b9cdf7;
   --help-hover: #dce8ff;
-  --focus-ring: rgba(37, 99, 235, 0.28);
+  --focus-ring: var(--primary);
   --tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
   --selected-border: #9cb9f2;
   --table-heading: #34435a;

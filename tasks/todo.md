@@ -1,9 +1,9 @@
 # Audit remediation checklist
 
 - [x] 1. Block unvalidated API exports (104 focused tests passed)
-- [ ] 2. Remove duplicate setup/CSP
-- [ ] 3. Strengthen keyboard focus
-- [ ] Checkpoint: data trust and small corrections
+- [x] 2. Remove duplicate setup/CSP
+- [x] 3. Strengthen keyboard focus
+- [x] Checkpoint: data trust and small corrections (104 generation/recovery checks; 10 focused Chrome checks)
 - [ ] 4. Display Insufficient Data for unavailable metrics
 - [ ] 5. Replace step-median donut with bars
 - [ ] 6. Add categorical chart data alternatives
