@@ -2103,23 +2103,6 @@ def render_dashboard(
         ),
         quote=True,
     )
-    matrix_card = _age_idle_action_matrix_card(
-        divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
-    )
-    print_script = export_script(_json_for_script)
-    # Hash known script fragments before any report tables are rendered.
-    policy = html.escape(
-        _content_security_policy(
-            "".join(divs.values())
-            + matrix_card
-            + TOOLTIP_SCRIPT
-            + NAVIGATION_SCRIPT
-            + CATEGORY_SCRIPT
-            + TREND_SCRIPT
-            + print_script
-        ),
-        quote=True,
-    )
     shown_exceptions = len(analytics.exceptions)
     page_copy = content.PAGE
     sections = content.SECTION_CONTENT
@@ -2169,7 +2152,6 @@ def render_dashboard(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="{policy}">
   <meta http-equiv="Content-Security-Policy" content="{policy}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(analytics.dashboard_title)}</title>

@@ -112,7 +112,9 @@ def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
                 self.in_script = False
 
     report = ReportParser()
-    report.feed(_report(tmp_path / "report.html").read_text(encoding="utf-8"))
+    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+    assert markup.count('http-equiv="Content-Security-Policy"') == 1
+    report.feed(markup)
     directives = {
         parts[0]: parts[1:]
         for directive in report.policy.split(";")
