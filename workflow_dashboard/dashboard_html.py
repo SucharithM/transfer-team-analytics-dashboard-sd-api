@@ -1313,6 +1313,7 @@ TREND_SCRIPT = """
       plot.dataset.pdfReady = 'true';
       document.dispatchEvent(new Event('dashboard-chart-ready'));
       pending.delete(update);
+      document.dispatchEvent(new CustomEvent('dashboard-chart-data-change', {detail: plot.id}));
     });
     pending.add(update);
   });
@@ -1418,6 +1419,7 @@ def _plot_divs(
         **figures,
     }
     divs: dict[str, str] = {}
+    data_history = _latest_daily_history(history)
     include_plotlyjs: bool | str = True
     for key, fig in figures.items():
         controls = ""
@@ -1464,7 +1466,7 @@ def _plot_divs(
         if key in TREND_KEYS:
             divs[key] = controls + '<div class="trend-plot">' + divs[key] + '</div>'
         title = 'Open cases by workflow step' if key == 'overview_steps' else chart_content.get(key, chart_content['recent_closures']).title
-        divs[key] += chart_data(key, title, analytics)
+        divs[key] += chart_data(key, title, analytics, data_history, fig)
         include_plotlyjs = False
     return divs
 

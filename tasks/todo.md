@@ -8,8 +8,8 @@
 - [x] 5. Replace step-median donut with bars
 - [x] 6. Add categorical chart data alternatives
 - [x] Checkpoint: metric presentation and categorical charts (focused unit and Chrome checks passed)
-- [ ] 7. Add synchronized trend data alternatives
-- [ ] 8. Complete matrix alternatives
+- [x] 7. Add synchronized trend data alternatives
+- [x] 8. Complete matrix alternatives (20 unit checks; 17 Chrome accessibility/year checks passed)
 - [ ] 9. Collapse mobile navigation
 - [ ] Checkpoint: alternatives and navigation
 - [ ] 10. Compact mobile overview and charts

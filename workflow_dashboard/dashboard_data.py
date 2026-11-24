@@ -5,6 +5,7 @@ import pandas as pd
 
 from .dashboard_content import COMMON
 from .number_format import format_one_decimal
+from .time_utils import dashboard_timestamp
 
 
 def data_disclosure(plot_id, title, headers, rows):
@@ -24,7 +25,7 @@ def data_disclosure(plot_id, title, headers, rows):
             + table + '</div></details>')
 
 
-def chart_data(key, title, analytics):
+def chart_data(key, title, analytics, history=None, fig=None):
     categorical = {
         'overview_steps': ('in_the_works_by_step', 'step_name', 'Workflow step'),
         'in_the_works_by_step': ('in_the_works_by_step', 'step_name', 'Workflow step'),
@@ -45,6 +46,46 @@ def chart_data(key, title, analytics):
                   f"{int(row['age_valid_count'])}/{int(row['age_total_count'])} valid"], '', str(row['step_name']))
                 for _, row in table.iterrows()]
         headers = ['Workflow step', 'Median case-open age', 'Coverage']
+    elif key == 'closed_by_month':
+        rows = [([row['closed_month_label'], f"{int(row['closed_count']):,}",
+                  format_one_decimal(row['median_completion_days'], suffix=' days', missing=COMMON.insufficient_data),
+                  f"{int(row['completion_valid_count'])}/{int(row['completion_total_count'])} valid"],
+                  str(row['closed_month'])[:4], '') for _, row in analytics.chart_tables[key].iterrows()]
+        headers = ['Estimated completion month', 'Completed cases', 'Median completion time', 'Coverage']
+    elif key == 'daily_closures':
+        rows = [([pd.Timestamp(row['closed_date']).strftime('%Y-%m-%d'), f"{int(row['closed_count']):,}",
+                  format_one_decimal(row['rolling_7_day_avg'], missing=COMMON.insufficient_data)],
+                  str(pd.Timestamp(row['closed_date']).year), '') for _, row in analytics.chart_tables[key].iterrows()]
+        headers = ['Estimated completion date', 'Completed cases', '7-day average']
+    elif key in ('recent_closures', 'overview_completions'):
+        rows = [([pd.Timestamp(date).strftime('%Y-%m-%d'), f'{int(value):,}'], '', '')
+                for date, value in zip(fig.data[0].x, fig.data[0].y)] if fig.data else []
+        headers = ['Date', 'Completed cases']
+    elif key in ('backlog_trend', 'age_trend'):
+        column = 'backlog_count' if key == 'backlog_trend' else 'median_age_days'
+        headers = ['Date', 'Backlog cases' if key == 'backlog_trend' else 'Median case-open age']
+        has_coverage = key == 'age_trend' and {'age_valid_count', 'age_total_count'}.issubset(history.columns)
+        if has_coverage:
+            headers.append('Coverage')
+        rows = []
+        for _, row in history.iterrows():
+            date = dashboard_timestamp(row['generated_at'])
+            value = row.get(column)
+            display = (format_one_decimal(value, suffix=' days', missing=COMMON.insufficient_data)
+                       if key == 'age_trend' else (COMMON.insufficient_data if pd.isna(value) else f'{int(value):,}'))
+            cells = [date.strftime('%Y-%m-%d'), display]
+            if has_coverage:
+                cells.append(f"{int(row['age_valid_count'])}/{int(row['age_total_count'])} valid")
+            rows.append((cells, str(date.year), ''))
+    elif key == 'workflow_aging_matrix':
+        rows = [([row['step_name'], row['aging_band'], f"{int(row['count']):,}",
+                  f"{int(row['step_total']):,}", f"{int(row['excluded_age_count']):,}"], '', '')
+                for _, row in analytics.chart_tables[key].iterrows()]
+        headers = ['Workflow step', 'Aging band', 'Open cases', 'Step total', 'Excluded age']
+    elif key == 'submitted_by_date_activity':
+        rows = [([str(row['submitted_date']), row['owner'], f"{int(row['count']):,}"], '', '')
+                for _, row in analytics.chart_tables[key].iterrows()]
+        headers = ['Submission date', 'Submitter', 'Cases']
     else:
         return ''
     return data_disclosure('plot-' + key.replace('_', '-'), title, headers, rows)
