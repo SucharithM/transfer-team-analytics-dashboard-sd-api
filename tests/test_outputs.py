@@ -196,7 +196,7 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     assert "Steps with older cases appear first" in html_text
     assert "valid/total sample used for its median age" not in html_text
     assert "<th>Package ID</th>" in html_text
-    assert "<td>missing-date</td>" in html_text
+    assert '<td data-field="record_id">missing-date</td>' in html_text
     assert "<th>Record Id</th>" not in html_text
     assert "grid-template-columns: repeat(7, minmax(0, 1fr))" in html_text
     assert html_text.index("Cases Completed Today") < html_text.index(
@@ -257,15 +257,15 @@ def test_case_observations_retain_package_labels_and_all_rows_in_age_order() -> 
     exceptions.loc[0, "item_label"] = package_label
     table_html = _table_html(exceptions)
 
-    assert f"<td>{package_label}</td>" in table_html
-    assert table_html.index("<td>case-101</td>") < table_html.index("<td>case-100</td>")
-    assert "<td>case-2</td>" in table_html
-    assert "<td>case-1</td>" in table_html
-    assert "<td>case-0</td>" in table_html
-    assert "<td>missing-age</td>" in table_html
-    assert table_html.count("<tr>") == len(exceptions) + 1
-    assert table_html.index("<td>case-0</td>") < table_html.index(
-        "<td>missing-age</td>"
+    assert f'<td data-field="item_label">{package_label}</td>' in table_html
+    assert table_html.index('>case-101</td>') < table_html.index('>case-100</td>')
+    assert '>case-2</td>' in table_html
+    assert '>case-1</td>' in table_html
+    assert '>case-0</td>' in table_html
+    assert '>missing-age</td>' in table_html
+    assert table_html.count('<tr data-package-id=') == len(exceptions)
+    assert table_html.index('>case-0</td>') < table_html.index(
+        '>missing-age</td>'
     )
 
 

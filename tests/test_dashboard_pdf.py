@@ -200,6 +200,26 @@ def _open(page, path):
     page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
 
 
+def _open_navigation(page):
+    toggle = page.locator('#toggle-report-navigation')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
+        toggle.click()
+
+
+def _select_tab(page, target):
+    page.wait_for_function("() => document.getElementById('toggle-report-navigation').hidden === !matchMedia('(max-width: 900px)').matches")
+    link = page.locator('#tab-' + target)
+    if not link.is_visible():
+        _open_navigation(page)
+    link.click()
+
+
+def _show_metrics(page):
+    toggle = page.locator('#toggle-supporting-metrics')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
+        toggle.click()
+
+
 def test_report_omits_cloud_sharing_button(page, tmp_path):
     _open(page, _report(tmp_path / "report.html"))
     assert page.locator(".modebar-btn").count() > 0
@@ -207,6 +227,7 @@ def test_report_omits_cloud_sharing_button(page, tmp_path):
 
 
 def _prepare(page):
+    _open_navigation(page)
     before = page.evaluate("window.printCalls")
     page.locator("#save-pdf").click()
     page.wait_for_function("count => window.printCalls === count", arg=before + 1)
@@ -231,6 +252,7 @@ def _prepare(page):
 def test_header_layout_and_tooltip(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 1000})
     _open(page, _report(tmp_path / "report.html"))
+    _open_navigation(page)
     button = page.get_by_role("button", name=PAGE.save_pdf)
     hint = page.locator("#pdf-export-hint")
     expect(hint).to_be_hidden()
@@ -330,6 +352,7 @@ def test_touch_action_target(browser, tmp_path):
     ) as context:
         touch_page = context.new_page()
         _open(touch_page, _report(tmp_path / "touch-report.html"))
+        _open_navigation(touch_page)
         assert touch_page.locator("#save-pdf").bounding_box()["height"] >= 44
 
 
@@ -338,7 +361,7 @@ def test_offline_pdf_layout_and_restore(page, tmp_path, scenario):
     artifact_dir = Path(os.environ.get("DASHBOARD_PDF_ARTIFACT_DIR", str(tmp_path)))
     artifact_dir.mkdir(parents=True, exist_ok=True)
     _open(page, _report(artifact_dir / f"{scenario}.html", scenario))
-    page.locator("#tab-risk-panel").click()
+    _select_tab(page, "risk-panel")
     if scenario != "empty":
         page.locator("[data-action-bucket]:not([disabled])").first.click()
         selected = page.locator("#age-idle-action-rows").inner_text()

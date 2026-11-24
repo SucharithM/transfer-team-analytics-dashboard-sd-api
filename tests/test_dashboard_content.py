@@ -204,8 +204,8 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert '&lt;Unknown &amp; &quot;pending&quot;&gt;' in markup
     assert '&lt;Workflow &amp; &quot;review&quot;&gt;' in markup
     assert '<Unknown' not in markup and '<Workflow' not in markup
-    assert markup.count('<tr><td></td><td></td></tr>') == 4
-    assert markup.count('<tr>') == len(statuses) + 1
+    assert markup.count('<td data-field="step_name"></td><td data-field="status"></td>') == 4
+    assert markup.count('<tr data-package-id=') == len(statuses)
     assert 'style=' not in markup
     assert '<col data-field="step_name">' in markup
     assert '<col data-field="status">' in markup

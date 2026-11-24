@@ -1010,7 +1010,11 @@ button.trend-year-chip { cursor: pointer; }
 }
 @media (max-width: 520px) {
   .dashboard-shell { padding: 14px 12px 30px; }
-  .dashboard-tabs .kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-tabs .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi { padding: 12px; }
+  .kpi strong { font-size: 26px; }
+  .kpi-label { font-size: var(--font-size-md); }
+  .kpi strong[data-unavailable] { font-size: var(--font-size-heading); }
   .overview-action { gap: 12px; padding-right: 12px; }
   .action-key { display: none; }
   .chart-container, .table-container { padding: 16px 10px; }
@@ -1064,6 +1068,8 @@ button.trend-year-chip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .pdf-spinner { animation: none; } }
 @page { size: letter landscape; margin: 10mm; }
 @media print {
+  #toggle-report-navigation, #toggle-supporting-metrics { display: none !important; }
+  .supporting-metrics[hidden] { display: contents !important; }
   .chart-data { display: none !important; }
   .university-masthead { position: static; height: auto; padding: 4mm 0; }
   .tabs-ready .print-credit { display: block; }
@@ -1214,3 +1220,38 @@ button.trend-year-chip { cursor: pointer; }
 }
 .action-drilldown-clear svg { width: 14px; height: 14px; }
 .pdf-printer-icon { width: 16px; height: 16px; stroke-width: 1.7; }
+
+.supporting-metrics { display: contents; }
+.observation-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 16px; }
+.observation-controls[hidden], #observation-no-matches[hidden], .print-table-summary { display: none; }
+.observation-controls label { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-md); color: var(--text); min-width: 0; }
+.observation-filter { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.observation-controls input, .observation-controls select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px; min-height: 44px; padding: 8px; max-width: 100%; }
+.observation-controls input:focus-visible, .observation-controls select:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.observation-table tbody tr[hidden] { display: none; }
+.observation-table [data-field="record_id"]:is(th, td) { position: sticky; left: 0; z-index: 2; background: var(--surface); }
+.observation-table th[data-field="record_id"] { top: 0; z-index: 3; background: var(--surface-muted); }
+.guide-button[hidden] { display: none; }
+.supporting-metrics[hidden], .sidebar-utilities[hidden], .tabs-ready [data-tab-list="sections"][hidden] { display: none; }
+#toggle-supporting-metrics { grid-column: 1 / -1; }
+.scrollable-chart { overflow-x: auto; }
+.scrollable-chart:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+@media (max-width: 900px) {
+  .tabs-ready .dashboard-sidebar { gap: 8px; padding: 8px; }
+  .dashboard-tabs .kpi-grid { grid-auto-rows: auto; }
+  .tabs-ready [data-tab-list="sections"] { display: flex; }
+  #toggle-report-navigation { justify-content: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 520px) {
+  .scrollable-chart .js-plotly-plot { min-width: 480px; max-width: none; }
+  .scrollable-chart::after { content: "Scroll horizontally to view chart →"; display: block; font-size: var(--font-size-sm); color: var(--muted); padding-top: 4px; }
+}
+@media print {
+  .scrollable-chart { overflow: visible; }
+  .scrollable-chart .js-plotly-plot { min-width: 0; }
+  .scrollable-chart::after { display: none; }
+  .observation-controls, #observation-no-matches, #problem-rows-table .table-summary { display: none !important; }
+  .print-table-summary { display: inline; }
+  .observation-table tbody tr[hidden] { display: table-row !important; }
+  .observation-table [data-field="record_id"]:is(th, td) { position: static; }
+}

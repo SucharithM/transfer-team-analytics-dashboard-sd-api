@@ -20,6 +20,8 @@ from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
+from .dashboard_responsive import RESPONSIVE_SCRIPT
+from .dashboard_observations import OBSERVATION_SCRIPT, observation_controls
 from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
@@ -448,9 +450,10 @@ def _line_chart(
     history = _latest_daily_history(history)
     if history.empty:
         return _empty_figure(title)
+    empty_message = None
     if history[metric].isna().all():
         total = history.get(coverage_columns[1], pd.Series(dtype=float)).sum() if coverage_columns else 0
-        return _empty_figure(title, message=content.COMMON.insufficient_data if total else None)
+        empty_message = content.COMMON.insufficient_data if total else content.COMMON.empty_figure
     local_run_times = dashboard_time_series(history["generated_at"])
     run_time_labels = local_run_times.dt.strftime("%Y-%m-%d %I:%M %p %Z")
     customdata = run_time_labels
@@ -493,6 +496,9 @@ def _line_chart(
         )
     )
     _base_layout(fig, title, height=theme.number("chart-height-line"))
+    if empty_message:
+        fig.update_layout(meta={'empty_message': empty_message})
+        fig.add_annotation(text=empty_message, x=.5, y=.5, xref='paper', yref='paper', showarrow=False, font=dict(color=MUTED))
     fig.update_layout(margin=theme.margin("chart-margin-line"))
     fig.update_xaxes(
         title=content.CHART_LABELS.date,
@@ -1235,6 +1241,11 @@ def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
                         and len(values) == len(original.x)):
                     setattr(trace, field, [values[i] for i in indices])
         view.update_xaxes(autorange=True, range=None)
+        if key == 'age_trend':
+            view.update_layout(annotations=[])
+            if all(pd.isna(value) for value in view.data[0].y):
+                view.add_annotation(text=(fig.layout.meta or {}).get('empty_message', content.COMMON.insufficient_data), x=.5, y=.5,
+                    xref='paper', yref='paper', showarrow=False, font=dict(color=MUTED))
         if key == "closed_by_month":
             pairs = [
                 (date, label)
@@ -1443,6 +1454,8 @@ def _plot_divs(
                 "modeBarButtonsToRemove": ["lasso2d", "select2d", "sendChartToCloud"],
             },
         )
+        if key in TREND_KEYS or key in {'overview_steps', 'overview_completions', 'status_mix', 'submitted_by_workload', 'aging_by_step'}:
+            divs[key] = '<div class="scrollable-chart" tabindex="0" role="region" aria-label="Chart; scroll horizontally on narrow screens">' + divs[key] + '</div>'
         if (
             key in {"in_the_works_by_step", "owner_workload"}
             and fig.data
@@ -1558,7 +1571,7 @@ def _kpi_html(analytics: AnalyticsBundle) -> str:
             <span class="kpi-label">{html.escape(kpi.label)}</span>
             {_help_control(kpi.label, kpi.help_text, help_id=f"kpi-help-{index}")}
           </div>
-          <strong>{html.escape(kpi.value)}</strong>
+          <strong{' data-unavailable="true"' if kpi.value == content.COMMON.insufficient_data else ''}>{html.escape(kpi.value)}</strong>
           {warning_caption}
           {view_list}
         </div>
@@ -1575,7 +1588,9 @@ def _kpi_html(analytics: AnalyticsBundle) -> str:
         "in_the_works", "backlog", "cases_closed_today", "notable_observations"))
     supporting = "".join(cards[key] for key in (
         "total_records", "total_cases_closed", "typical_wait_time", "typical_idle_time"))
-    return f'<div class="kpi-grid">{primary}{supporting}</div>'
+    return (f'<div class="kpi-grid">{primary}'
+            '<button type="button" id="toggle-supporting-metrics" class="guide-button" aria-controls="supporting-metrics" aria-expanded="true" hidden>More metrics</button>'
+            f'<div id="supporting-metrics" class="supporting-metrics">{supporting}</div></div>')
 
 
 def _overview_actions_html(analytics: AnalyticsBundle) -> str:
@@ -2054,10 +2069,12 @@ def _table_html(exceptions: pd.DataFrame) -> str:
     rows = []
     for _, row in table.iterrows():
         cells = "".join(
-            f"<td>{_observation_cell(column, value)}</td>"
+            f'<td data-field="{column}">{_observation_cell(column, value)}</td>'
             for column, value in row.items()
         )
-        rows.append(f"<tr>{cells}</tr>")
+        package_id = html.escape(str(row.get('record_id', '')), quote=True)
+        reasons = html.escape(json.dumps(str(row.get('exception_reasons', '')).split('; ')), quote=True)
+        rows.append(f'<tr data-package-id="{package_id}" data-reasons="{reasons}">{cells}</tr>')
     colgroup = "".join(f'<col data-field="{column}">' for column in table.columns)
     return (
         '<table class="data-table observation-table">'
@@ -2118,6 +2135,8 @@ def render_dashboard(
             + CATEGORY_SCRIPT
             + TREND_SCRIPT
             + DATA_SCRIPT
+            + RESPONSIVE_SCRIPT
+            + OBSERVATION_SCRIPT
             + print_script
         ),
         quote=True,
@@ -2186,8 +2205,9 @@ def render_dashboard(
   <main class="dashboard-shell">
     <div class="dashboard-tabs" id="dashboard-tabs">
     <aside class="dashboard-sidebar" aria-label="Report navigation">
+      <button type="button" id="toggle-report-navigation" class="guide-button" aria-controls="sections-tabs report-utilities" aria-expanded="true" hidden>Sections: <span id="current-report-section">Dashboard Overview</span></button>
       {main_tabs}
-      <div class="sidebar-utilities">
+      <div class="sidebar-utilities" id="report-utilities">
         <div class="pdf-export">
           <p class="pdf-export-status" id="pdf-export-status" role="status" aria-live="polite"></p>
           <div class="pdf-export-control">
@@ -2328,9 +2348,11 @@ def render_dashboard(
             {_help_control(observation_copy.title, observation_copy.help_text, help_id="problem-rows-table-help")}
           </div>
         </div>
-        <div class="table-scroll">{_table_html(analytics.exceptions)}</div>
+        {observation_controls(analytics.exceptions)}
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Case observations; scroll to view all columns">{_table_html(analytics.exceptions)}</div>
         <div class="table-card-footer">
-          <span class="table-summary">{html.escape(table_summary)}</span>
+          <span class="table-summary" role="status" aria-live="polite">{html.escape(table_summary)}</span>
+          <span class="print-table-summary">{html.escape(table_summary)}</span>
         </div>
       </div>
     </section>
@@ -2345,6 +2367,8 @@ def render_dashboard(
   {CATEGORY_SCRIPT}
   {TREND_SCRIPT}
   {DATA_SCRIPT}
+  {RESPONSIVE_SCRIPT}
+  {OBSERVATION_SCRIPT}
   {print_script}
 </body>
 </html>

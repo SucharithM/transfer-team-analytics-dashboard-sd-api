@@ -11,7 +11,7 @@ def tab_bar(group: str, label: str, tabs: tuple[tuple[str, str], ...]) -> str:
         for target, title in tabs
     )
     return (
-        f'<div class="dashboard-tabbar" data-tab-list="{html.escape(group)}" '
+        f'<div id="{html.escape(group)}-tabs" class="dashboard-tabbar" data-tab-list="{html.escape(group)}" '
         f'aria-label="{html.escape(label)}">{links}</div>'
     )
 

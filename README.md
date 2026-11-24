@@ -111,6 +111,14 @@ while scrolling on desktop. Its bottom shows the
 Print / PDF, a Process guide button, the developer credit, and the generation time.
 The guide includes the full report introduction and is available from every
 section; close it with Close or Escape.
+On smaller screens, open **Sections** to choose a report view or access the
+utilities. The overview shows four primary metrics; **More metrics** reveals the
+supporting four. **View data** below charts exposes their values as accessible
+tables; trend tables follow their chart's year selection. The risk chart's action
+groups provide its case-level alternative without student names.
+Search Observations by Package ID and combine it with an observation-reason
+filter. **Clear filters** restores the full list. The Package ID stays visible
+while scrolling horizontally.
 Use Up/Down in the sidebar, Left/Right in horizontal tabs, and Enter or Space to select.
 Hover, focus, or tap for help; Escape or an outside tap dismisses it.
 
@@ -122,6 +130,8 @@ Letter landscape with 10 mm margins. Turn off browser headers and footers to
 omit the local file URL.
 
 Printing includes all sections, all case observations, and any open drilldown.
+Screen observation filters do not limit printing. Chart-data disclosures are
+omitted from print; charts and all eight overview metrics are included.
 Year-filtered charts use their selected periods. Saving or cancelling preserves
 the interactive report's selections. Normal generation does not create a PDF.
 

@@ -1,6 +1,6 @@
 """Data alternatives and keyboard visibility for offline reports."""
+from .test_dashboard_pdf import _select_tab
 from workflow_dashboard import theme
-import pandas as pd
 from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
 
 
@@ -50,7 +50,7 @@ def test_categorical_data_matches_the_chart(page, tmp_path):
 def test_trend_data_tracks_year_selection(page, tmp_path):
     from .test_trend_years import _report as trend_report
     _open(page, trend_report(tmp_path / 'years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     disclosure = page.locator('[data-chart-data="plot-daily-closures"]')
     disclosure.locator('summary').click()
     assert disclosure.locator('tbody tr:visible').count() == 5

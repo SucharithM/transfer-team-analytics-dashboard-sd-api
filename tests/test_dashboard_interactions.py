@@ -1,4 +1,5 @@
 """Regression checks for clipped help and involuntary tab scrolling."""
+from .test_dashboard_pdf import _select_tab, _open_navigation, _show_metrics
 
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp
     _open(page, _report(tmp_path / 'scrollbar.html'))
     for section, scrolling in [('staff-panel', False), ('trends-panel', True),
                                ('staff-panel', False)]:
-        page.locator('#tab-' + section).click()
+        _select_tab(page, '' + section)
         _settled(page)
         assert page.evaluate('document.documentElement.scrollHeight > innerHeight') == scrolling
         if scrolling:
@@ -47,6 +48,7 @@ def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp
 def test_process_guide_modal_is_available_from_every_section(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 700 if width == 390 else 900})
     _open(page, _report(tmp_path / "report.html"))
+    _open_navigation(page)
     trigger = page.get_by_role('button', name='Process guide', exact=True)
     guide = page.get_by_role('dialog', name='Transcript Evaluation Workflow Legend')
     assert page.locator('#overview-panel dialog').count() == 0
@@ -54,8 +56,9 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
     for tab in ('overview-panel', 'operations-panel', 'aging-panel', 'risk-panel',
                 'evaluation-types-panel', 'trends-panel', 'staff-panel',
                 'staff-date-panel', 'exceptions-panel'):
-        page.locator('#tab-' + tab).click()
+        _select_tab(page, '' + tab)
         _settled(page)
+        _open_navigation(page)
         trigger.scroll_into_view_if_needed()
         before = page.evaluate('({hash: location.hash, y: scrollY})')
         height = page.locator('#' + tab).bounding_box()['height']
@@ -100,7 +103,7 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
     expect(timestamp).to_have_text(page.locator('.generated-at').inner_text())
     assert timestamp.evaluate('p => parseFloat(getComputedStyle(p).fontSize)') <= 12
     for section in ('overview-panel', 'trends-panel', 'overview-panel'):
-        page.locator('#tab-' + section).click()
+        _select_tab(page, '' + section)
         _settled(page)
         page.evaluate("window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
         bounds = sidebar.bounding_box()
@@ -130,8 +133,8 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
 
 def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
     _open(page, _report(tmp_path / 'report.html'))
-    page.locator('#tab-staff-panel').click()
-    page.locator('#tab-staff-date-panel').click()
+    _select_tab(page, 'staff-panel')
+    _select_tab(page, 'staff-date-panel')
     _settled(page)
     page.locator('#show-workflow-guide').click()
     expect(page.locator('#workflow-guide')).to_be_visible()
@@ -166,6 +169,7 @@ def _assert_framed(page, tip):
 def test_kpi_tooltips_fit_edges_and_overlay_the_tabs(page, tmp_path, width, height):
     page.set_viewport_size({"width": width, "height": height})
     _open(page, _report(tmp_path / "report.html"))
+    _show_metrics(page)
     for trigger in page.locator(".kpi .info-button").all():
         trigger.scroll_into_view_if_needed()
         trigger.focus()
@@ -215,7 +219,7 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
       const trigger = document.querySelector('.kpi .info-button');
       return Math.abs(document.getElementById(id).getBoundingClientRect().top - trigger.getBoundingClientRect().bottom - 8) < 1;
     }""", arg=tip.get_attribute("id"))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     expect(tip).to_be_hidden()
 
 
@@ -223,10 +227,10 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
 def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 700})
     _open(page, _report(tmp_path / "report.html"))
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     for tab in ("case-metrics-panel", "aging-panel", "risk-panel", "evaluation-types-panel",
                 "trends-panel", "staff-panel", "staff-date-panel", "exceptions-panel"):
-        page.locator("#tab-" + tab).click()
+        _select_tab(page, tab)
         _settled(page)
         for trigger in page.locator("#" + tab + " .info-button:visible").all():
             trigger.scroll_into_view_if_needed()
@@ -243,6 +247,7 @@ def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, widt
     assert tip.evaluate("tip => getComputedStyle(tip).overflowY") == "auto"
     tip.evaluate("tip => tip.scrollTop = tip.scrollHeight")
     page.wait_for_function("""id => document.getElementById(id).scrollTop > 0""", arg=tip.get_attribute("id"))
+    _open_navigation(page)
     page.locator("#tab-operations-panel").focus()
     page.keyboard.press("Enter")
     expect(tip).to_be_hidden()
@@ -292,16 +297,19 @@ def test_normal_tab_switches_do_not_move_the_page(page, tmp_path, width):
         if before["y"] <= final_max:
             assert max(abs(sample["top"] - before["top"]) for sample in samples) < 2
         assert any(0 < sample["opacity"] < 1 for sample in samples)
-        expect(page.locator("#tab-" + tab)).to_be_focused()
+        if width <= 900 and tab in ('trends-panel', 'exceptions-panel', 'operations-panel'):
+            expect(page.locator('#' + tab).locator('h1,h2').first).to_be_focused()
+        else:
+            expect(page.locator("#tab-" + tab)).to_be_focused()
 
 
 def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_path):
     _open(page, _report(tmp_path / "report.html"))
-    page.locator("#tab-trends-panel").click()
+    _select_tab(page, "trends-panel")
     _settled(page)
     page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop + 250, behavior: 'instant'})")
     old_y = page.evaluate("scrollY")
-    page.locator("#tab-exceptions-panel").click()
+    _select_tab(page, "exceptions-panel")
     samples = page.evaluate("""() => new Promise(resolve => {
       const values = [];
       const sample = () => {
@@ -333,12 +341,12 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
 def test_reduced_motion_and_print_finish_pending_transitions(page, tmp_path):
     page.emulate_media(reduced_motion="reduce")
     _open(page, _report(tmp_path / "report.html"))
-    page.locator("#tab-staff-panel").click()
-    page.locator("#tab-staff-date-panel").click()
+    _select_tab(page, "staff-panel")
+    _select_tab(page, "staff-date-panel")
     _settled(page)
     assert page.evaluate("document.getAnimations().length") == 0
     page.emulate_media(reduced_motion="no-preference")
-    page.locator("#tab-trends-panel").click()
+    _select_tab(page, "trends-panel")
     _prepare(page)
     assert page.locator(".tab-panels[style*=height]").count() == 0
     page.emulate_media(media="print")
@@ -392,7 +400,7 @@ def test_overview_risk_action_opens_matching_list_and_restores_history(page, tmp
     expect(page.locator('#age-idle-action-drilldown')).to_be_hidden()
     page.reload()
     assert_list()
-    page.locator('#tab-overview-panel').click()
+    _select_tab(page, 'overview-panel')
     _settled(page)
     page.locator('.overview-action[href="#problem-rows-table"]').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()

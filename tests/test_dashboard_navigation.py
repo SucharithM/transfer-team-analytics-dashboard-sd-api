@@ -1,4 +1,5 @@
 """Offline browser coverage for section navigation and compact charts."""
+from .test_dashboard_pdf import _select_tab, _open_navigation, _show_metrics
 
 import os
 from dataclasses import replace
@@ -38,6 +39,10 @@ def test_navigation_preserves_report_headings_and_components(tmp_path):
 def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, scenario):
     page.set_viewport_size({'width': width, 'height': 1000})
     _open(page, _report(tmp_path / 'layout.html', scenario))
+    if width <= 900:
+        assert page.locator('.kpi:visible').count() == 4
+        _show_metrics(page)
+        _open_navigation(page)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     expect(page.locator('.kpi-grid .kpi')).to_have_count(8)
     assert page.locator('.sidebar-label, .snapshot-context').count() == 0
@@ -48,7 +53,7 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
         assert page.locator('#overview-panel').bounding_box()['x'] == 240
     assert page.locator('.kpi-grid').evaluate(
         'grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length'
-    ) == (4 if width >= 1280 else 2 if width > 520 else 1)
+    ) == (4 if width >= 1280 else 2)
     assert page.locator('.kpi').evaluate_all('''cards => cards.every(card =>
       card.scrollWidth <= card.clientWidth && card.querySelector('strong').getBoundingClientRect().height > 0)''')
     expect(page.locator('.dashboard-sidebar .authorship-credit')).to_have_text(
@@ -66,7 +71,7 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
     sidebar_link = page.locator('[data-tab-list="sections"] a').first
     assert sidebar_link.bounding_box()['height'] >= 44
     assert sidebar_link.evaluate('link => getComputedStyle(link).alignItems') == 'center'
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     link = page.locator('[data-tab-list="operations"] a').first
     assert link.evaluate(
         'link => getComputedStyle(link).alignItems'
@@ -82,8 +87,9 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
     ) == '0px'
     artifact_dir = os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR')
     if artifact_dir and scenario == 'sample':
-        page.locator('#tab-overview-panel').click()
+        _select_tab(page, 'overview-panel')
         page.locator('.kpi-grid').screenshot(path=str(Path(artifact_dir) / f'overview-{width}.png'))
+        _open_navigation(page)
         page.locator('[data-tab-list="sections"]').screenshot(path=str(Path(artifact_dir) / f'tabs-{width}.png'))
 
 
@@ -92,7 +98,8 @@ def test_compact_tabs_keep_large_touch_targets(browser, tmp_path):
                              viewport={'width': 390, 'height': 700}, offline=True) as context:
         page = context.new_page()
         _open(page, _report(tmp_path / 'touch-tabs.html'))
-        page.locator('#tab-operations-panel').click()
+        _select_tab(page, 'operations-panel')
+        _open_navigation(page)
         for group in ['sections', 'operations']:
             link = page.locator(f'[data-tab-list="{group}"] a').first
             assert link.bounding_box()['height'] >= 44
@@ -121,7 +128,7 @@ def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
     page.keyboard.press('Home')
     page.keyboard.press('Enter')
     expect(page.locator('#overview-panel')).to_be_visible()
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     expect(page.locator('#overview-panel')).to_be_hidden()
     expect(page.locator('#workflow-guide')).to_be_hidden()
     page.locator('#tab-case-metrics-panel').focus()
@@ -129,20 +136,20 @@ def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
     expect(page.locator('#tab-aging-panel')).to_be_focused()
     page.keyboard.press('Enter')
     expect(page.locator('#aging-panel')).to_be_visible()
-    page.locator('#tab-risk-panel').click()
+    _select_tab(page, 'risk-panel')
     expect(page.locator('#risk-panel')).to_be_visible()
     page.locator('[data-action-bucket]:not([disabled])').first.click()
     selected = page.locator('#age-idle-action-rows').inner_text()
     assert selected
-    page.locator('#tab-staff-panel').click()
+    _select_tab(page, 'staff-panel')
     expect(page.locator('#staff-volume-panel')).to_be_visible()
-    page.locator('#tab-staff-date-panel').click()
+    _select_tab(page, 'staff-date-panel')
     expect(page.locator('#staff-date-panel')).to_be_visible()
     expect(page.locator('#staff-volume-panel')).to_be_hidden()
-    page.locator('#tab-risk-panel').click()
+    _select_tab(page, 'risk-panel')
     expect(page.locator('#risk-panel')).to_be_visible()
     assert page.locator('#age-idle-action-rows').inner_text() == selected
-    page.locator('#tab-staff-panel').click()
+    _select_tab(page, 'staff-panel')
     expect(page.locator('#staff-date-panel')).to_be_visible()
     expect(page.locator('#tab-staff-date-panel')).to_have_attribute('aria-selected', 'true')
 
@@ -150,9 +157,9 @@ def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
 def test_deep_links_history_and_view_list(page, tmp_path):
     path = _report(tmp_path / 'report.html')
     _open(page, path)
-    page.locator('#tab-risk-panel').click()
-    page.locator('#tab-staff-panel').click()
-    page.locator('#tab-staff-date-panel').click()
+    _select_tab(page, 'risk-panel')
+    _select_tab(page, 'staff-panel')
+    _select_tab(page, 'staff-date-panel')
     page.go_back()
     expect(page.locator('#staff-volume-panel')).to_be_visible()
     page.go_back()
@@ -165,7 +172,7 @@ def test_deep_links_history_and_view_list(page, tmp_path):
     expect(page.locator('#staff-date-panel')).to_be_visible()
     page.reload()
     expect(page.locator('#staff-date-panel')).to_be_visible()
-    page.locator('#tab-overview-panel').click()
+    _select_tab(page, 'overview-panel')
     page.locator('.kpi-link').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()
     expect(page.locator('#problem-rows-table')).to_be_focused()
@@ -178,8 +185,8 @@ def test_age_bar_rounding_matches_kpi(page, tmp_path):
     path = render_dashboard(df=cases, analytics=analytics, history=pd.DataFrame(),
                             owner_history=pd.DataFrame(), output_path=tmp_path / "rounding.html")
     _open(page, path)
-    page.locator('#tab-operations-panel').click()
-    page.locator('#tab-aging-panel').click()
+    _select_tab(page, 'operations-panel')
+    _select_tab(page, 'aging-panel')
     expect(page.locator('#plot-aging-by-step .bartext').first).to_have_text('23.2 days')
     assert page.locator('#plot-aging-by-step').evaluate('p => p.layout.shapes[0].x0') == 23.15
     assert next(k.value for k in analytics.kpis if k.key == "typical_wait_time") == "23.2 days"
@@ -192,7 +199,7 @@ def test_drilldown_rounding_matches_chart_and_kpi(page, tmp_path):
                             owner_history=pd.DataFrame(), output_path=tmp_path / "rounding.html")
     _open(page, path)
     assert next(k.value for k in analytics.kpis if k.key == "typical_wait_time") == "2.6 days"
-    page.locator('#tab-risk-panel').click()
+    _select_tab(page, 'risk-panel')
     page.locator('[data-action-bucket="young_active"]').click()
     cells = page.locator('#age-idle-action-rows td')
     expect(cells.nth(2)).to_have_text("2.6 days")
@@ -206,13 +213,13 @@ def test_drilldown_rounding_matches_chart_and_kpi(page, tmp_path):
 def test_compact_layout_and_plot_resize(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _open(page, _report(tmp_path / 'report.html'))
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     columns = 1
     assert page.locator('.case-metrics-grid').evaluate(
         'grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length'
     ) == columns
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.locator('#tab-aging-panel').click()
+    _select_tab(page, 'aging-panel')
     expect(page.locator('#plot-workflow-aging-matrix')).to_be_visible()
     if width >= 1280:
         tops = page.locator('.aging-grid .chart-container').evaluate_all(
@@ -223,8 +230,8 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
     if artifact_dir:
         Path(artifact_dir).mkdir(parents=True, exist_ok=True)
         page.locator('#aging-panel').screenshot(path=str(Path(artifact_dir) / f'aging-{width}.png'))
-    page.locator('#tab-staff-panel').click()
-    page.locator('#tab-staff-date-panel').click()
+    _select_tab(page, 'staff-panel')
+    _select_tab(page, 'staff-date-panel')
     plot = page.locator('#plot-submitted-by-date-activity')
     expect(plot).to_be_visible()
     page.wait_for_function("""() => {
@@ -232,13 +239,13 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
       return Math.abs(plot._fullLayout.width - plot.clientWidth) < 2;
     }""")
     assert plot.evaluate('plot => plot._fullLayout.height') == 285
-    page.locator('#tab-operations-panel').click()
-    page.locator('#tab-case-metrics-panel').click()
+    _select_tab(page, 'operations-panel')
+    _select_tab(page, 'case-metrics-panel')
     if width >= 1280:
         assert page.locator('.case-metrics-grid').bounding_box()['height'] > 1000
     if artifact_dir:
         page.locator('#case-metrics-panel').screenshot(path=str(Path(artifact_dir) / f'metrics-{width}.png'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     if width > 900:
         page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop + 150, behavior: 'instant'})")
         page.wait_for_function("() => Math.abs(document.querySelector('.dashboard-sidebar').getBoundingClientRect().top - 76) < 2")
@@ -297,12 +304,17 @@ def test_failed_enhancement_restores_the_readable_report(page, tmp_path):
 def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _open(page, _report(tmp_path / 'report.html'))
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     for panel, plot_id in [('case-metrics-panel', 'plot-in-the-works-by-step'),
                            ('aging-panel', 'plot-aging-by-step')]:
-        page.locator('#tab-' + panel).click()
+        _select_tab(page, panel)
         plot = page.locator('#' + plot_id)
         card = plot.locator('xpath=ancestor::div[contains(@class,"chart-container")][1]')
+        if plot_id == 'plot-aging-by-step':
+            assert plot.evaluate('p => p.data[0].type') == 'bar'
+            card.locator('summary').click()
+            assert card.locator('.chart-data-table tbody tr:visible').count() > 0
+            continue
         rows = card.locator('.category-toggle')
         assert rows.count() > 0
         assert plot.evaluate('p => p._fullLayout.showlegend') is False
@@ -317,7 +329,7 @@ def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
         rows.first.press('Space')
         expect(rows.first).to_have_attribute('aria-pressed', 'true')
         page.wait_for_function('id => document.getElementById(id).layout.hiddenlabels.length === 0', arg=plot_id)
-    page.locator('#tab-risk-panel').click()
+    _select_tab(page, 'risk-panel')
     risk = page.locator('#plot-age-idle-action-matrix')
     assert risk.evaluate('p => p._fullLayout.height') == 620
     assert risk.evaluate('p => p._fullLayout.showlegend') is False
@@ -342,7 +354,7 @@ def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
 def test_footer_tracks_content_and_returns_to_top(page, tmp_path):
     _open(page, _report(tmp_path / 'report.html'))
     for panel in ['staff-panel', 'exceptions-panel', 'operations-panel']:
-        page.locator('#tab-' + panel).click()
+        _select_tab(page, panel)
         page.wait_for_function("() => !document.querySelector('.dashboard-tabs').style.minHeight")
         gap = page.evaluate("""() => document.querySelector('.page-footer').getBoundingClientRect().top
           - document.querySelector('[data-tab-panel="sections"]:not([hidden])').getBoundingClientRect().bottom""")
@@ -368,7 +380,7 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
                             owner_history=pd.DataFrame(), output_path=tmp_path / "observations.html")
     page.set_viewport_size({"width": width, "height": 900})
     _open(page, path)
-    page.locator('#tab-exceptions-panel').click()
+    _select_tab(page, 'exceptions-panel')
     table = page.locator('#problem-rows-table table')
     assert table.locator('tbody tr').count() == 6
     assert table.locator('th').evaluate_all("""headers => headers.every(h => {

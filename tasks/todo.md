@@ -10,11 +10,11 @@
 - [x] Checkpoint: metric presentation and categorical charts (focused unit and Chrome checks passed)
 - [x] 7. Add synchronized trend data alternatives
 - [x] 8. Complete matrix alternatives (20 unit checks; 17 Chrome accessibility/year checks passed)
-- [ ] 9. Collapse mobile navigation
-- [ ] Checkpoint: alternatives and navigation
-- [ ] 10. Compact mobile overview and charts
-- [ ] 11. Add observation search/filter/sticky ID
-- [ ] 12. Enforce Edge checks before Windows packaging
+- [x] 9. Collapse mobile navigation
+- [x] Checkpoint: alternatives and navigation (responsive and navigation checks passed)
+- [x] 10. Compact mobile overview and charts
+- [x] 11. Add observation search/filter/sticky ID (Chrome combined-filter/print test passed)
+- [x] 12. Enforce Edge checks before Windows packaging (implementation; Windows execution pending below)
 - [ ] Final Chrome suite, synthetic previews, publication and dependency checks
 - [ ] Windows build and missing-Edge failure verified on Windows
 - [ ] Chrome + VoiceOver manual verification

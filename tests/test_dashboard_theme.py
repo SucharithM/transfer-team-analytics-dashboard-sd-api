@@ -1,4 +1,5 @@
 """Browser checks for CSS variables, gradient hooks, and column proportions."""
+from .test_dashboard_pdf import _select_tab
 
 import pandas as pd
 import pytest
@@ -25,7 +26,7 @@ def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
     assert "linear-gradient" in page.locator('.overview-charts .chart-container').first.evaluate("e => getComputedStyle(e).backgroundImage")
     page.evaluate("document.documentElement.style.setProperty('--primary', '#654321')")
     assert "rgb(101, 67, 33)" in card.evaluate("e => getComputedStyle(e).backgroundImage")
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     for plot in page.locator('#case-metrics-panel .donut-layout').all():
         assert plot.evaluate("""layout => {
           const chart = layout.querySelector('.js-plotly-plot');
@@ -43,7 +44,7 @@ def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
 
 def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path):
     _open(page, _report(tmp_path / "columns.html"))
-    page.locator('#tab-exceptions-panel').click()
+    _select_tab(page, 'exceptions-panel')
     # A subset must use only its included columns when calculating widths.
     markup = _table_html(pd.DataFrame({"step_name": ["Review"], "status": ["Needs Review"]}))
     page.locator('#problem-rows-table .table-scroll').evaluate('(e, html) => e.innerHTML = html', markup)
@@ -60,7 +61,7 @@ def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path
 
 def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):
     _open(page, _report(tmp_path / "caption.html", 'stress'))
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     size = page.evaluate("""async () => {
       const image = await Plotly.toImage('plot-aging-by-step', {format: 'svg', width: 600, height: 380});
       const svg = new DOMParser().parseFromString(decodeURIComponent(image.split(',')[1]), 'image/svg+xml');

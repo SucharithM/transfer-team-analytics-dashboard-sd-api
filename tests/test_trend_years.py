@@ -1,4 +1,5 @@
 """Year filtering preserves metric semantics and offline chart behavior."""
+from .test_dashboard_pdf import _select_tab
 
 from dataclasses import replace
 import os
@@ -76,11 +77,21 @@ def test_empty_single_year_and_single_point_views():
     assert '%Y' in recent.data[0].hovertemplate
 
 
+def test_insufficient_age_year_is_labeled_without_hiding_other_years():
+    history = pd.DataFrame({'generated_at': ['2025-12-01T16:00:00Z', '2026-01-02T16:00:00Z'],
+        'median_age_days': [2.5, None], 'age_valid_count': [10, 1], 'age_total_count': [10, 10]})
+    figure = _line_chart(history, 'median_age_days', 'Age', 'Days',
+        coverage_columns=('age_valid_count', 'age_total_count'))
+    views = _trend_views(figure, 'age_trend')
+    assert views['2026'].layout.annotations[0].text == 'Insufficient Data'
+    assert not views['2025'].layout.annotations
+
+
 @pytest.mark.parametrize('width', [1440, 1051, 1050, 390])
 def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 1000})
     _open(page, _report(tmp_path / 'years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     page.wait_for_function('''() => {
       const plots = [...document.querySelectorAll('.trend-grid .js-plotly-plot')];
       return !document.querySelector('.dashboard-tabs').style.minHeight &&
@@ -119,18 +130,18 @@ def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, widt
     group.get_by_role('button', name='2026', exact=True).click()
     expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
     assert all('2026' not in label for label in page.locator('#plot-backlog-trend .xtick').all_text_contents())
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     disabled = page.locator('.action-group-button:disabled')
     assert disabled.count() > 0
     assert disabled.evaluate_all('buttons => buttons.every(b => getComputedStyle(b).borderTopColor === getComputedStyle(b).borderRightColor)')
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
     assert not any('2027' in label or '2026' in label for label in page.locator('#plot-recent-closures .xtick').all_text_contents())
 
 
 def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
     _open(page, _report(tmp_path / 'years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     group = page.locator('[aria-label="Year for Cases Completed by Month"]')
     page.evaluate('''() => {
       const react = Plotly.react;
@@ -159,7 +170,7 @@ def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
 @pytest.mark.parametrize('fail_export', [False, True])
 def test_export_locks_year_controls_until_print_finishes_or_fails(page, tmp_path, fail_export):
     _open(page, _report(tmp_path / 'export-years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     page.evaluate('''fail => {
       const toImage = Plotly.toImage;
       Plotly.toImage = async (plot, ...args) => {
@@ -209,7 +220,7 @@ def test_monthly_labels_clear_the_title_and_fit_after_year_changes(page, tmp_pat
                             owner_history=pd.DataFrame(), output_path=tmp_path / 'monthly-labels.html')
     page.set_viewport_size({'width': width, 'height': 1000})
     _open(page, path)
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     group = page.locator('[aria-label="Year for Cases Completed by Month"]')
     plot = page.locator('#plot-closed-by-month')
     for year in ('2026', '2025', 'All years'):
