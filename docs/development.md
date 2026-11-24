@@ -23,6 +23,12 @@ Set `DASHBOARD_PDF_BROWSER=chrome` or `msedge` before running the suite to inclu
 PDF, navigation, interaction, year-selector, and large-preview checks. The browser
 must be installed; these checks are otherwise skipped.
 
+The Windows packaging script requires installed Edge, checks that it can launch,
+and runs the full suite with `DASHBOARD_PDF_BROWSER=msedge`. It stops before
+PyInstaller if Edge cannot launch or a test fails, then restores the caller's
+browser environment setting. Ordinary development runs may still omit browser
+checks. A release requires running this gate on Windows.
+
 Set `DASHBOARD_PDF_ARTIFACT_DIR` to retain HTML, PDF, and screenshot artifacts.
 
 ## Dependencies and publication
