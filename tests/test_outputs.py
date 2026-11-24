@@ -91,16 +91,15 @@ def test_saved_run_trends_use_latest_eastern_snapshot_per_day() -> None:
     )
 
     assert latest["run_id"].tolist() == ["run-c", "run-f"]
-    assert list(chart.data[0].x) == [pd.Timestamp("2026-07-20")]
-    assert list(chart.data[0].y) == [3.0]
+    assert list(chart.data[0].x) == [pd.Timestamp("2026-07-20"), pd.Timestamp("2026-07-21")]
+    assert chart.data[0].y[0] == 3.0
+    assert pd.isna(chart.data[0].y[1])
+    assert chart.data[0].connectgaps is False
+    assert chart.data[0].customdata[1][1] == 'Insufficient Data'
     assert chart.data[0].customdata[0][0] == "2026-07-20 11:30 PM EDT"
     assert chart.data[0].customdata[0][2] == "3/4 valid"
     assert chart.layout.xaxis.title.text == "Date"
-    assert list(chart.layout.xaxis.tickvals) == [pd.Timestamp("2026-07-20")]
-    assert list(chart.layout.xaxis.range) == [
-        pd.Timestamp("2026-07-19"),
-        pd.Timestamp("2026-07-21"),
-    ]
+    assert chart.layout.xaxis.dtick == 86400000
     assert chart.layout.xaxis.tickformat == "%b %-d"
 
 
@@ -165,7 +164,7 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     assert "Open cases by submitter over time" not in html_text
     assert "Daily Completed Cases" in html_text
     assert "grouped as Other" in html_text
-    assert html_text.count('"hole":0.58') == 3
+    assert html_text.count('"hole":0.58') == 2
     assert '<div class="current-open-grid">' in html_text
     assert 'id="evaluation-type-summary-table"' in html_text
     assert "Case Overview" in html_text

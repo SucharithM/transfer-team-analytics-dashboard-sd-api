@@ -6,8 +6,8 @@
 - [x] Checkpoint: data trust and small corrections (104 generation/recovery checks; 10 focused Chrome checks)
 - [x] 4. Display Insufficient Data for unavailable metrics
 - [x] 5. Replace step-median donut with bars
-- [ ] 6. Add categorical chart data alternatives
-- [ ] Checkpoint: metric presentation and categorical charts
+- [x] 6. Add categorical chart data alternatives
+- [x] Checkpoint: metric presentation and categorical charts (focused unit and Chrome checks passed)
 - [ ] 7. Add synchronized trend data alternatives
 - [ ] 8. Complete matrix alternatives
 - [ ] 9. Collapse mobile navigation

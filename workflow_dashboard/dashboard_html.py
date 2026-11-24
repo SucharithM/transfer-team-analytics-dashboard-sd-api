@@ -19,6 +19,7 @@ from . import dashboard_content as content
 from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
+from .dashboard_data import DATA_SCRIPT, chart_data
 from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
@@ -455,7 +456,7 @@ def _line_chart(
     customdata = run_time_labels
     hovertemplate = "%{customdata}<br>" + y_title + ": %{y}<extra></extra>"
     if one_decimal:
-        display_values = [format_one_decimal(value) for value in history[metric]]
+        display_values = [format_one_decimal(value, missing=content.COMMON.insufficient_data) for value in history[metric]]
         customdata = list(zip(run_time_labels, display_values))
         hovertemplate = (
             "%{customdata[0]}<br>" + y_title + ": %{customdata[1]}<extra></extra>"
@@ -1462,6 +1463,8 @@ def _plot_divs(
             )
         if key in TREND_KEYS:
             divs[key] = controls + '<div class="trend-plot">' + divs[key] + '</div>'
+        title = 'Open cases by workflow step' if key == 'overview_steps' else chart_content.get(key, chart_content['recent_closures']).title
+        divs[key] += chart_data(key, title, analytics)
         include_plotlyjs = False
     return divs
 
@@ -1482,6 +1485,7 @@ document.addEventListener('click', async event => {
   } else {
     await Plotly.restyle(plot, {visible: visible ? 'legendonly' : true}, [Number(button.dataset.categoryIndex)]);
   }
+  document.dispatchEvent(new CustomEvent('dashboard-chart-data-change', {detail: plot.id}));
 });
 </script>
 """
@@ -2111,6 +2115,7 @@ def render_dashboard(
             + NAVIGATION_SCRIPT
             + CATEGORY_SCRIPT
             + TREND_SCRIPT
+            + DATA_SCRIPT
             + print_script
         ),
         quote=True,
@@ -2337,6 +2342,7 @@ def render_dashboard(
   {NAVIGATION_SCRIPT}
   {CATEGORY_SCRIPT}
   {TREND_SCRIPT}
+  {DATA_SCRIPT}
   {print_script}
 </body>
 </html>

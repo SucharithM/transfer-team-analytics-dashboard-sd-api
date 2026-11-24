@@ -835,6 +835,15 @@ button.trend-year-chip { cursor: pointer; }
   color: var(--muted);
   padding: 22px;
 }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chart-data { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+.chart-data summary { color: var(--primary-dark); font-size: var(--font-size-md); cursor: pointer; padding: 6px 0; }
+.chart-data summary:focus-visible, .chart-data-scroll:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.chart-data-scroll { overflow: auto; max-height: 360px; margin-top: 8px; }
+.chart-data-table { min-width: 360px; }
+.chart-data caption { text-align: left; font-weight: 600; padding: 8px; }
+.chart-data tr[hidden] { display: none; }
+.metric-cell small { display: block; color: var(--muted); font-size: var(--font-size-sm); font-weight: normal; }
 .donut-layout { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); align-items: center; gap: 24px; }
 .donut-plot { min-width: 0; }
 .chart-category-list { list-style: none; padding: 0; margin: 12px 0; }
@@ -1055,6 +1064,7 @@ button.trend-year-chip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .pdf-spinner { animation: none; } }
 @page { size: letter landscape; margin: 10mm; }
 @media print {
+  .chart-data { display: none !important; }
   .university-masthead { position: static; height: auto; padding: 4mm 0; }
   .tabs-ready .print-credit { display: block; }
   .overview-charts { display: none; }
