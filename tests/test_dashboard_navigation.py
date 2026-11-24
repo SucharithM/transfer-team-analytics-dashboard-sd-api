@@ -172,7 +172,7 @@ def test_deep_links_history_and_view_list(page, tmp_path):
     assert page.evaluate('location.hash') == '#problem-rows-table'
 
 
-def test_age_donut_rounding_matches_legend_and_kpi(page, tmp_path):
+def test_age_bar_rounding_matches_kpi(page, tmp_path):
     cases = pd.DataFrame([_case("rounding", age_days=23.15, idle_days=1.25)])
     analytics = _analytics(cases.to_dict("records"))
     path = render_dashboard(df=cases, analytics=analytics, history=pd.DataFrame(),
@@ -180,8 +180,8 @@ def test_age_donut_rounding_matches_legend_and_kpi(page, tmp_path):
     _open(page, path)
     page.locator('#tab-operations-panel').click()
     page.locator('#tab-aging-panel').click()
-    expect(page.locator('#plot-aging-by-step .slicetext').first).to_have_text('23.2 days')
-    expect(page.locator('[aria-controls="plot-aging-by-step"] strong')).to_have_text('23.2 days')
+    expect(page.locator('#plot-aging-by-step .bartext').first).to_have_text('23.2 days')
+    assert page.locator('#plot-aging-by-step').evaluate('p => p.layout.shapes[0].x0') == 23.15
     assert next(k.value for k in analytics.kpis if k.key == "typical_wait_time") == "23.2 days"
 
 

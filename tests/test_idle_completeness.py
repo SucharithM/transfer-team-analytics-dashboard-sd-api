@@ -58,7 +58,7 @@ def _idle_kpi(analytics):
 def test_missing_activity_suppresses_subset_median_and_flags_record() -> None:
     analytics = _analytics([_case(1), _case(2, idle_days=None)])
 
-    assert _idle_kpi(analytics).value == "—"
+    assert _idle_kpi(analytics).value == "Insufficient Data"
     assert _idle_kpi(analytics).warning_caption == "1/2 valid · below 95%"
     assert analytics.snapshot_metrics["median_idle_days"] is None
     assert analytics.snapshot_metrics["idle_valid_count"] == 1
@@ -104,8 +104,8 @@ def test_malformed_activity_is_normalized_and_flagged() -> None:
     [
         (20, "2.0 days", None, 2.0),
         (19, "2.0 days", None, 2.0),
-        (18, "—", "18/20 valid · below 95%", None),
-        (0, "—", "0/20 valid · below 95%", None),
+        (18, "Insufficient Data", "18/20 valid · below 95%", None),
+        (0, "Insufficient Data", "0/20 valid · below 95%", None),
     ],
 )
 def test_idle_completeness_threshold(
@@ -130,7 +130,7 @@ def test_no_open_cases_reports_zero_coverage_without_terminal_exception() -> Non
     terminal.update(step_name="End", status="Completed", is_terminal=True)
     analytics = _analytics([terminal])
 
-    assert _idle_kpi(analytics).value == "—"
+    assert _idle_kpi(analytics).value == "Insufficient Data"
     assert _idle_kpi(analytics).warning_caption == "0/0 valid"
     assert analytics.snapshot_metrics["idle_valid_count"] == 0
     assert analytics.snapshot_metrics["idle_total_count"] == 0
@@ -178,7 +178,7 @@ def test_coverage_appears_in_dashboard_and_workbook(tmp_path) -> None:
         workbook["Summary"].cell(row=row, column=2).value
         for row in range(4, 10)
     }
-    assert summary_values["Typical Idle Time"] == "—"
+    assert summary_values["Typical Idle Time"] == "Insufficient Data"
     exception_values = [
         cell.value for row in workbook["Exceptions"].iter_rows() for cell in row
     ]

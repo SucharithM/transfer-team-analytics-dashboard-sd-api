@@ -58,8 +58,8 @@ def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path
     assert widths[0] / widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
 
 
-def test_donut_caption_keeps_its_theme_font_in_chart_exports(page, tmp_path):
-    _open(page, _report(tmp_path / "caption.html"))
+def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):
+    _open(page, _report(tmp_path / "caption.html", 'stress'))
     page.locator('#tab-operations-panel').click()
     size = page.evaluate("""async () => {
       const image = await Plotly.toImage('plot-aging-by-step', {format: 'svg', width: 600, height: 380});

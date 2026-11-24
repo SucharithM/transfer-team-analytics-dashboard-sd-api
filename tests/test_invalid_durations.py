@@ -144,7 +144,7 @@ def test_last_activity_before_submission_is_excluded_from_idle_metrics() -> None
         generated_at=GENERATED_AT,
     )
     idle_kpi = next(kpi for kpi in analytics.kpis if kpi.key == "typical_idle_time")
-    assert idle_kpi.value == "—"
+    assert idle_kpi.value == "Insufficient Data"
     assert idle_kpi.warning_caption == "1/2 valid · below 95%"
     assert analytics.snapshot_metrics["median_idle_days"] is None
     assert analytics.snapshot_metrics["idle_valid_count"] == 1

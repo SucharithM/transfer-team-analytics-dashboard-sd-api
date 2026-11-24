@@ -59,13 +59,15 @@ otherwise valid inferred completion date from completion counts.
 Open-age and idle medians use all open cases as their denominator. Age requires
 a valid non-negative duration. Idle time requires a parsed, non-future activity
 timestamp that is not before a present submission date. Below the default 95%
-coverage, the median shows `—` with a valid/total warning; otherwise coverage is
+coverage, the median shows **Insufficient Data** with a valid/total warning; otherwise coverage is
 available in help and the audit workbook.
 
 `WORKFLOW_MIN_WAIT_COMPLETENESS`, `WORKFLOW_MIN_IDLE_COMPLETENESS`, and
 `WORKFLOW_MIN_COMPLETION_COMPLETENESS` accept values from 0 to 1. Age coverage is
 also checked independently per workflow step; under-covered steps remain visible
-with unavailable medians and valid/total counts in **Age By Step**.
+with **Insufficient Data** and valid/total counts in **Age By Step**. Step medians
+use horizontal bars; the overall median is a reference line. Empty reports retain
+their specific empty-state messages, and valid zero durations remain zero.
 
 Monthly completion volume includes every eligible End-step case. Completion-time
 medians require both timestamps and a non-negative interval; insufficient coverage

@@ -4,8 +4,8 @@
 - [x] 2. Remove duplicate setup/CSP
 - [x] 3. Strengthen keyboard focus
 - [x] Checkpoint: data trust and small corrections (104 generation/recovery checks; 10 focused Chrome checks)
-- [ ] 4. Display Insufficient Data for unavailable metrics
-- [ ] 5. Replace step-median donut with bars
+- [x] 4. Display Insufficient Data for unavailable metrics
+- [x] 5. Replace step-median donut with bars
 - [ ] 6. Add categorical chart data alternatives
 - [ ] Checkpoint: metric presentation and categorical charts
 - [ ] 7. Add synchronized trend data alternatives

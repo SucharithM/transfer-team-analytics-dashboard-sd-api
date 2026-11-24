@@ -117,11 +117,11 @@ def _median_kpi_display(
         total=total_count,
     )
     if total_count == 0:
-        return "—", coverage
+        return COMMON.insufficient_data, coverage
     if valid_count / total_count < minimum_completeness:
-        return "—", (f"{coverage} · below " f"{_fmt_percentage(minimum_completeness)}")
+        return COMMON.insufficient_data, (f"{coverage} · below " f"{_fmt_percentage(minimum_completeness)}")
     if median_value is None or pd.isna(median_value):
-        return "—", coverage
+        return COMMON.insufficient_data, coverage
     return _fmt_days(median_value), None
 
 

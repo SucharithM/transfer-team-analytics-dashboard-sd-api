@@ -81,7 +81,7 @@ def test_wait_median_suppresses_one_of_ten_without_cluttering_value() -> None:
     )
 
     wait = _kpi(analytics, "typical_wait_time")
-    assert wait.value == "—"
+    assert wait.value == "Insufficient Data"
     assert wait.warning_caption == "1/10 valid · below 95%"
     assert "Based on 1 of 10 cases" in wait.help_text
     assert analytics.snapshot_metrics["median_age_days"] is None
@@ -108,7 +108,7 @@ def test_wait_median_at_threshold_keeps_clean_kpi_value() -> None:
     assert analytics.snapshot_metrics["age_total_count"] == 20
 
 
-def test_age_by_step_keeps_undercovered_group_without_showing_sample_sizes() -> None:
+def test_age_by_step_keeps_undercovered_group_with_coverage() -> None:
     cases = pd.DataFrame(
         [
             _open_case(1, valid_age=True, step_name="Review"),
@@ -135,19 +135,27 @@ def test_age_by_step_keeps_undercovered_group_without_showing_sample_sizes() -> 
         overall_age_days=1.0,
     )
     trace = chart.data[0]
-    assert trace.type == "pie"
-    assert list(trace.labels) == ["Faculty Review", "Review"]
-    assert list(trace.values) == [1.0, 0.0]
-    assert trace.texttemplate == "%{text}"
-    assert list(trace.text) == ["1.0 days", "—"]
-    assert "Median Case-Open Age: %{text}" in trace.hovertemplate
-    assert "percent" not in trace.texttemplate
-    assert "Share" not in trace.hovertemplate
-    assert "valid" not in trace.hovertemplate
-    assert chart.layout.annotations[0].text.startswith("<b>1.0 days</b>")
-    assert chart.layout.annotations[1].text == "Overall median"
-    assert chart.layout.annotations[1].font.size == theme.number("chart-font-size")
-    assert chart.layout.meta["category_values"] == ["1.0 days", "—"]
+    assert trace.type == "bar"
+    assert list(trace.y) == ["Faculty Review", "Review"]
+    assert trace.x[0] == 1.0
+    assert pd.isna(trace.x[1])
+    assert list(trace.text) == ["1.0 days", "Insufficient Data"]
+    assert list(trace.customdata[1]) == ['Insufficient Data', '1/2 valid']
+    assert any(a.text == 'Overall median' for a in chart.layout.annotations)
+    assert chart.layout.shapes[0].x0 == 1.0
+
+
+def test_suppressed_age_trend_uses_insufficient_data_and_keeps_empty_state():
+    from workflow_dashboard.dashboard_html import _line_chart
+    history = pd.DataFrame({'generated_at': [GENERATED_AT], 'median_age_days': [None],
+                            'age_valid_count': [1], 'age_total_count': [10]})
+    fig = _line_chart(history, 'median_age_days', 'Age', 'Days', coverage_columns=('age_valid_count', 'age_total_count'))
+    assert fig.layout.annotations[0].text == 'Insufficient Data'
+    empty = _line_chart(history.iloc[:0], 'median_age_days', 'Age', 'Days')
+    assert empty.layout.annotations[0].text == 'No data available'
+    legacy = _line_chart(history.drop(columns=['age_valid_count', 'age_total_count']),
+        'median_age_days', 'Age', 'Days', coverage_columns=('age_valid_count', 'age_total_count'))
+    assert legacy.layout.annotations[0].text == 'No data available'
 
 
 def test_monthly_completion_keeps_volume_and_suppresses_one_of_one_hundred() -> None:
@@ -171,7 +179,7 @@ def test_monthly_completion_keeps_volume_and_suppresses_one_of_one_hundred() -> 
 
     chart = _closed_by_month_trend(monthly)
     assert chart.data[0].y[0] == 100
-    assert chart.data[0].customdata[0][0] == "—"
+    assert chart.data[0].customdata[0][0] == "Insufficient Data"
     assert chart.data[0].customdata[0][1] == "1/100 valid"
 
 

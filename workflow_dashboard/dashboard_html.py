@@ -131,14 +131,14 @@ def _wrap_label(value: object, width: int = 26) -> str:
     return "<br>".join(textwrap.wrap(text, width=width)) or text
 
 
-def _empty_figure(title: str) -> go.Figure:
+def _empty_figure(title: str, *, message: str | None = None) -> go.Figure:
     fig = go.Figure()
     fig.update_layout(
         title=dict(text=""),
         font=dict(family=FONT_FAMILY, size=theme.number("chart-font-size"), color=TEXT),
         annotations=[
             dict(
-                text=content.COMMON.empty_figure,
+                text=message or content.COMMON.empty_figure,
                 x=0.5,
                 y=0.5,
                 xref="paper",
@@ -445,9 +445,11 @@ def _line_chart(
     if history.empty or metric not in history.columns:
         return _empty_figure(title)
     history = _latest_daily_history(history)
-    history = history.dropna(subset=[metric])
     if history.empty:
         return _empty_figure(title)
+    if history[metric].isna().all():
+        total = history.get(coverage_columns[1], pd.Series(dtype=float)).sum() if coverage_columns else 0
+        return _empty_figure(title, message=content.COMMON.insufficient_data if total else None)
     local_run_times = dashboard_time_series(history["generated_at"])
     run_time_labels = local_run_times.dt.strftime("%Y-%m-%d %I:%M %p %Z")
     customdata = run_time_labels
@@ -482,6 +484,7 @@ def _line_chart(
             x=local_run_times.dt.tz_localize(None).dt.normalize(),
             y=history[metric],
             mode="lines+markers",
+            connectgaps=False,
             line=dict(color=PRIMARY, width=theme.number("chart-line-width")),
             marker=dict(size=theme.number("chart-line-point-size")),
             customdata=customdata,
@@ -520,22 +523,31 @@ def _aging_by_step_chart(
     if table.empty:
         return _empty_figure(title)
 
-    return _donut_chart(
-        table,
-        "step_name",
-        "age_days",
-        title,
-        value_label=content.CHART_LABELS.median_age,
-        one_decimal=True,
-        value_suffix=" days",
-        show_percent=False,
-        center_text=format_one_decimal(
-            overall_age_days,
-            suffix=" days",
-            missing="—",
-        ),
-        color_dimension="workflow_step",
-    )
+    table = table.sort_values('age_days', ascending=False, na_position='last', kind='stable')
+    labels = table.step_name.astype(str).tolist()
+    values = [None if pd.isna(v) else float(v) for v in table.age_days]
+    display = [format_one_decimal(v, suffix=' days', missing=content.COMMON.insufficient_data) for v in values]
+    coverage = [content.COMMON.valid_count_template.format(valid=int(row.get('age_valid_count', 0)),
+                 total=int(row.get('age_total_count', 0))) for _, row in table.iterrows()]
+    fig = go.Figure(go.Bar(x=values, y=labels, orientation='h', text=display,
+        textposition='outside', cliponaxis=False,
+        marker_color=_category_colors(labels, 'workflow_step'), customdata=list(zip(display, coverage)),
+        hovertemplate='%{y}<br>Median Case-Open Age: %{customdata[0]}<br>%{customdata[1]}<extra></extra>'))
+    _base_layout(fig, title, height=max(theme.number('chart-aging-height-min'),
+        theme.number('chart-aging-height-base') + theme.number('chart-aging-row-height') * len(table)))
+    fig.update_layout(margin=theme.margin('chart-margin-aging'), showlegend=False)
+    fig.update_xaxes(title=content.CHART_LABELS.days, rangemode='tozero')
+    fig.update_yaxes(autorange='reversed', tickmode='array', tickvals=labels,
+                    ticktext=[_wrap_label(label, 30) for label in labels])
+    for label, value in zip(labels, values):
+        if value is None:
+            fig.add_annotation(x=0, y=label, text=content.COMMON.insufficient_data,
+                showarrow=False, xanchor='left', font=dict(color=MUTED))
+    if overall_age_days is not None and pd.notna(overall_age_days):
+        fig.add_vline(x=float(overall_age_days), line_dash='dash', line_color=PRIMARY,
+            annotation_text='Overall median', annotation_position='top right',
+            annotation_font_size=theme.number('chart-font-size'))
+    return fig
 
 
 def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
@@ -684,7 +696,7 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
         return _empty_figure(title)
 
     median_days = [
-        (format_one_decimal(value, suffix=" days") if pd.notna(value) else "—")
+        (format_one_decimal(value, suffix=" days") if pd.notna(value) else content.COMMON.insufficient_data)
         for value in table["median_completion_days"]
     ]
     coverage_labels = [
@@ -1429,7 +1441,7 @@ def _plot_divs(
             },
         )
         if (
-            key in {"in_the_works_by_step", "owner_workload", "aging_by_step"}
+            key in {"in_the_works_by_step", "owner_workload"}
             and fig.data
         ):
             divs[key] = (
@@ -1927,12 +1939,12 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
         median_open_age = format_one_decimal(
             row["median_open_age_days"],
             suffix=" days",
-            missing="—",
+            missing=content.COMMON.insufficient_data,
         )
         median_completion = format_one_decimal(
             row["median_completion_days"],
             suffix=" days",
-            missing="—",
+            missing=content.COMMON.insufficient_data,
         )
         cells = [
             (
@@ -1944,8 +1956,8 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
             f'<td class="numeric-cell">{completed_count:,}</td>',
             f'<td class="numeric-cell">{completion_rate}</td>',
             f'<td class="numeric-cell">{backlog_count:,}</td>',
-            ('<td class="metric-cell">' f"<strong>{median_open_age}</strong></td>"),
-            ('<td class="metric-cell">' f"<strong>{median_completion}</strong></td>"),
+            ('<td class="metric-cell">' f"<strong>{median_open_age}</strong><small>{int(row['open_age_valid_count'])}/{in_progress_count} valid</small></td>"),
+            ('<td class="metric-cell">' f"<strong>{median_completion}</strong><small>{int(row['completion_valid_count'])}/{completed_count} valid</small></td>"),
         ]
         rows.append(f"<tr>{''.join(cells)}</tr>")
     return (

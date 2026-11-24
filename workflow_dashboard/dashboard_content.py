@@ -135,6 +135,7 @@ class CommonContent:
     month_to_date_suffix: str
     view_list: str
     valid_count_template: str
+    insufficient_data: str = "Insufficient Data"
 
 
 @dataclass(frozen=True)
