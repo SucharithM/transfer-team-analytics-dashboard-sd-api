@@ -15,7 +15,7 @@ def test_observation_filters_combine_and_print_all_rows(page, tmp_path):
         owner_history=pd.DataFrame(), output_path=tmp_path / 'observations.html')
     _open(page, path)
     _select_tab(page, 'exceptions-panel')
-    search = page.get_by_label('Search Package ID', exact=True)
+    search = page.get_by_label('Search Package ID or Item Label', exact=True)
     search.fill(' ALPHA ')
     rows = page.locator('.observation-table tbody tr:visible')
     expect(rows).to_have_count(2)
@@ -30,3 +30,30 @@ def test_observation_filters_combine_and_print_all_rows(page, tmp_path):
     expect(page.locator('#observation-no-matches')).to_be_visible()
     page.get_by_role('button', name='Clear filters', exact=True).click()
     expect(rows).to_have_count(3)
+
+
+def test_item_label_and_all_filters_intersect(page, tmp_path):
+    cases = [_case('A', age_days=30, idle_days=8, item_label='Student Alpha', owner='One', status='InProgress'),
+             _case('B', age_days=30, idle_days=8, item_label='Student Beta', owner='Two', status='NeedsReview')]
+    path = render_dashboard(df=pd.DataFrame(cases), analytics=_analytics(cases), history=pd.DataFrame(),
+        owner_history=pd.DataFrame(), output_path=tmp_path / 'filters.html')
+    _open(page, path)
+    _select_tab(page, 'exceptions-panel')
+    page.get_by_label('Search Package ID or Item Label', exact=True).fill(' ALPHA ')
+    rows = page.locator('.observation-table tbody tr:visible')
+    expect(rows).to_have_count(1)
+    page.get_by_label('Status', exact=True).select_option(label='In Progress')
+    page.get_by_label('Submitter', exact=True).select_option(label='One')
+    page.get_by_label('Workflow Step', exact=True).select_option(label='Transcript Evaluator')
+    expect(rows).to_have_count(1)
+    page.get_by_label('Status', exact=True).select_option(label='Needs Review')
+    expect(rows).to_have_count(0)
+    page.get_by_role('button', name='Clear filters', exact=True).click()
+    expect(rows).to_have_count(2)
+    for width in (1440, 768):
+        page.set_viewport_size({'width': width, 'height': 900})
+        scroll = page.locator('#problem-rows-table .table-scroll')
+        scroll.evaluate('e => e.scrollLeft = 900')
+        assert page.locator('td[data-field="record_id"]').first.evaluate('e => getComputedStyle(e).position') == 'sticky'
+        expected = 'sticky' if width >= 1024 else 'static'
+        assert page.locator('td[data-field="item_label"]').first.evaluate('e => getComputedStyle(e).position') == expected

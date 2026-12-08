@@ -187,6 +187,16 @@ def test_status_chart_combines_open_statuses_with_completed_end_step_cases() -> 
     assert status_mix.sum() == analytics.snapshot_metrics["total_records"]
 
 
+def test_status_chart_counts_api_status_spelling_variants_together() -> None:
+    analytics = build_high_cardinality_analytics(
+        ["NeedsReview", "Needs Review", "needs review", "InProgress", "In Progress"]
+    )
+    assert analytics.chart_tables["status_mix"].set_index("status")["count"].to_dict() == {
+        "Needs Review": 3,
+        "In Progress": 2,
+    }
+
+
 @pytest.mark.parametrize("source_status", ["Completed", "completed", " COMPLETED "])
 def test_status_chart_reserves_completed_for_end_step_cases(source_status) -> None:
     cases = sample_cases()
@@ -276,8 +286,12 @@ def test_missing_submission_date_is_a_notable_observation() -> None:
     assert "missing-date" not in set(analytics.backlog["record_id"])
 
 
-def test_team_outputs_use_explicit_zero_filled_roster() -> None:
-    analytics = build_sample_analytics()
+def test_staff_outputs_include_named_submitters_outside_the_configured_roster() -> None:
+    analytics = build_analytics(
+        sample_cases(),
+        config=DashboardConfig(team_members=("Staff Member B", "Unused Roster Name")),
+        generated_at=GENERATED_AT,
+    )
     current_counts = analytics.chart_tables["owner_workload"].set_index("owner")[
         "count"
     ]
@@ -285,15 +299,16 @@ def test_team_outputs_use_explicit_zero_filled_roster() -> None:
         "owner"
     )["count"]
 
-    assert set(current_counts.index) == set(DashboardConfig().team_members) | {"Others"}
-    assert current_counts["Others"] == 1
+    assert current_counts["Outside, Person"] == 1
+    assert "Unused Roster Name" not in current_counts.index
     assert current_counts.sum() == len(analytics.in_the_works)
     assert submission_counts.sum() == len(sample_cases())
-    assert current_counts["Staff Member B"] == 1
-    assert current_counts["Staff Member E"] == 0
-    assert "Outside, Person" not in current_counts.index
+    assert current_counts["staff member b"] == 1
+    assert "Staff Member E" not in current_counts.index
     assert submission_counts["Staff Member E"] == 1
-    assert "Outside, Person" not in submission_counts.index
+    assert submission_counts["Outside, Person"] == 1
+    assert "Unused Roster Name" not in submission_counts.index
 
     activity = analytics.chart_tables["submitted_by_date_activity"]
-    assert set(activity["owner"]) == set(DashboardConfig().team_members) | {"Others"}
+    assert set(activity["owner"]) == set(submission_counts.index) - {"Staff Member D"}
+    assert activity.loc[activity["owner"].eq("Outside, Person"), "count"].sum() == 1

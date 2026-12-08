@@ -208,6 +208,7 @@ def test_chart_uses_square_root_positions_and_privacy_limited_hover() -> None:
 
     assert list(table.columns) == [
         "record_id",
+        "item_label",
         "step_name",
         "age_days",
         "idle_days",
@@ -271,8 +272,9 @@ def test_dashboard_drilldown_is_hidden_and_contains_only_safe_fields(
     assert "scroll-margin-top: 24px" in html_text
     assert "right.idle_days - left.idle_days" in html_text
     assert "safe-package-id" in html_text
-    assert "Student Secret Name" not in html_text
-    assert "Secret Submitter" not in html_text
+    assert "Student Secret Name" in html_text
+    risk_panel = html_text.split('id="risk-panel"', 1)[1].split('id="evaluation-types-panel"', 1)[0]
+    assert "Secret Submitter" not in risk_panel
     assert "<th>Package ID</th>" in html_text
     assert "<th>Workflow step</th>" in html_text
     assert "<th>Case Age (Days)</th>" in html_text

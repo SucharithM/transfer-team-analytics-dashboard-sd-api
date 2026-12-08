@@ -21,7 +21,7 @@ from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_responsive import RESPONSIVE_SCRIPT
-from .dashboard_observations import OBSERVATION_SCRIPT, observation_controls
+from .dashboard_observations import OBSERVATION_SCRIPT, observation_controls, observation_value
 from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
@@ -36,8 +36,8 @@ TEXT = theme.value("text")
 MUTED = theme.value("muted")
 SURFACE_MUTED = theme.value("surface-muted")
 FONT_FAMILY = theme.value("font-family")
-CATEGORY_COLORWAY = tuple(theme.value(f"category-{index}") for index in range(1, 11))
-COLORWAY = list(CATEGORY_COLORWAY[:7])
+CATEGORY_TOKENS = tuple(f"category-{index}" for index in range(1, 9))
+CATEGORY_COLORWAY = tuple(theme.value(token) for token in CATEGORY_TOKENS)
 STATUS_COLORS = {
     "completed": theme.value("status-completed"),
     "needs review": theme.value("status-review"),
@@ -45,7 +45,6 @@ STATUS_COLORS = {
     "no status": theme.value("status-missing"),
 }
 STAFF_COLORS = {
-    content.OTHER_SUBMITTERS.casefold(): theme.value("staff-other"),
     content.MISSING_SUBMITTER.casefold(): theme.value("staff-missing"),
 }
 AGING_RISK_COLORS = tuple(theme.value(f"risk-{index}") for index in range(1, 7))
@@ -55,9 +54,9 @@ ACTION_BUCKET_COLORS = {
 }
 SWATCH_TOKENS = {
     theme.value(token): token for token in (
-        *(f"category-{index}" for index in range(1, 11)),
+        *CATEGORY_TOKENS,
         "status-completed", "status-review", "status-progress", "status-missing",
-        "status-other", "staff-other", "staff-missing",
+        "status-other", "staff-missing",
     )
 }
 
@@ -70,7 +69,8 @@ def _category_key(value: object) -> str:
 
 def _stable_fallback_color(value: object) -> str:
     digest = hashlib.sha256(_category_key(value).encode("utf-8")).digest()
-    return CATEGORY_COLORWAY[int.from_bytes(digest[:4], "big") % len(CATEGORY_COLORWAY)]
+    # Use different bytes from _category_index so matching fills can have different patterns.
+    return CATEGORY_COLORWAY[int.from_bytes(digest[-4:], "big") % len(CATEGORY_COLORWAY)]
 
 
 def _category_color(
@@ -83,6 +83,7 @@ def _category_color(
 
     key = _category_key(value)
     if dimension == "status":
+        key = _category_key(observation_value("status", value))
         if key.startswith("other (") and key.endswith(" statuses)"):
             return theme.value("status-other")
         return STATUS_COLORS.get(key, _stable_fallback_color(value))
@@ -101,6 +102,14 @@ def _category_color(
         }
         return staff_colors.get(key, _stable_fallback_color(value))
     return _stable_fallback_color(value)
+
+
+def _category_index(value: object) -> int:
+    key = _category_key(value)
+    known = [_category_key(step) for step in content.WORKFLOW_STEP_ORDER]
+    return known.index(key) if key in known else int.from_bytes(
+        hashlib.sha256(key.encode()).digest()[:4], 'big'
+    )
 
 
 def _category_colors(
@@ -184,7 +193,7 @@ def _base_layout(fig: go.Figure, title: str, *, height: float = theme.number("ch
             x=0,
             font=dict(size=theme.number("chart-label-size"), color=MUTED),
         ),
-        colorway=COLORWAY,
+        colorway=CATEGORY_COLORWAY,
     )
     fig.update_xaxes(
         gridcolor=theme.value("chart-grid"),
@@ -252,7 +261,8 @@ def _bar_chart(
                     ordered[label_col].tolist(),
                     color_dimension,
                     category_order=category_order,
-                )
+                ),
+                line=dict(color=PRIMARY_DARK, width=1),
             ),
             text=display_values,
             textposition="outside",
@@ -304,18 +314,22 @@ def _donut_chart(
         .reset_index(drop=True)
     )
     raw_labels = [str(value) for value in ordered[label_col]]
-    wrapped_labels = [_wrap_label(value, 30) for value in ordered[label_col]]
     values = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
-    displayed_center = (
-        center_text if center_text is not None else f"{int(values.sum()):,}"
+    total = values.sum()
+    displayed_center = center_text if center_text is not None else f"{int(total):,}"
+    # Plotly recalculates its slice percentages when a category is hidden.
+    shares = (
+        [f"{(value / total if total else 0):.1%}" for value in values]
+        if show_percent
+        else [""] * len(values)
     )
     value_template = "%{text}" if one_decimal else f"%{{value:,}}{value_suffix}"
     texttemplate = (
-        value_template + "<br>%{percent:.1%}" if show_percent else value_template
+        value_template + "<br>%{customdata[1]}" if show_percent else value_template
     )
-    hovertemplate = "%{customdata}<br>" + value_label + ": " + value_template
+    hovertemplate = "%{customdata[0]}<br>" + value_label + ": " + value_template
     if show_percent:
-        hovertemplate += "<br>" + content.CHART_LABELS.share + ": %{percent:.1%}"
+        hovertemplate += "<br>" + content.CHART_LABELS.share + ": %{customdata[1]}"
     hovertemplate += "<extra></extra>"
     height = theme.number("chart-height-donut")
     colors = _category_colors(
@@ -326,7 +340,7 @@ def _donut_chart(
 
     fig = go.Figure(
         go.Pie(
-            labels=wrapped_labels,
+            labels=raw_labels,
             values=values,
             text=(
                 [
@@ -336,17 +350,18 @@ def _donut_chart(
                 if one_decimal
                 else None
             ),
-            customdata=raw_labels,
+            customdata=list(zip(raw_labels, shares)),
             hole=theme.number("chart-donut-hole"),
             sort=False,
             direction="clockwise",
             marker=dict(
                 colors=colors,
-                line=dict(color=theme.value("on-accent"), width=theme.number("chart-donut-border-width")),
+                pattern=dict(shape=[["", "/", "\\", "x", "-", "+", ".", "|"][_category_index(label) % 8] for label in raw_labels], fgcolor=PRIMARY_DARK, fillmode="overlay", solidity=0.12, size=10),
+                line=dict(color=PRIMARY_DARK, width=theme.number("chart-donut-border-width")),
             ),
             textposition="inside",
             texttemplate=texttemplate,
-            textfont=dict(color=theme.value("on-accent"), size=theme.number("chart-label-size")),
+            textfont=dict(color=TEXT, size=theme.number("chart-label-size")),
             insidetextorientation="horizontal",
             hovertemplate=hovertemplate,
         )
@@ -369,7 +384,6 @@ def _donut_chart(
                 )
                 for value in pd.to_numeric(ordered[value_col], errors="coerce")
             ],
-            "show_percent": show_percent,
         },
         uniformtext=dict(minsize=theme.number("chart-small-label-size"), mode="hide"),
         annotations=[
@@ -538,7 +552,11 @@ def _aging_by_step_chart(
                  total=int(row.get('age_total_count', 0))) for _, row in table.iterrows()]
     fig = go.Figure(go.Bar(x=values, y=labels, orientation='h', text=display,
         textposition='outside', cliponaxis=False,
-        marker_color=_category_colors(labels, 'workflow_step'), customdata=list(zip(display, coverage)),
+        marker=dict(
+            color=_category_colors(labels, 'workflow_step'),
+            line=dict(color=PRIMARY_DARK, width=1),
+        ),
+        customdata=list(zip(display, coverage)),
         hovertemplate='%{y}<br>Median Case-Open Age: %{customdata[0]}<br>%{customdata[1]}<extra></extra>'))
     _base_layout(fig, title, height=max(theme.number('chart-aging-height-min'),
         theme.number('chart-aging-height-base') + theme.number('chart-aging-row-height') * len(table)))
@@ -588,7 +606,7 @@ def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
             y=rolling["rolling_7_day_avg"],
             name=content.CHART_LABELS.seven_day_average,
             mode="lines+markers",
-            line=dict(color=COLORWAY[1], width=theme.number("chart-line-width")),
+            line=dict(color=PRIMARY_DARK, dash="dot", width=theme.number("chart-line-width")),
             marker=dict(size=theme.number("chart-completion-point-size")),
             customdata=[
                 format_one_decimal(value) for value in rolling["rolling_7_day_avg"]
@@ -796,7 +814,11 @@ def _submitted_by_date_heatmap(table: pd.DataFrame) -> go.Figure:
             colorbar=dict(title=content.CHART_LABELS.submissions),
         )
     )
-    _base_layout(fig, title, height=theme.number("chart-height-heatmap"))
+    height = max(
+        theme.number("chart-height-heatmap"),
+        theme.number("chart-bar-height-base") + theme.number("chart-bar-row-height") * len(pivot),
+    )
+    _base_layout(fig, title, height=height)
     fig.update_xaxes(title=content.CHART_LABELS.submitted_date)
     fig.update_yaxes(title=content.CHART_LABELS.staff, automargin=True)
     return fig
@@ -1046,9 +1068,7 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
     stale_y = math.sqrt(stale_days)
 
     fig = go.Figure()
-    for trace_index, step_name in enumerate(
-        table["step_name"].drop_duplicates().tolist()
-    ):
+    for step_name in table["step_name"].drop_duplicates():
         step_rows = table.loc[table["step_name"].eq(step_name)].copy()
         last_activity_labels = (
             dashboard_time_series(step_rows["last_activity_at"])
@@ -1078,10 +1098,11 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
                 name=str(step_name),
                 legendgroup=str(step_name),
                 marker=dict(
-                    color=COLORWAY[trace_index % len(COLORWAY)],
+                    color=_category_color(step_name, "workflow_step"),
+                    symbol=["circle", "square", "diamond", "cross", "triangle-up", "star"][_category_index(step_name) % 6],
                     size=theme.number("chart-point-size"),
                     opacity=theme.number("chart-point-opacity"),
-                    line=dict(color=theme.value("on-accent"), width=theme.number("chart-point-border-width")),
+                    line=dict(color=PRIMARY_DARK, width=theme.number("chart-point-border-width")),
                 ),
                 customdata=customdata,
                 hovertemplate=(
@@ -1387,6 +1408,7 @@ def _plot_divs(
             "count",
             chart_content["submitted_by_workload"].title,
             content.CHART_LABELS.records,
+            dynamic_height=True,
             color_dimension="staff",
             category_order=analytics.team_members,
         ),
@@ -1486,6 +1508,27 @@ def _plot_divs(
 
 CATEGORY_SCRIPT = """
 <script>
+for (const layout of document.querySelectorAll('.donut-layout')) {
+  const plot = layout.querySelector('.js-plotly-plot');
+  const syncFocus = () => {
+    const button = layout.querySelector('.category-toggle[aria-pressed="true"]:focus');
+    // Plotly binds slice labels to the rendered groups. Hidden slices can change their order.
+    for (const slice of plot.querySelectorAll('.slice')) {
+      slice.classList.toggle('category-focused', slice.__data__.label === button?.dataset.categoryLabel);
+    }
+  };
+  layout.addEventListener('focusin', syncFocus);
+  layout.addEventListener('focusout', () => plot.querySelector('.category-focused')?.classList.remove('category-focused'));
+  const watchRedraws = () => {
+    if (plot.dataset.pdfReady !== 'true') return;
+    document.removeEventListener('dashboard-chart-ready', watchRedraws);
+    plot.on('plotly_afterplot', syncFocus);
+    syncFocus();
+  };
+  document.addEventListener('dashboard-chart-ready', watchRedraws);
+  watchRedraws();
+}
+
 document.addEventListener('click', async event => {
   const button = event.target.closest('.category-toggle');
   if (!button) return;
@@ -1513,16 +1556,11 @@ def _chart_category_list(fig: go.Figure, key: str) -> str:
     rows = []
     if pie:
         trace = fig.data[0]
-        total = sum(trace.values)
         categories = zip(
             trace.customdata, trace.marker.colors, fig.layout.meta["category_values"]
         )
-        for index, (label, color, value) in enumerate(categories):
-            share = ""
-            if fig.layout.meta["show_percent"]:
-                percentage = trace.values[index] / total if total else 0
-                share = f" · {percentage:.1%}"
-            rows.append((index, label, color, value + share))
+        for index, ((label, share), color, value) in enumerate(categories):
+            rows.append((index, label, color, f"{value} · {share}" if share else value))
     else:
         rows = [
             (index, trace.name, trace.marker.color, "")
@@ -1533,7 +1571,7 @@ def _chart_category_list(fig: go.Figure, key: str) -> str:
         f'aria-controls="{plot_id}" data-category-index="{index}" '
         f'data-category-label="{html.escape(str(fig.data[0].labels[index]) if pie else str(label), quote=True)}" '
         f'data-category-kind="{"pie" if pie else "trace"}">'
-        f'<span class="category-swatch" data-color="{SWATCH_TOKENS[str(color)]}" aria-hidden="true"></span>'
+        f'<span class="category-swatch" data-color="{SWATCH_TOKENS[str(color)]}" data-pattern="{html.escape(str(fig.data[0].marker.pattern.shape[index]), quote=True) if pie else ""}" data-symbol="{fig.data[index].marker.symbol if not pie else ""}" aria-hidden="true"></span>'
         f'<span class="category-name">{html.escape(str(label))}</span>'
         f"<strong>{html.escape(value)}</strong></button></li>"
         for index, label, color, value in rows
@@ -1695,7 +1733,7 @@ def _age_idle_action_matrix_card(
     div: str,
     table: pd.DataFrame,
 ) -> str:
-    """Render action controls and an initially hidden ID-only drilldown."""
+    """Render action controls and an initially hidden case drilldown."""
 
     chart_copy = content.CHART_CONTENT["age_idle_action_matrix"].formatted(
         content.PresentationContext(
@@ -1739,6 +1777,7 @@ def _age_idle_action_matrix_card(
     rows = [
         {
             "record_id": str(row["record_id"]),
+            "item_label": observation_value("item_label", row.get("item_label")),
             "step_name": str(row["step_name"]),
             "age_days": float(row["age_days"]),
             "idle_days": float(row["idle_days"]),
@@ -1782,6 +1821,7 @@ def _age_idle_action_matrix_card(
               <thead>
                 <tr>
                   <th>{html.escape(content.CHART_LABELS.package_id)}</th>
+                  <th>Item Label</th>
                   <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
                   <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
                   <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
@@ -1846,6 +1886,7 @@ def _age_idle_action_matrix_card(
               selected.forEach((record) => {{
                 const row = document.createElement("tr");
                 appendCell(row, record.record_id);
+                appendCell(row, record.item_label);
                 appendCell(row, record.step_name);
                 appendCell(row, `${{record.age_label}} days`);
                 appendCell(row, `${{record.idle_label}} days`);
@@ -1989,9 +2030,11 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
 
 
 def _observation_cell(column: str, value: object) -> str:
+    if column == "owner":
+        return html.escape(observation_value(column, value))
     if pd.isna(value) or str(value) == "":
         return ""
-    label = html.escape(str(value))
+    label = html.escape(observation_value(column, value))
     if column == "step_name":
         return (
             f'<span class="observation-chip workflow-chip"><span>{label}</span></span>'
@@ -2023,9 +2066,9 @@ def _observation_cell(column: str, value: object) -> str:
 
 def _table_html(exceptions: pd.DataFrame) -> str:
     columns = (
-        "exception_reasons",
         "record_id",
         "item_label",
+        "exception_reasons",
         "step_name",
         "status",
         "owner",
@@ -2074,7 +2117,9 @@ def _table_html(exceptions: pd.DataFrame) -> str:
         )
         package_id = html.escape(str(row.get('record_id', '')), quote=True)
         reasons = html.escape(json.dumps(str(row.get('exception_reasons', '')).split('; ')), quote=True)
-        rows.append(f'<tr data-package-id="{package_id}" data-reasons="{reasons}">{cells}</tr>')
+        attributes = ' '.join(f'data-{field}="{html.escape(observation_value(field, row.get(field)), quote=True)}"' for field in ('step_name', 'status', 'owner'))
+        item_label = html.escape(observation_value('item_label', row.get('item_label')), quote=True)
+        rows.append(f'<tr data-package-id="{package_id}" data-item-label="{item_label}" data-reasons="{reasons}" {attributes}>{cells}</tr>')
     colgroup = "".join(f'<col data-field="{column}">' for column in table.columns)
     return (
         '<table class="data-table observation-table">'

@@ -75,3 +75,4 @@ data/private/
 .idea/
 .vscode/
 tempCodeRunnerFile.py
+tasks/

@@ -202,8 +202,8 @@ def test_drilldown_rounding_matches_chart_and_kpi(page, tmp_path):
     _select_tab(page, 'risk-panel')
     page.locator('[data-action-bucket="young_active"]').click()
     cells = page.locator('#age-idle-action-rows td')
-    expect(cells.nth(2)).to_have_text("2.6 days")
-    expect(cells.nth(3)).to_have_text("1.3 days")
+    expect(cells.nth(3)).to_have_text("2.6 days")
+    expect(cells.nth(4)).to_have_text("1.3 days")
     assert page.locator('#plot-age-idle-action-matrix').evaluate(
         'plot => plot.data[0].customdata[0][2]'
     ) == "2.6"
@@ -300,6 +300,60 @@ def test_failed_enhancement_restores_the_readable_report(page, tmp_path):
     assert page.locator('[data-tab-panel="sections"]:visible').count() == 7
 
 
+def test_donut_slice_shares_use_the_full_case_total_when_a_category_is_hidden(page, tmp_path):
+    _open(page, _report(tmp_path / 'shares.html'))
+    _select_tab(page, 'operations-panel')
+    plot = page.locator('#plot-owner-workload')
+    button = page.locator('[aria-controls="plot-owner-workload"].category-toggle').first
+    shares = plot.locator('.slicetext .line').filter(has_text='%')
+    expect(shares.first).to_have_text('20.0%')
+
+    button.click()
+    expect(button).to_have_attribute('aria-pressed', 'false')
+    page.wait_for_function("() => document.getElementById('plot-owner-workload').layout.hiddenlabels.length === 1")
+    expect(shares.filter(has_text='25.0%')).to_have_count(0)
+    expect(shares.first).to_have_text('20.0%')
+
+
+def test_donut_highlights_only_the_hovered_or_keyboard_focused_category(page, tmp_path):
+    _open(page, _report(tmp_path / 'chart-hover.html'))
+    _select_tab(page, 'operations-panel')
+    plot = page.locator('#plot-in-the-works-by-step')
+    slices = plot.locator('.slice .surface')
+    segment = slices.first
+    segment.scroll_into_view_if_needed()
+    normal = segment.evaluate("e => getComputedStyle(e).strokeWidth")
+    point = segment.evaluate("""e => {
+      const box = e.getBoundingClientRect();
+      for (let y = box.top + 4; y < box.bottom; y += 8) {
+        for (let x = box.left + 4; x < box.right; x += 8) {
+          if (document.elementFromPoint(x, y) === e) return {x, y};
+        }
+      }
+    }""")
+    page.mouse.move(point['x'], point['y'])
+    expect(plot.locator('.hoverlayer .hovertext')).to_be_visible()
+    assert segment.evaluate("e => getComputedStyle(e).strokeWidth") != normal
+    assert segment.evaluate("e => getComputedStyle(e).filter") != 'none'
+    page.mouse.move(0, 0)
+    expect(segment).to_have_css('stroke-width', normal)
+
+    button = page.locator('[aria-controls="plot-in-the-works-by-step"][data-category-kind="pie"]').first
+    page.keyboard.press('Tab')
+    button.focus()
+    expect(button).to_be_focused()
+    expect(segment).not_to_have_css('stroke-width', normal)
+    expect(slices.nth(1)).to_have_css('stroke-width', normal)
+    button.press('Enter')
+    expect(button).to_have_attribute('aria-pressed', 'false')
+    expect(segment).to_have_css('stroke-width', normal)
+    button.press('Space')
+    expect(button).to_have_attribute('aria-pressed', 'true')
+    expect(segment).not_to_have_css('stroke-width', normal)
+    page.keyboard.press('Shift+Tab')
+    expect(segment).to_have_css('stroke-width', normal)
+
+
 @pytest.mark.parametrize('width', [1440, 1280, 1024, 720, 390])
 def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
@@ -389,7 +443,7 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
     })""")
     assert table.locator('col').evaluate_all(
         'cols => cols.map(c => c.getBoundingClientRect().width)'
-    ) == [260, 140, 260, 320, 160, 180, 150, 200, 200, 200]
+    ) == [140, 260, 260, 320, 160, 180, 150, 200, 200, 200]
     assert table.locator('.observation-chip').count() == 12
     assert table.locator('.observation-chip').evaluate_all("""chips => chips.every(c =>
       c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <=

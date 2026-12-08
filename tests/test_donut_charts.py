@@ -27,16 +27,18 @@ def test_donut_chart_orders_and_displays_complete_category_counts() -> None:
     assert trace.sort is False
     assert list(trace.labels) == ["Gamma", "Alpha", "Beta"]
     assert list(trace.values) == [6, 2, 2]
-    assert list(trace.customdata) == ["Gamma", "Alpha", "Beta"]
+    assert [list(point) for point in trace.customdata] == [
+        ["Gamma", "60.0%"], ["Alpha", "20.0%"], ["Beta", "20.0%"],
+    ]
     assert list(trace.marker.colors) == [
         _category_color(label, "generic")
         for label in ["Gamma", "Alpha", "Beta"]
     ]
-    assert trace.marker.line.color == theme.value("on-accent")
+    assert trace.marker.line.color == theme.value("primary-dark")
     assert trace.marker.line.width == theme.number("chart-donut-border-width")
-    assert trace.texttemplate == "%{value:,}<br>%{percent:.1%}"
+    assert trace.texttemplate == "%{value:,}<br>%{customdata[1]}"
     assert "Cases: %{value:,}" in trace.hovertemplate
-    assert "Share: %{percent:.1%}" in trace.hovertemplate
+    assert "Share: %{customdata[1]}" in trace.hovertemplate
     assert figure.layout.annotations[0].text == "<b>10</b>"
     assert figure.layout.height == theme.number("chart-height-donut")
     assert figure.layout.showlegend is False
@@ -62,7 +64,7 @@ def test_donut_chart_keeps_plot_height_independent_of_category_count() -> None:
     figure = _donut_chart(table, "category", "count", "Open cases")
 
     assert list(figure.data[0].values) == [5, 4, 3, 2, 1]
-    assert "<br>" in figure.data[0].labels[0]
+    assert figure.data[0].labels[0] == "A workflow category with a long name"
     assert len(figure.data[0].labels) == len(table)
     assert figure.layout.height == theme.number("chart-height-donut")
     assert figure.layout.margin.b == theme.margin("chart-margin-donut")["b"]

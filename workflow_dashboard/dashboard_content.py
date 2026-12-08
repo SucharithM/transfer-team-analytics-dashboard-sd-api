@@ -328,6 +328,19 @@ KPI_CONTENT: Mapping[KpiKey, KpiContent] = MappingProxyType(
     }
 )
 
+MISSING_SUBMITTER = "Missing Name Data"
+
+
+def status_display_label(value: str) -> str:
+    text = value.strip()
+    key = "".join(text.casefold().split())
+    return {
+        "inprogress": "In Progress",
+        "needsreview": "Needs Review",
+        "completed": "Completed",
+    }.get(key, text)
+
+
 CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
     {
         "in_the_works_by_step": ChartContent(
@@ -347,10 +360,9 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
         "aging_by_step": ChartContent(
             title="Median Open-Case Age by Workflow Step",
             help_text=(
-                "The median age since submission of open cases grouped by their current workflow step. Time without "
-                "activity is included. Steps with older cases appear first; a "
-                "dash means there are not enough usable dates. Slices represent individual step medians, "
-                "not shares of total case age. The center shows the overall median."
+                "The bars show the median age since submission of open cases at each workflow step, "
+                "including time without activity. Steps with older cases appear first. The reference "
+                "line shows the overall median when enough cases have usable dates."
             ),
         ),
         "workflow_aging_matrix": ChartContent(
@@ -376,25 +388,23 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
         "owner_workload": ChartContent(
             title="Open Cases by Submitter",
             help_text=(
-                "Open cases grouped by the person who submitted them. Others combines submitters "
-                "outside the tranfer team; Not recorded means the submitter is missing. This shows who "
-                "submitted each case, not who is working on it now."
+                "Open cases grouped by the person who originally submitted them. "
+                f"{MISSING_SUBMITTER} means the submitter is missing."
             ),
         ),
         "submitted_by_workload": ChartContent(
             title="Submission Volume by Staff",
             help_text=(
-                "Open and completed cases grouped by who submitted them. Others combines submitters "
-                "outside the named team; Not recorded means the submitter is missing. These counts "
-                "cover the cases in this report."
+                "Open and completed cases in this report, grouped by submitter. "
+                f"{MISSING_SUBMITTER} means the submitter is missing."
             ),
         ),
         "submitted_by_date_activity": ChartContent(
             title="Cases Submitted by Staff and Date",
             help_text=(
                 "When the cases in this report were submitted, grouped by submitter. "
-                "Darker cells mean more cases. Others combines submitters outside the named team; Not "
-                "recorded means the submitter is missing. Cases without usable dates are left out."
+                f"Darker cells mean more cases. {MISSING_SUBMITTER} means the submitter is missing. "
+                "Cases without usable dates are left out."
             ),
         ),
         "closed_by_month": ChartContent(
@@ -616,10 +626,6 @@ WORKBOOK = WorkbookContent(
 )
 
 COMPLETION_DATE_NOTE = "Completion dates are estimated from the last recorded update."
-
-OTHER_SUBMITTERS = "Others"
-MISSING_SUBMITTER = "Not recorded"
-
 
 def action_bucket_labels(backlog_days: float) -> dict[str, str]:
     """Use the actual day boundary rather than an unexplained age threshold."""

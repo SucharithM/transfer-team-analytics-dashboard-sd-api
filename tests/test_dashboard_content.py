@@ -199,7 +199,7 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert markup.count('status-completed') == 1
     assert markup.count('status-unknown') == 1
     assert markup.count('aria-hidden="true" focusable="false"') == 5
-    for label in statuses[:5]:
+    for label in ["In Progress", "Needs Review", "Completed"]:
         assert f">{label}</span>" in markup
     assert '&lt;Unknown &amp; &quot;pending&quot;&gt;' in markup
     assert '&lt;Workflow &amp; &quot;review&quot;&gt;' in markup

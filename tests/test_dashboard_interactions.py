@@ -20,6 +20,24 @@ def _settled(page):
     }""")
 
 
+def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_path):
+    _open(page, _report(tmp_path / "report.html"))
+    _select_tab(page, "operations-panel")
+    expect(page.locator('[aria-controls="plot-owner-workload"] .category-name').get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+    _select_tab(page, "staff-panel")
+    expect(page.locator("#plot-submitted-by-workload .ytick").get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+    _select_tab(page, "staff-date-panel")
+    expect(page.locator("#plot-submitted-by-date-activity .ytick").get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+
 @pytest.mark.parametrize('width', [1440, 2560])
 def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
@@ -94,7 +112,7 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
-@pytest.mark.parametrize('width,height', [(1440, 900), (1024, 600)])
+@pytest.mark.parametrize('width,height', [(1440, 900), (1024, 600), (2560, 1440), (3840, 2160)])
 def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, tmp_path, width, height):
     page.set_viewport_size({'width': width, 'height': height})
     _open(page, _report(tmp_path / 'sidebar.html'))
@@ -416,3 +434,15 @@ def test_empty_overview_actions_do_not_offer_unavailable_risk_cases(page, tmp_pa
     page.locator('.overview-action[href="#problem-rows-table"]').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()
     expect(page.locator('#problem-rows-table .empty-table')).to_be_visible()
+
+
+def test_empty_sidebar_reaches_bottom_on_large_displays(page, tmp_path):
+    _open(page, _report(tmp_path / 'empty-sidebar.html', 'empty'))
+    for width, height in ((2560, 1440), (3840, 2160)):
+        page.set_viewport_size({'width': width, 'height': height})
+        for section in ('overview-panel', 'trends-panel', 'exceptions-panel'):
+            _select_tab(page, section)
+            _settled(page)
+            bounds = page.locator('.dashboard-sidebar').bounding_box()
+            assert bounds['y'] + bounds['height'] == pytest.approx(height, abs=1)
+            expect(page.locator('.sidebar-generated-at')).to_be_in_viewport()

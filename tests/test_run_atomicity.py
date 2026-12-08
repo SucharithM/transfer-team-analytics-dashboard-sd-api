@@ -183,11 +183,13 @@ def test_success_publishes_complete_set_and_commits_rendered_run(
     assert _snapshot_count(args.history_db) == 1
 
     with sqlite3.connect(args.history_db) as connection:
-        owner_count = connection.execute(
-            "SELECT COUNT(*) FROM owner_workload_history WHERE run_id = ?",
+        owners = connection.execute(
+            "SELECT owner FROM owner_workload_history WHERE run_id = ?",
             (result["run_id"],),
-        ).fetchone()[0]
-    assert owner_count == 6
+        ).fetchall()
+    assert {owner for (owner,) in owners} == set(
+        pd.read_csv(output_paths["csv"]).loc[lambda rows: ~rows["is_terminal"], "owner"]
+    )
 
     workbook = load_workbook(output_paths["excel"], read_only=True)
     history_rows = list(workbook["History Trends"].iter_rows(values_only=True))

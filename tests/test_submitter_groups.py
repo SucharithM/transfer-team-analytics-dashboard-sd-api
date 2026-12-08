@@ -1,51 +1,60 @@
 """Staff inventory must reconcile while preserving meaningful submitter groups."""
+from dataclasses import replace
+
 import pandas as pd
 
 from workflow_dashboard import theme
 
 from workflow_dashboard.analytics import (
     _submitted_by_date_activity,
-    _team_member_counts,
+    _submitter_counts,
+    _submitter_names,
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_content import action_bucket_labels
 from workflow_dashboard.dashboard_html import _category_color, _donut_chart, _age_idle_action_matrix_chart
-from workflow_dashboard.history import build_metric_definition, store_snapshot, load_history
+from workflow_dashboard.history import (
+    build_metric_definition,
+    load_history,
+    prepare_snapshot,
+    store_prepared_snapshot,
+    store_snapshot,
+)
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
 
-def test_submitter_groups_include_others_and_missing_without_losing_cases():
+def test_submitter_counts_keep_all_names_and_group_spelling_variants_and_missing():
     df = pd.DataFrame({'owner': [' Team, Member ', 'team,  member', 'Outside A',
                                  'Outside B', None, '', '   ', pd.NA]})
-    table = _team_member_counts(df, ('Team, Member', 'Zero, Member'))
+    table = _submitter_counts(_submitter_names(df))
     assert table.set_index('owner')['count'].to_dict() == {
-        'Team, Member': 2, 'Zero, Member': 0, 'Others': 2, 'Not recorded': 4}
+        'Team, Member': 2, 'Outside A': 1, 'Outside B': 1, 'Missing Name Data': 4}
     assert table['count'].sum() == len(df)
-    assert _team_member_counts(df.drop(columns='owner'), ()).set_index('owner')['count'].to_dict() == {
-        'Others': 0, 'Not recorded': 8}
+    assert _submitter_counts(_submitter_names(df.drop(columns='owner'))).set_index('owner')['count'].to_dict() == {
+        'Missing Name Data': 8}
 
 
-def test_dated_staff_groups_include_all_eligible_dates_and_zero_fill_members():
+def test_dated_staff_groups_include_and_zero_fill_only_submitters_with_eligible_dates():
     date = GENERATED_AT - pd.Timedelta(days=1)
-    df = pd.DataFrame({'owner': ['Team', 'Outside', None, 'Outside', 'Outside'],
-                       'submitted_at': [date, date, date, pd.NaT, GENERATED_AT + pd.Timedelta(days=1)]})
-    table = _submitted_by_date_activity(df, ('Team', 'Zero'), GENERATED_AT)
+    df = pd.DataFrame({'owner': ['Team', 'Outside', None, 'Missing Date', 'Future Date'],
+                       'submitted_at': [date, date - pd.Timedelta(days=1), date,
+                                        pd.NaT, GENERATED_AT + pd.Timedelta(days=1)]})
+    table = _submitted_by_date_activity(df, _submitter_names(df), GENERATED_AT)
     assert table.groupby('owner')['count'].sum().to_dict() == {
-        'Team': 1, 'Zero': 0, 'Others': 1, 'Not recorded': 1}
+        'Team': 1, 'Outside': 1, 'Missing Name Data': 1}
     assert table['count'].sum() == 3
-    assert len(table['submitted_date'].unique()) == 1
+    assert table['count'].eq(0).sum() == 3
 
 
-def test_submitter_group_colors_are_fixed():
+def test_missing_submitter_color_is_fixed_and_named_submitters_get_colors():
     order = DashboardConfig().team_members
-    assert _category_color('Others', 'staff', category_order=order) == theme.value("staff-other")
-    assert _category_color('Not recorded', 'staff', category_order=order) == theme.value("staff-missing")
-    table = _team_member_counts(pd.DataFrame({'owner': ['External', None, order[0]]}), order)
+    assert _category_color('Missing Name Data', 'staff', category_order=order) == theme.value("staff-missing")
+    table = _submitter_counts(_submitter_names(pd.DataFrame({'owner': ['External', None, order[0]]})))
     chart = _donut_chart(table, 'owner', 'count', 'Staff', color_dimension='staff', category_order=order)
-    colors = dict(zip(chart.data[0].customdata, chart.data[0].marker.colors))
-    assert colors['Others'] == theme.value("staff-other")
-    assert colors['Not recorded'] == theme.value("staff-missing")
+    colors = dict(zip(chart.data[0].labels, chart.data[0].marker.colors))
+    assert colors['External'] == _category_color('External', 'staff', category_order=order)
+    assert colors['Missing Name Data'] == theme.value("staff-missing")
     assert sum(chart.data[0].values) == 3
 
 
@@ -55,16 +64,36 @@ def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_p
     config = DashboardConfig()
     analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
     definition = build_metric_definition(config, df, source='fixture')
-    assert definition.metric_definition_version == 11
-    assert 'roster_plus_others_and_not_recorded' in definition.definition_json
+    assert definition.metric_definition_version == 12
+    assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_not_recorded'
     db = tmp_path / 'history.sqlite'
     store_snapshot(db, analytics, definition, source='fixture')
     _, owners, _ = load_history(db, source='fixture', definition_hash=definition.definition_hash)
-    assert {'Others', 'Not recorded'}.issubset(set(owners.owner))
+    assert {'Outside, Person', 'Missing Name Data'}.issubset(set(owners.owner))
     assert owners.in_the_works_count.sum() == len(analytics.in_the_works)
-    old_hash = build_metric_definition(config, df, source='fixture', metric_definition_version=8).definition_hash
+    old_hash = build_metric_definition(config, df, source='fixture', metric_definition_version=11).definition_hash
     old_history, _, _ = load_history(db, source='fixture', definition_hash=old_hash)
     assert old_history.empty
+
+
+def test_earlier_missing_name_labels_keep_the_same_history_series(tmp_path):
+    df = sample_cases()
+    df.loc[df.index[0], 'owner'] = None
+    config = DashboardConfig()
+    analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
+    definition = build_metric_definition(config, df, source='fixture')
+    prepared = prepare_snapshot(analytics, definition, source='fixture')
+    earlier = replace(prepared, owner_counts=(("Not recorded", 1),))
+    db = tmp_path / 'history.sqlite'
+    store_prepared_snapshot(db, earlier)
+    current = store_snapshot(db, analytics, definition, source='fixture')
+
+    snapshots, owners, _ = load_history(db, source='fixture', definition_hash=definition.definition_hash)
+    assert set(snapshots.run_id) == {prepared.run_id, current}
+    missing = owners.loc[owners.owner.eq('Missing Name Data')]
+    assert set(missing.run_id) == {prepared.run_id, current}
+    assert missing.in_the_works_count.tolist() == [1, 1]
+    assert 'Not recorded' not in set(owners.owner)
 
 
 def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():

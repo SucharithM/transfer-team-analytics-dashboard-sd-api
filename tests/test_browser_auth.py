@@ -812,6 +812,47 @@ def test_browser_mode_rejects_credentials_in_configured_url():
     assert TOKEN not in str(error.value)
 
 
+@pytest.mark.parametrize("command", ["inspect", "run"])
+def test_cli_rejects_portal_url_override_before_browser_start(
+    command, monkeypatch, tmp_path, capsys
+):
+    from workflow_dashboard import __main__ as cli
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n")
+    monkeypatch.setenv("WORKFLOW_API_URL", "https://tenant.example.test/central/submissions")
+    monkeypatch.setattr(
+        auth.mp, "get_context", lambda *args: pytest.fail("browser worker initialized")
+    )
+
+    assert cli.main([command, "--source", "api", "--browser-channel", "chrome"]) == 2
+    output = capsys.readouterr()
+    message = json.loads(output.out)["error"]
+    assert "WORKFLOW_API_URL" in message
+    assert "/flow/api/user-dashboard/packages" in message
+    assert "Complete SSO" not in output.err
+
+
+@pytest.mark.parametrize("override", [None, DEFAULT_API_URL.replace("tenant.", "other.")])
+def test_browser_preflight_accepts_configured_packages_path(override, monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n")
+    if override is None:
+        monkeypatch.delenv("WORKFLOW_API_URL", raising=False)
+    else:
+        monkeypatch.setenv("WORKFLOW_API_URL", override)
+
+    def worker_boundary(method):
+        assert method == "spawn"
+        raise RuntimeError("worker boundary reached")
+
+    monkeypatch.setattr(auth.mp, "get_context", worker_boundary)
+    config = load_config(env_file=env_file)
+    assert config.api_url == (override or DEFAULT_API_URL)
+    with pytest.raises(RuntimeError, match="worker boundary reached"):
+        auth.browser_fetch(config)
+
+
 def test_cli_defaults_to_browser_and_fixture_does_not_launch_it(
     monkeypatch, tmp_path, capsys
 ):

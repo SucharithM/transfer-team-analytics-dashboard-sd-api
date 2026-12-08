@@ -13,7 +13,8 @@ def test_help_keyboard_focus_uses_opaque_ring(page, tmp_path):
     focused = page.locator('.info-button:focus-visible')
     assert focused.count() == 1
     assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == 'solid'
-    assert focused.evaluate("e => getComputedStyle(e).outlineColor") == 'rgb(18, 87, 209)'
+    rgb = ', '.join(str(int(theme.value('focus-ring')[i:i + 2], 16)) for i in (1, 3, 5))
+    assert focused.evaluate("e => getComputedStyle(e).outlineColor") == f'rgb({rgb})'
 
 
 def test_default_focus_ring_has_sufficient_contrast():

@@ -16,10 +16,10 @@ from .dashboard_content import (
     KPI_CONTENT,
     KpiKey,
     MISSING_SUBMITTER,
-    OTHER_SUBMITTERS,
     PresentationContext,
     WORKFLOW_STEP_ORDER,
     action_bucket_labels,
+    status_display_label,
 )
 from .number_format import format_one_decimal
 from .time_utils import dashboard_time_series, dashboard_timestamp
@@ -304,6 +304,7 @@ def _age_idle_action_matrix(
 
     columns = [
         "record_id",
+        "item_label",
         "step_name",
         "age_days",
         "idle_days",
@@ -355,6 +356,8 @@ def _age_idle_action_matrix(
             else str(value).strip()
         )
     )
+
+    table["item_label"] = table.get("item_label", pd.Series("", index=table.index)).fillna("")
 
     backlog = table["age_days"].gt(config.backlog_age_days)
     stale = table["idle_days"].ge(config.stale_idle_days)
@@ -678,7 +681,8 @@ def _status_mix(df: pd.DataFrame) -> pd.DataFrame:
         if "is_terminal" in df.columns
         else pd.Series(False, index=df.index, dtype=bool)
     )
-    completed_status = status_values.astype("string").str.strip().str.casefold().eq("completed")
+    status_values = status_values.astype("string").map(status_display_label, na_action="ignore")
+    completed_status = status_values.eq("Completed")
     status_values.loc[~terminal & completed_status] = "Completed status (still open)"
     status_values.loc[terminal] = "Completed"
     status_frame = pd.DataFrame({"status": status_values}, index=df.index)
@@ -741,76 +745,51 @@ def _median_by(
     ).reset_index(drop=True)
 
 
-def _member_key(value: object) -> str:
-    if value is None or pd.isna(value):
-        return ""
-    return " ".join(str(value).split()).casefold()
-
-
-def _team_member_counts(
-    df: pd.DataFrame, team_members: tuple[str, ...]
-) -> pd.DataFrame:
-    """Count every case, grouping non-roster and missing submitters explicitly."""
-
-    member_lookup = {_member_key(member): member for member in team_members}
-    counts = {member: 0 for member in team_members}
-    counts.setdefault(OTHER_SUBMITTERS, 0)
+def _submitter_names(df: pd.DataFrame) -> pd.Series:
     owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
-    for value, count in owners.value_counts(dropna=False).items():
-        member = _submitter_group(value, member_lookup)
-        counts[member] = counts.get(member, 0) + int(count)
+    names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
+    names = names.fillna("")
+    display_names = {"": MISSING_SUBMITTER}
+    for name in sorted(names.unique()):
+        # Pick the same spelling for case variants regardless of API record order.
+        display_names.setdefault(name.casefold(), name)
+    return names.str.casefold().map(display_names)
+
+
+def _submitter_counts(submitters: pd.Series) -> pd.DataFrame:
     return (
-        pd.DataFrame(
-            [{"owner": member, "count": count} for member, count in counts.items()]
-        )
-        .sort_values(["count", "owner"], ascending=[True, True])
+        submitters.value_counts()
+        .rename_axis("owner")
+        .reset_index(name="count")
+        .sort_values(["count", "owner"])
         .reset_index(drop=True)
     )
 
 
-def _submitter_group(value: object, member_lookup: dict[str, str]) -> str:
-    key = _member_key(value)
-    if not key:
-        return MISSING_SUBMITTER
-    return member_lookup.get(key, OTHER_SUBMITTERS)
-
-
 def _submitted_by_date_activity(
     df: pd.DataFrame,
-    team_members: tuple[str, ...],
+    submitters: pd.Series,
     generated_at: pd.Timestamp,
 ) -> pd.DataFrame:
-    if df.empty or "submitted_at" not in df.columns:
+    if "submitted_at" not in df.columns:
         return pd.DataFrame(columns=["owner", "submitted_date", "count"])
 
-    metric = df.dropna(subset=["submitted_at"]).copy()
-    if metric.empty:
-        return pd.DataFrame(columns=["owner", "submitted_date", "count"])
-
-    member_lookup = {_member_key(member): member for member in team_members}
-    metric["owner"] = metric.get(
-        "owner", pd.Series(None, index=metric.index, dtype=object)
-    ).map(
-        lambda value: _submitter_group(value, member_lookup)
-    )
-
-    submitted_at = dashboard_time_series(metric["submitted_at"])
+    submitted_at = dashboard_time_series(df["submitted_at"])
     generated_timestamp = dashboard_timestamp(generated_at)
     eligible = submitted_at.notna() & (submitted_at <= generated_timestamp)
-    metric = metric.loc[eligible].copy()
-    if metric.empty:
+    if not eligible.any():
         return pd.DataFrame(columns=["owner", "submitted_date", "count"])
 
-    metric["submitted_date"] = submitted_at.loc[eligible].dt.date
-    counts = (
-        metric.groupby(["owner", "submitted_date"], dropna=False).size().rename("count")
+    metric = pd.DataFrame(
+        {
+            "owner": submitters.loc[eligible],
+            "submitted_date": submitted_at.loc[eligible].dt.date,
+        }
     )
+    counts = metric.groupby(["owner", "submitted_date"]).size().rename("count")
     dates = sorted(metric["submitted_date"].unique())
-    members = list(dict.fromkeys((*team_members, OTHER_SUBMITTERS)))
-    if metric["owner"].eq(MISSING_SUBMITTER).any() and MISSING_SUBMITTER not in members:
-        members.append(MISSING_SUBMITTER)
     complete_index = pd.MultiIndex.from_product(
-        [members, dates], names=["owner", "submitted_date"]
+        [metric["owner"].unique(), dates], names=["owner", "submitted_date"]
     )
     return (
         counts.reindex(complete_index, fill_value=0)
@@ -1105,9 +1084,10 @@ def build_analytics(
         else None
     )
     oldest_age = valid_age_values.max() if not valid_age_values.empty else None
-    submitted_by_workload = _team_member_counts(df, config.team_members)
+    submitters = _submitter_names(df)
+    submitted_by_workload = _submitter_counts(submitters)
     submitted_by_date_activity = _submitted_by_date_activity(
-        df, config.team_members, generated_at
+        df, submitters, generated_at
     )
     daily_closures = _daily_closures(fully_processed, generated_at)
     closed_by_month = _closed_by_month(
@@ -1199,7 +1179,7 @@ def build_analytics(
             generated_at=generated_at,
             valid_idle_mask=valid_idle_mask,
         ),
-        "owner_workload": _team_member_counts(in_the_works, config.team_members),
+        "owner_workload": _submitter_counts(submitters.loc[in_the_works.index]),
         "submitted_by_workload": submitted_by_workload,
         "submitted_by_date_activity": submitted_by_date_activity,
         "daily_closures": daily_closures,
