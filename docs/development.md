@@ -40,7 +40,7 @@ existing variables there.
 
 ```css
 --font-ui: Arial;
---primary: #6d28d9;
+--primary: #00396e;
 --category-1: var(--primary);
 --featured-background: linear-gradient(
   125deg,
