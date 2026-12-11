@@ -130,7 +130,7 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     assert "Cases by Status" in html_text
     assert "Open Cases by Submitter" in html_text
     assert "Progress and Aging of Open Cases" in html_text
-    assert "Open Cases Risk and Action Overview" in html_text
+    assert "Open cases by age and activity" in html_text
     assert 'id="plot-age-idle-action-matrix"' in html_text
     assert 'id="age-idle-action-drilldown"' in html_text
     assert 'data-action-bucket="backlog_stale"' in html_text
@@ -150,13 +150,13 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
         "Typical Idle Time",
         "Current Open Cases",
         "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Open cases by age and activity",
     ):
         assert f'aria-label="About {label}"' in html_text
     for title in (
         "Current Open Cases",
         "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Open cases by age and activity",
     ):
         assert f'aria-label="{title}"' in html_text
         assert f"<h2>{title}</h2>" in html_text
@@ -223,7 +223,7 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     ) < html_text.index('aria-label="Progress and Aging of Open Cases"')
     assert html_text.index(
         'aria-label="Progress and Aging of Open Cases"'
-    ) < html_text.index('aria-label="Open Cases Risk and Action Overview"')
+    ) < html_text.index('aria-label="Open cases by age and activity"')
     assert ">I understand</button>" not in html_text
     assert "notice.showModal()" not in html_text
     assert "Please note that the dashboard metrics" not in html_text

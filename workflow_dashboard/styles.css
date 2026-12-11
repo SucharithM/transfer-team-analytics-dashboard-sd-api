@@ -91,13 +91,9 @@
   --risk-4: #dfb899;
   --risk-5: #d69d83;
   --risk-6: #c78070;
-  --bucket-young-active: #edf5f0;
-  --bucket-young-stale: #faf1df;
-  --bucket-backlog-active: #f7e7d8;
-  --bucket-backlog-stale: #f5e0e0;
+  --bucket-backlog-stale: #faf1ec;
   --chart-grid: #dbe4ee;
   --chart-paper: rgba(0, 0, 0, 0);
-  --chart-warning: #75451e;
   --chart-font-size: 13;
   --chart-label-size: 12;
   --chart-small-label-size: 11;
@@ -105,9 +101,9 @@
   --chart-center-value-offset: 14;
   --chart-center-caption-offset: -19;
   --chart-line-width: 3;
-  --chart-point-size: 11;
-  --chart-point-opacity: 0.82;
-  --chart-point-border-width: 1;
+  --chart-point-size: 7;
+  --chart-point-opacity: 0.68;
+  --chart-point-border-width: 0.6;
   --chart-donut-border-width: 2;
 
   /* Excel uses concrete colors and the first shared UI font, not CSS gradients. */
@@ -155,8 +151,8 @@
   --chart-completion-point-size: 6;
   --chart-bar-gap: 0.15;
   --chart-cell-gap: 3;
-  --chart-threshold-width: 2;
-  --chart-aged-threshold-width: 1.5;
+  --chart-threshold-width: 1;
+  --chart-aged-threshold-width: 1;
   --chart-threshold-dash: solid;
   --chart-aged-threshold-dash: dash;
 
@@ -620,14 +616,18 @@ h2 {
   position: sticky;
   z-index: 3;
 }
-.action-matrix-coverage {
+.action-matrix-coverage,
+.action-matrix-scale {
   color: var(--muted);
   font-size: var(--font-size-md);
-  margin: 7px 0 12px;
+  margin: 4px 0 12px;
+}
+.action-matrix-scale {
+  margin: 8px 0 4px;
 }
 .action-matrix-controls {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 4px;
   scroll-margin-top: 24px;
@@ -641,19 +641,20 @@ h2 {
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 10px;
+  gap: 8px;
   justify-content: space-between;
-  min-height: 54px;
-  padding: 9px 12px;
+  min-height: 48px;
+  padding: 8px 12px;
   text-align: left;
 }
 .action-group-button span {
   font-size: var(--font-size-sm);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
 }
 .action-group-button strong {
   font-size: 20px;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 .action-group-young_active {
@@ -1105,6 +1106,32 @@ button.trend-year-chip {
 }
 .risk-plot-scroll {
   overflow-x: auto;
+}
+.risk-plot-scroll .modebar-container {
+  left: 0;
+  right: auto !important;
+}
+.risk-plot-scroll .js-plotly-plot .plotly .modebar {
+  display: flex;
+  position: static;
+  padding: 0 4px;
+}
+.risk-plot-scroll .js-plotly-plot .plotly .modebar-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+}
+.risk-plot-scroll .modebar-btn:is(:hover, :focus-visible, .active) {
+  background: var(--primary-soft);
+}
+.risk-plot-scroll .modebar-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.action-matrix-card > .js-plotly-plot {
+  min-width: 0;
 }
 .current-open-grid .action-matrix-card {
   overflow: visible;

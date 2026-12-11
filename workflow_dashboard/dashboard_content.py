@@ -377,7 +377,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "age_idle_action_matrix": ChartContent(
-            title="Open Cases Risk and Action Overview",
+            title="Open cases by age and activity",
             help_text=(
                 "See which cases have been open longer since submission and which have had no "
                 "recent activity. Backlog means open for over {backlog_age_days:g} days since submission; idle "

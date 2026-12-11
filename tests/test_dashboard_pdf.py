@@ -243,7 +243,7 @@ def _prepare(page):
     for title in (
         "Current Open Cases",
         "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Open cases by age and activity",
     ):
         assert page.locator(f'.pdf-chart[alt="{title}"]').count() == 1
 

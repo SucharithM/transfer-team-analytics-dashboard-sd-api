@@ -110,7 +110,7 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     )
     assert (
         CHART_CONTENT["age_idle_action_matrix"].title
-        == "Open Cases Risk and Action Overview"
+        == "Open cases by age and activity"
     )
     assert "since submission" in (CHART_CONTENT["age_idle_action_matrix"].help_text)
     assert "Select a group or dot" in (

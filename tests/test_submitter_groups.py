@@ -1,4 +1,5 @@
 """Staff inventory must reconcile while preserving meaningful submitter groups."""
+import math
 from dataclasses import replace
 
 import pandas as pd
@@ -97,13 +98,22 @@ def test_earlier_missing_name_labels_keep_the_same_history_series(tmp_path):
 
 
 def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
-    analytics = build_analytics(sample_cases(), config=DashboardConfig(backlog_age_days=8), generated_at=GENERATED_AT)
+    analytics = build_analytics(
+        sample_cases(),
+        config=DashboardConfig(backlog_age_days=8, stale_idle_days=4, old_age_days=16),
+        generated_at=GENERATED_AT,
+    )
     chart = _age_idle_action_matrix_chart(analytics.chart_tables['age_idle_action_matrix'])
     labels = action_bucket_labels(8)
     assert labels['young_active'] == 'Up to 8 Days · Active'
     assert labels['backlog_stale'] == 'Over 8 Days · Idle'
     annotations = [a.text for a in chart.layout.annotations]
-    assert any('8 days backlog' in label for label in annotations)
+    assert "Backlog >8 days" in annotations
+    assert "Idle ≥4 days" in annotations
+    assert "16-day age reference" in annotations
+    priority_region, = [shape for shape in chart.layout.shapes if shape.type == "rect"]
+    assert priority_region.x0 == math.sqrt(8)
+    assert priority_region.y0 == math.sqrt(4)
     from workflow_dashboard.dashboard_html import _age_idle_action_matrix_card
     card = _age_idle_action_matrix_card('', analytics.chart_tables['age_idle_action_matrix'])
     assert 'Up to 8 Days · Active' in card

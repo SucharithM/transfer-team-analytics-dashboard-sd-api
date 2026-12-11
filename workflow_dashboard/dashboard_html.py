@@ -48,10 +48,6 @@ STAFF_COLORS = {
     content.MISSING_SUBMITTER.casefold(): theme.value("staff-missing"),
 }
 AGING_RISK_COLORS = tuple(theme.value(f"risk-{index}") for index in range(1, 7))
-ACTION_BUCKET_COLORS = {
-    bucket: theme.value(f"bucket-{bucket.replace('_', '-')}")
-    for bucket in ("young_active", "young_stale", "backlog_active", "backlog_stale")
-}
 SWATCH_TOKENS = {
     theme.value(token): token for token in (
         *CATEGORY_TOKENS,
@@ -1102,7 +1098,7 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
                     symbol=["circle", "square", "diamond", "cross", "triangle-up", "star"][_category_index(step_name) % 6],
                     size=theme.number("chart-point-size"),
                     opacity=theme.number("chart-point-opacity"),
-                    line=dict(color=PRIMARY_DARK, width=theme.number("chart-point-border-width")),
+                    line=dict(color=MUTED, width=theme.number("chart-point-border-width")),
                 ),
                 customdata=customdata,
                 hovertemplate=(
@@ -1120,23 +1116,16 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
             )
         )
 
-    quadrant_shapes = (
-        ("young_active", 0, backlog_x, 0, stale_y),
-        ("young_stale", 0, backlog_x, stale_y, y_max),
-        ("backlog_active", backlog_x, x_max, 0, stale_y),
-        ("backlog_stale", backlog_x, x_max, stale_y, y_max),
+    fig.add_shape(
+        type="rect",
+        x0=backlog_x,
+        x1=x_max,
+        y0=stale_y,
+        y1=y_max,
+        fillcolor=theme.value("bucket-backlog-stale"),
+        line=dict(width=0),
+        layer="below",
     )
-    for bucket, x0, x1, y0, y1 in quadrant_shapes:
-        fig.add_shape(
-            type="rect",
-            x0=x0,
-            x1=x1,
-            y0=y0,
-            y1=y1,
-            fillcolor=ACTION_BUCKET_COLORS[bucket],
-            line=dict(width=0),
-            layer="below",
-        )
 
     threshold_lines = (
         dict(type="line", x0=backlog_x, x1=backlog_x, y0=0, y1=y_max),
@@ -1147,7 +1136,7 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
         fig.add_shape(
             **line,
             line=dict(
-                color=PRIMARY_DARK if index != 1 else theme.value("chart-warning"),
+                color=PRIMARY_DARK if index != 1 else MUTED,
                 width=theme.number("chart-threshold-width" if index != 1 else "chart-aged-threshold-width"),
                 dash=theme.value("chart-threshold-dash" if index != 1 else "chart-aged-threshold-dash"),
             ),
@@ -1156,30 +1145,32 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
 
     fig.add_annotation(
         x=backlog_x,
-        y=1.07,
+        y=1,
         xref="x",
         yref="paper",
-        text=f"<b>{backlog_days:g} days backlog</b>",
+        text=f"Backlog >{backlog_days:g} days",
         showarrow=False,
         xanchor="right",
+        yanchor="bottom",
         font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
     )
     fig.add_annotation(
         x=old_x,
-        y=1.07,
+        y=1,
         xref="x",
         yref="paper",
-        text=f"<b>{old_days:g} days aged</b>",
+        text=f"{old_days:g}-day age reference",
         showarrow=False,
         xanchor="left",
-        font=dict(color=theme.value("chart-warning"), size=theme.number("chart-small-label-size")),
+        yanchor="bottom",
+        font=dict(color=MUTED, size=theme.number("chart-small-label-size")),
     )
     fig.add_annotation(
         x=0.985,
         y=stale_y,
         xref="paper",
         yref="y",
-        text=f"<b>{stale_days:g} days without activity</b>",
+        text=f"Idle ≥{stale_days:g} days",
         showarrow=False,
         xanchor="right",
         yanchor="bottom",
@@ -1189,6 +1180,12 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
     _base_layout(fig, title, height=theme.number("chart-height-risk"))
     fig.update_layout(
         height=theme.number("chart-height-risk"),
+        plot_bgcolor=theme.value("surface"),
+        modebar=dict(
+            bgcolor=theme.value("chart-paper"),
+            color=MUTED,
+            activecolor=PRIMARY_DARK,
+        ),
         showlegend=False,
         margin=theme.margin("chart-margin-risk"),
         legend=dict(
@@ -1472,7 +1469,7 @@ def _plot_divs(
             config={
                 "responsive": True,
                 "displaylogo": False,
-                "displayModeBar": "hover",
+                "displayModeBar": bool(fig.data) if key == "age_idle_action_matrix" else "hover",
                 "modeBarButtonsToRemove": ["lasso2d", "select2d", "sendChartToCloud"],
             },
         )
@@ -1801,6 +1798,7 @@ def _age_idle_action_matrix_card(
              role="group" aria-label="Choose an action group to reveal cases by Package ID">
           {"".join(buttons)}
         </div>
+        <p class="action-matrix-scale">Both axes use a square-root scale to give recent cases more room</p>
         {div}
         <section class="action-matrix-drilldown" id="age-idle-action-drilldown"
                  aria-labelledby="age-idle-action-drilldown-title" hidden>
