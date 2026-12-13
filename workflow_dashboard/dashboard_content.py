@@ -114,10 +114,6 @@ class PageContent:
     save_pdf_hint: str
     preparing_pdf: str
     pdf_error: str
-    save_pdf: str
-    save_pdf_hint: str
-    preparing_pdf: str
-    pdf_error: str
 
 
 @dataclass(frozen=True)
@@ -242,7 +238,7 @@ COMMON = CommonContent(
 
 CHART_LABELS = ChartLabels(
     age_unavailable="Age unavailable",
-    age_since_step_submission="Case Age (Days)",
+    age_since_step_submission="Case age (days)",
     action_group="Action group",
     aging_band="Aging band",
     backlog="Backlog Cases",
@@ -257,7 +253,7 @@ CHART_LABELS = ChartLabels(
     days="Days",
     median_age="Median Case-Open Age",
     median_completion="Median Completion Time",
-    idle_time="Days Since Last Activity",
+    idle_time="Days since last activity",
     last_activity="Last activity",
     open_cases="Open cases",
     package_id="Package ID",
@@ -344,21 +340,21 @@ def status_display_label(value: str) -> str:
 CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
     {
         "in_the_works_by_step": ChartContent(
-            title="Current Open Cases",
+            title="Current open cases",
             help_text=(
-                "Where open cases are in the evaluation process. Larger slices mean more cases at "
-                "that step."
+                "Where open cases are in the evaluation process. Longer bars mean more cases at "
+                "that step; colors group Transcript Evaluator and Faculty Evaluator steps."
             ),
         ),
         "status_mix": ChartContent(
-            title="Cases by Status",
+            title="Cases by status",
             help_text=(
                 "How cases are divided across their current statuses. Cases that have reached End "
                 "appear as Completed. Less common statuses may be grouped as Other."
             ),
         ),
         "aging_by_step": ChartContent(
-            title="Median Open-Case Age by Workflow Step",
+            title="Median open-case age by workflow step",
             help_text=(
                 "The bars show the median age since submission of open cases at each workflow step, "
                 "including time without activity. Steps with older cases appear first. The reference "
@@ -366,7 +362,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "workflow_aging_matrix": ChartContent(
-            title="Progress and Aging of Open Cases",
+            title="Progress and aging of open cases",
             help_text=(
                 "Counts open cases by workflow step and submission age. Cell labels and row totals "
                 "show volume; colors progress from lower-risk recently opened cases to higher-risk "
@@ -386,7 +382,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "owner_workload": ChartContent(
-            title="Open Cases by Submitter",
+            title="Open cases by submitter",
             help_text=(
                 "Open cases grouped by the person who originally submitted them. "
                 f"{MISSING_SUBMITTER} means the submitter is missing."
@@ -438,7 +434,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "recent_closures": ChartContent(
-            title="Cases Completed — Last 7 Days",
+            title="Cases completed — last 7 days",
             help_text=(
                 "Completions over the seven days ending yesterday. A zero means no completions that "
                 "day; today is shown separately in Cases Completed Today."
@@ -450,14 +446,21 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
 SECTION_CONTENT: Mapping[str, SectionContent] = MappingProxyType(
     {
         "overview": SectionContent(
-            eyebrow="Current snapshot",
+            eyebrow="",
             title="Cases Overview",
         ),
         "operations": SectionContent(
-            eyebrow="Current snapshot",
+            eyebrow="",
             title="Operational Workload",
             description=(
-                "Where open cases are concentrated and how long they have been open since submission."
+                "Where open cases are concentrated and how long they have been open since submission"
+            ),
+        ),
+        "risk": SectionContent(
+            eyebrow="",
+            title="Risk Overview",
+            description=(
+                "Open cases plotted by age since submission and days since last activity"
             ),
         ),
         "evaluation_types": SectionContent(
@@ -630,8 +633,8 @@ COMPLETION_DATE_NOTE = "Completion dates are estimated from the last recorded up
 def action_bucket_labels(backlog_days: float) -> dict[str, str]:
     """Use the actual day boundary rather than an unexplained age threshold."""
     return {
-        "young_active": f"Up to {backlog_days:g} Days · Active",
-        "young_stale": f"Up to {backlog_days:g} Days · Idle",
-        "backlog_active": f"Over {backlog_days:g} Days · Active",
-        "backlog_stale": f"Over {backlog_days:g} Days · Idle",
+        "young_active": f"Up to {backlog_days:g} days · Active",
+        "young_stale": f"Up to {backlog_days:g} days · Idle",
+        "backlog_active": f"Over {backlog_days:g} days · Active",
+        "backlog_stale": f"Over {backlog_days:g} days · Idle",
     }

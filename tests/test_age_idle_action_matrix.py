@@ -276,8 +276,65 @@ def test_dashboard_drilldown_is_hidden_and_contains_only_safe_fields(
     risk_panel = html_text.split('id="risk-panel"', 1)[1].split('id="evaluation-types-panel"', 1)[0]
     assert "Secret Submitter" not in risk_panel
     assert "<th>Package ID</th>" in html_text
+    assert "<th>Item label</th>" in html_text
     assert "<th>Workflow step</th>" in html_text
-    assert "<th>Case Age (Days)</th>" in html_text
-    assert "<th>Days Since Last Activity</th>" in html_text
+    assert "<th>Case age (days)</th>" in html_text
+    assert "<th>Days since last activity</th>" in html_text
     assert "<th>Last activity</th>" in html_text
     assert "2026-07-26 12:00 PM EDT" in html_text
+
+
+def test_risk_scatter_uses_role_tonal_palette_and_svg_legend_swatches() -> None:
+    from workflow_dashboard import theme
+    from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
+    from workflow_dashboard.dashboard_html import _chart_category_list
+
+    cases = [
+        _case(f"case-{idx}", age_days=idx + 2, idle_days=idx + 1, step_name=step)
+        for idx, step in enumerate(reversed(WORKFLOW_STEP_ORDER))
+    ]
+    table = _analytics(cases).chart_tables["age_idle_action_matrix"]
+    chart = _age_idle_action_matrix_chart(table)
+
+    assert [trace.name for trace in chart.data] == list(WORKFLOW_STEP_ORDER)
+    expected_transcript = list(theme.generate_shades(theme.value("role-transcript"), 4))
+    expected_faculty = list(theme.generate_shades(theme.value("role-faculty"), 2))
+    transcript_colors = [
+        trace.marker.color
+        for trace in chart.data
+        if trace.name.startswith("Transcript Evaluator")
+    ]
+    faculty_colors = [
+        trace.marker.color
+        for trace in chart.data
+        if trace.name.startswith("Faculty Evaluator")
+    ]
+    assert transcript_colors == expected_transcript
+    assert faculty_colors == expected_faculty
+    assert all(trace.marker.line.color == theme.value("surface") for trace in chart.data)
+
+    legend = _chart_category_list(chart, "age_idle_action_matrix")
+    assert legend.count('<svg class="category-swatch"') == len(WORKFLOW_STEP_ORDER)
+    assert "style=" not in legend
+    for trace in chart.data:
+        assert f'fill="{trace.marker.color}"' in legend
+
+
+def test_risk_card_renders_count_pill_shares_and_conditional_exclusion_copy() -> None:
+    complete = _analytics([
+        _case("young-active", age_days=2, idle_days=1),
+        _case("backlog-stale", age_days=15, idle_days=5),
+    ]).chart_tables["age_idle_action_matrix"]
+    complete_markup = _age_idle_action_matrix_card("", complete)
+    assert '<span class="card-count-pill">2 open cases</span>' in complete_markup
+    assert 'class="action-matrix-coverage"' not in complete_markup
+    assert '<span class="action-group-share">50.0%</span>' in complete_markup
+    assert "style=" not in complete_markup
+
+    partial = _analytics([
+        _case("valid", age_days=15, idle_days=5),
+        _case("missing", age_days=None, idle_days=1),
+    ]).chart_tables["age_idle_action_matrix"]
+    partial_markup = _age_idle_action_matrix_card("", partial)
+    assert '<span class="card-count-pill">1 of 2 open cases</span>' in partial_markup
+    assert "1 open case excluded for missing or invalid timing" in partial_markup

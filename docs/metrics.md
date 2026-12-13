@@ -44,7 +44,7 @@ durations and averages round half up to one decimal (`23.05` becomes `23.1`).
 CSV prefixes formula-like strings with an apostrophe. Excel stores source
 strings as literal text.
 
-Donut percentages use all chart cases, including slices hidden with the legend.
+Workload bar and status proportion percentages use all cases in each chart.
 The status chart combines spelling variants such as `NeedsReview` and `Needs Review`.
 
 Normalized data retains negative durations. Observations flag future timestamps

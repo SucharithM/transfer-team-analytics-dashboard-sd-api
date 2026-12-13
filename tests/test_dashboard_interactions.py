@@ -23,7 +23,7 @@ def _settled(page):
 def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_path):
     _open(page, _report(tmp_path / "report.html"))
     _select_tab(page, "operations-panel")
-    expect(page.locator('[aria-controls="plot-owner-workload"] .category-name').get_by_text(
+    expect(page.locator("#plot-owner-workload .ytick").get_by_text(
         "Outside, Person", exact=True
     )).to_be_visible()
 
@@ -86,7 +86,7 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
         expect(guide.locator('.legend-item')).to_have_count(6)
         expect(page.locator('#tab-' + tab)).to_have_attribute('aria-selected', 'true')
         if width > 900:
-            assert page.locator('.dashboard-sidebar').bounding_box()['y'] == pytest.approx(76, abs=1)
+            assert page.locator('.dashboard-sidebar').bounding_box()['y'] == pytest.approx(60, abs=1)
         assert guide.evaluate('''dialog => {
           const rect = dialog.getBoundingClientRect();
           return rect.left >= 15 && rect.top >= 15 && rect.right <= innerWidth - 15
@@ -118,15 +118,15 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
     _open(page, _report(tmp_path / 'sidebar.html'))
     sidebar = page.locator('.dashboard-sidebar')
     timestamp = sidebar.locator('.sidebar-generated-at')
-    expect(timestamp).to_have_text(page.locator('.generated-at').inner_text())
+    expect(timestamp).to_contain_text('Generated ')
     assert timestamp.evaluate('p => parseFloat(getComputedStyle(p).fontSize)') <= 12
     for section in ('overview-panel', 'trends-panel', 'overview-panel'):
         _select_tab(page, '' + section)
         _settled(page)
         page.evaluate("window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
         bounds = sidebar.bounding_box()
-        assert bounds['y'] == pytest.approx(76, abs=1)
-        assert bounds['height'] == height - 76
+        assert bounds['y'] == pytest.approx(60, abs=1)
+        assert bounds['height'] == height - 60
         button = sidebar.locator('#save-pdf').bounding_box()
         guide = sidebar.locator('#show-workflow-guide').bounding_box()
         generated = timestamp.bounding_box()
@@ -213,7 +213,7 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
     page.set_viewport_size({"width": 1440, "height": 400})
     _open(page, _report(tmp_path / "report.html"))
     # Allow this geometry check to place a card against either viewport edge.
-    page.add_style_tag(content='#overview-panel { min-height: 1200px; }')
+    page.add_style_tag(content='#overview-panel { min-height: 1200px; padding-top: 200px; }')
     trigger = page.locator(".kpi .info-button").first
     tip = page.locator("#" + trigger.get_attribute("aria-describedby"))
     trigger.evaluate("""button => window.scrollTo({

@@ -27,7 +27,7 @@ def test_navigation_preserves_report_headings_and_components(tmp_path):
     assert markup.count(' data-tab-panel="sections"') == 7
     assert markup.count(' data-tab-panel="operations"') == 2
     assert markup.count(' data-tab-panel="staff"') == 2
-    assert markup.count('class="plotly-graph-div') == 15
+    assert markup.count('class="plotly-graph-div') == 14
     assert markup.count('<dialog ') == 1
     for obsolete in ('Hide guide', 'legend-toggle', 'guide-ready', 'is-collapsed', 'setGuideExpanded'):
         assert obsolete not in markup
@@ -49,8 +49,8 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
     if width > 900:
         sidebar = page.locator('.dashboard-sidebar').bounding_box()
         assert sidebar['x'] == pytest.approx(0, abs=1)
-        assert sidebar['width'] == 208
-        assert page.locator('#overview-panel').bounding_box()['x'] == 240
+        assert sidebar['width'] == 240
+        assert page.locator('#overview-panel').bounding_box()['x'] == 272
     assert page.locator('.kpi-grid').evaluate(
         'grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length'
     ) == (4 if width >= 1280 else 2)
@@ -69,19 +69,14 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
     if os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR') and (scenario == 'sample' or width in (1440, 390)):
         page.screenshot(path=str(Path(os.environ['DASHBOARD_PDF_ARTIFACT_DIR']) / f'dashy-{scenario}-{width}.png'), full_page=True)
     sidebar_link = page.locator('[data-tab-list="sections"] a').first
-    assert sidebar_link.bounding_box()['height'] >= 44
+    assert sidebar_link.bounding_box()['height'] >= 36
     assert sidebar_link.evaluate('link => getComputedStyle(link).alignItems') == 'center'
     _select_tab(page, 'operations-panel')
     link = page.locator('[data-tab-list="operations"] a').first
     assert link.evaluate(
         'link => getComputedStyle(link).alignItems'
-    ) in ('flex-end', 'flow-end')
-    assert link.bounding_box()['height'] == 34
-    assert link.evaluate('''link => {
-      const text = document.createRange();
-      text.selectNodeContents(link);
-      return text.getBoundingClientRect().top - link.getBoundingClientRect().top;
-    }''') <= 12
+    ) == 'center'
+    assert link.bounding_box()['height'] >= 36
     assert page.locator('.dashboard-tabs').evaluate(
         'shell => getComputedStyle(shell).marginTop'
     ) == '0px'
@@ -173,6 +168,13 @@ def test_deep_links_history_and_view_list(page, tmp_path):
     page.reload()
     expect(page.locator('#staff-date-panel')).to_be_visible()
     _select_tab(page, 'overview-panel')
+    trends_link = page.locator('#overview-panel a.overview-link[href="#trends-panel"]')
+    expect(trends_link).to_have_text('Explore trends →')
+    assert page.locator('#trends-panel a.overview-link').count() == 0
+    trends_link.click()
+    expect(page.locator('#trends-panel')).to_be_visible()
+    assert page.evaluate('location.hash') == '#trends-panel'
+    _select_tab(page, 'overview-panel')
     page.locator('.kpi-link').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()
     expect(page.locator('#problem-rows-table')).to_be_focused()
@@ -187,7 +189,9 @@ def test_age_bar_rounding_matches_kpi(page, tmp_path):
     _open(page, path)
     _select_tab(page, 'operations-panel')
     _select_tab(page, 'aging-panel')
-    expect(page.locator('#plot-aging-by-step .bartext').first).to_have_text('23.2 days')
+    annotations = page.locator('#plot-aging-by-step .annotation-text').all_text_contents()
+    assert '23.2 days' in annotations
+    assert 'Overall median: 23.2 days' in annotations
     assert page.locator('#plot-aging-by-step').evaluate('p => p.layout.shapes[0].x0') == 23.15
     assert next(k.value for k in analytics.kpis if k.key == "typical_wait_time") == "23.2 days"
 
@@ -214,7 +218,7 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _open(page, _report(tmp_path / 'report.html'))
     _select_tab(page, 'operations-panel')
-    columns = 1
+    columns = 2 if width >= 1280 else 1
     assert page.locator('.case-metrics-grid').evaluate(
         'grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length'
     ) == columns
@@ -242,13 +246,13 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
     _select_tab(page, 'operations-panel')
     _select_tab(page, 'case-metrics-panel')
     if width >= 1280:
-        assert page.locator('.case-metrics-grid').bounding_box()['height'] > 1000
+        assert page.locator('.case-metrics-grid').bounding_box()['height'] > 500
     if artifact_dir:
         page.locator('#case-metrics-panel').screenshot(path=str(Path(artifact_dir) / f'metrics-{width}.png'))
     _select_tab(page, 'trends-panel')
     if width > 900:
         page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop + 150, behavior: 'instant'})")
-        page.wait_for_function("() => Math.abs(document.querySelector('.dashboard-sidebar').getBoundingClientRect().top - 76) < 2")
+        page.wait_for_function("() => Math.abs(document.querySelector('.dashboard-sidebar').getBoundingClientRect().top - 60) < 2")
 
 
 def test_all_observations_scroll_and_print_without_changing_selection(page, tmp_path):
@@ -300,58 +304,14 @@ def test_failed_enhancement_restores_the_readable_report(page, tmp_path):
     assert page.locator('[data-tab-panel="sections"]:visible').count() == 7
 
 
-def test_donut_slice_shares_use_the_full_case_total_when_a_category_is_hidden(page, tmp_path):
+def test_workload_bar_charts_and_status_kpis_display_shares_and_pills(page, tmp_path):
     _open(page, _report(tmp_path / 'shares.html'))
     _select_tab(page, 'operations-panel')
-    plot = page.locator('#plot-owner-workload')
-    button = page.locator('[aria-controls="plot-owner-workload"].category-toggle').first
-    shares = plot.locator('.slicetext .line').filter(has_text='%')
-    expect(shares.first).to_have_text('20.0%')
-
-    button.click()
-    expect(button).to_have_attribute('aria-pressed', 'false')
-    page.wait_for_function("() => document.getElementById('plot-owner-workload').layout.hiddenlabels.length === 1")
-    expect(shares.filter(has_text='25.0%')).to_have_count(0)
-    expect(shares.first).to_have_text('20.0%')
-
-
-def test_donut_highlights_only_the_hovered_or_keyboard_focused_category(page, tmp_path):
-    _open(page, _report(tmp_path / 'chart-hover.html'))
-    _select_tab(page, 'operations-panel')
-    plot = page.locator('#plot-in-the-works-by-step')
-    slices = plot.locator('.slice .surface')
-    segment = slices.first
-    segment.scroll_into_view_if_needed()
-    normal = segment.evaluate("e => getComputedStyle(e).strokeWidth")
-    point = segment.evaluate("""e => {
-      const box = e.getBoundingClientRect();
-      for (let y = box.top + 4; y < box.bottom; y += 8) {
-        for (let x = box.left + 4; x < box.right; x += 8) {
-          if (document.elementFromPoint(x, y) === e) return {x, y};
-        }
-      }
-    }""")
-    page.mouse.move(point['x'], point['y'])
-    expect(plot.locator('.hoverlayer .hovertext')).to_be_visible()
-    assert segment.evaluate("e => getComputedStyle(e).strokeWidth") != normal
-    assert segment.evaluate("e => getComputedStyle(e).filter") != 'none'
-    page.mouse.move(0, 0)
-    expect(segment).to_have_css('stroke-width', normal)
-
-    button = page.locator('[aria-controls="plot-in-the-works-by-step"][data-category-kind="pie"]').first
-    page.keyboard.press('Tab')
-    button.focus()
-    expect(button).to_be_focused()
-    expect(segment).not_to_have_css('stroke-width', normal)
-    expect(slices.nth(1)).to_have_css('stroke-width', normal)
-    button.press('Enter')
-    expect(button).to_have_attribute('aria-pressed', 'false')
-    expect(segment).to_have_css('stroke-width', normal)
-    button.press('Space')
-    expect(button).to_have_attribute('aria-pressed', 'true')
-    expect(segment).not_to_have_css('stroke-width', normal)
-    page.keyboard.press('Shift+Tab')
-    expect(segment).to_have_css('stroke-width', normal)
+    expect(page.locator('#plot-status-mix .status-kpi')).not_to_have_count(0)
+    expect(page.locator('#plot-status-mix .status-bar-segment')).not_to_have_count(0)
+    expect(page.locator('#plot-owner-workload .bartext').first).to_contain_text('%')
+    expect(page.locator('#plot-in-the-works-by-step .bartext').first).to_contain_text('%')
+    assert page.locator('#operations-panel .card-count-pill').count() == 5
 
 
 @pytest.mark.parametrize('width', [1440, 1280, 1024, 720, 390])
@@ -364,28 +324,12 @@ def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
         _select_tab(page, panel)
         plot = page.locator('#' + plot_id)
         card = plot.locator('xpath=ancestor::div[contains(@class,"chart-container")][1]')
-        if plot_id == 'plot-aging-by-step':
-            assert plot.evaluate('p => p.data[0].type') == 'bar'
-            card.locator('summary').click()
-            assert card.locator('.chart-data-table tbody tr:visible').count() > 0
-            continue
-        rows = card.locator('.category-toggle')
-        assert rows.count() > 0
-        assert plot.evaluate('p => p._fullLayout.showlegend') is False
-        bounds = plot.locator('.pielayer').bounding_box()
-        assert bounds['width'] >= (240 if width == 390 else 340)
-        assert card.locator('.chart-category-list').evaluate('e => e.scrollHeight <= e.clientHeight')
-        rows.first.scroll_into_view_if_needed()
-        rows.first.focus()
-        rows.first.press('Enter')
-        expect(rows.first).to_have_attribute('aria-pressed', 'false')
-        page.wait_for_function('id => document.getElementById(id).layout.hiddenlabels.length === 1', arg=plot_id)
-        rows.first.press('Space')
-        expect(rows.first).to_have_attribute('aria-pressed', 'true')
-        page.wait_for_function('id => document.getElementById(id).layout.hiddenlabels.length === 0', arg=plot_id)
+        assert plot.evaluate('p => p.data[0].type') == 'bar'
+        card.locator('summary').click()
+        assert card.locator('.chart-data-table tbody tr:visible').count() > 0
     _select_tab(page, 'risk-panel')
     risk = page.locator('#plot-age-idle-action-matrix')
-    assert risk.evaluate('p => p._fullLayout.height') == 620
+    assert risk.evaluate('p => p._fullLayout.height') == 480
     assert risk.evaluate('p => p._fullLayout.showlegend') is False
     assert risk.evaluate('p => p.layout.annotations.length') == 3
     legend = page.locator('.action-matrix-card .chart-category-list')
@@ -485,3 +429,31 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
         return r.getClientRects().length === 1;
       });
     }""")
+
+
+def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _open(page, _report(tmp_path / "view-data.html"))
+    left = page.locator(".overview-charts > .chart-container").nth(0)
+    right = page.locator(".overview-charts > .chart-container").nth(1)
+    left_rest = left.bounding_box()["height"]
+    right_rest = right.bounding_box()["height"]
+    assert abs(left_rest - right_rest) <= 2
+
+    left.locator("summary").click()
+    assert left.bounding_box()["height"] > left_rest + 80
+    assert abs(right.bounding_box()["height"] - right_rest) <= 2
+
+    left.locator("summary").click()
+    right.locator("summary").click()
+    assert right.bounding_box()["height"] > right_rest + 80
+    assert abs(left.bounding_box()["height"] - left_rest) <= 2
+
+    _select_tab(page, "trends-panel")
+    trend_left = page.locator(".trend-grid > .chart-container").nth(0)
+    trend_right = page.locator(".trend-grid > .chart-container").nth(1)
+    trend_right_rest = trend_right.bounding_box()["height"]
+    trend_left_rest = trend_left.bounding_box()["height"]
+    trend_left.locator("summary").click()
+    assert trend_left.bounding_box()["height"] > trend_left_rest + 60
+    assert trend_right.bounding_box()["height"] <= trend_right_rest + 2

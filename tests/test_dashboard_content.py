@@ -59,6 +59,7 @@ def test_content_catalog_covers_all_dashboard_components() -> None:
     assert set(SECTION_CONTENT) == {
         "overview",
         "operations",
+        "risk",
         "evaluation_types",
         "staff",
         "trends",
@@ -81,9 +82,13 @@ def test_content_catalog_covers_all_dashboard_components() -> None:
 
 
 def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -> None:
-    assert CHART_CONTENT["in_the_works_by_step"].title == "Current Open Cases"
-    assert CHART_CONTENT["status_mix"].title == "Cases by Status"
+    assert CHART_CONTENT["in_the_works_by_step"].title == "Current open cases"
+    assert CHART_CONTENT["status_mix"].title == "Cases by status"
     assert "reached End appear as Completed" in CHART_CONTENT["status_mix"].help_text
+    assert SECTION_CONTENT["overview"].eyebrow == ""
+    assert SECTION_CONTENT["operations"].eyebrow == ""
+    assert SECTION_CONTENT["risk"].eyebrow == ""
+    assert SECTION_CONTENT["risk"].title == "Risk Overview"
     assert SECTION_CONTENT["evaluation_types"].eyebrow == "Case Overview"
     assert (
         SECTION_CONTENT["evaluation_types"].title
@@ -102,7 +107,7 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
         "median_open_age_summary",
         "median_completion_summary",
     }
-    assert CHART_CONTENT["owner_workload"].title == "Open Cases by Submitter"
+    assert CHART_CONTENT["owner_workload"].title == "Open cases by submitter"
     assert "valid/total" not in CHART_CONTENT["aging_by_step"].help_text
     assert "completeness" not in CHART_CONTENT["aging_by_step"].help_text
     assert (
@@ -116,7 +121,7 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     assert "Select a group or dot" in (
         CHART_CONTENT["age_idle_action_matrix"].help_text
     )
-    assert CHART_CONTENT["recent_closures"].title == "Cases Completed — Last 7 Days"
+    assert CHART_CONTENT["recent_closures"].title == "Cases completed — last 7 days"
     assert "last report saved" in CHART_CONTENT["backlog_trend"].help_text
     assert "last report saved" in CHART_CONTENT["age_trend"].help_text
 
@@ -232,14 +237,14 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
         'median_age_days': [2] * 40,
     })
     dashboard_html._plot_divs(analytics, history)
-    assert len(figures) == 15
+    assert len(figures) == 14
     assert 'plot-overview-backlog' not in figures
     assert 'plot-backlog-trend' in figures
     weekly = figures['plot-overview-completions'].data[0]
     assert len(weekly.x) == 7
     assert pd.Timestamp(weekly.x[-1]).date() < GENERATED_AT.tz_convert('America/New_York').date()
     markup = _kpi_html(analytics)
-    assert 'older than 9.0 days' in markup
+    assert 'older than 9 days' in markup
     assert f'<strong>{analytics.snapshot_metrics["backlog_count"]:,}</strong>' in markup
     assert 'kpi-help-backlog' in markup
     assert len(analytics.kpis) == 7

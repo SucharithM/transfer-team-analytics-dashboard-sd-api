@@ -208,7 +208,6 @@ NAVIGATION_SCRIPT = """
               link.setAttribute('aria-controls', panels[index].id);
               panels[index].setAttribute('role', 'tabpanel');
               panels[index].setAttribute('aria-labelledby', link.id);
-              panels[index].tabIndex = 0;
             });
           });
           groups.forEach(group => {

@@ -21,7 +21,7 @@ def test_risk_drilldown_includes_label_without_changing_hover_fields():
     markup = _age_idle_action_matrix_card('', table)
     payload = json.loads(markup.split('id="age-idle-action-data">')[1].split('</script>')[0])
     assert payload[0]['item_label'] == '<student>'
-    assert '<th>Item Label</th>' in markup
+    assert '<th>Item label</th>' in markup
 
 
 def test_pastel_labels_and_outlines_have_sufficient_contrast():
@@ -50,12 +50,13 @@ def test_missing_filter_options_and_labels_are_safe():
     assert '<td data-field="owner">Missing Name Data</td>' in _table_html(rows)
 
 
-def test_donut_patterns_follow_labels_when_counts_change():
-    from workflow_dashboard.dashboard_html import _donut_chart
-    def patterns(counts):
-        chart = _donut_chart(pd.DataFrame({'step': ['Transcript Evaluator', 'Faculty Evaluator - Initial Review'],
-                                         'count': counts}), 'step', 'count', 'Steps')
-        assert chart.data[0].marker.pattern.fillmode == 'overlay'
-        return dict(zip(chart.data[0].labels, chart.data[0].marker.pattern.shape))
-    assert patterns([5, 2]) == patterns([2, 5])
-    assert len(set(patterns([5, 2]).values())) == 2
+def test_workflow_role_colors_stay_consistent_when_counts_change():
+    from workflow_dashboard.dashboard_html import _workload_bar_chart
+    def colors(counts):
+        chart = _workload_bar_chart(
+            pd.DataFrame({'step': ['Transcript Evaluator', 'Faculty Evaluator - Initial Review'], 'count': counts}),
+            'step', 'count', 'Steps', color_dimension='workflow_role',
+        )
+        return dict(zip((label.replace('<br>', ' ') for label in chart.data[0].y), chart.data[0].marker.color))
+    assert colors([5, 2]) == colors([2, 5])
+    assert len(set(colors([5, 2]).values())) == 2

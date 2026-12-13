@@ -8,7 +8,7 @@ from .number_format import format_one_decimal
 from .time_utils import dashboard_timestamp
 
 
-def data_disclosure(plot_id, title, headers, rows):
+def data_disclosure(plot_id, title, headers, rows, *, numeric_columns=()):
     """Rows contain display cells, a calendar year, and an optional category."""
     headings = ''.join(f'<th scope="col">{html.escape(h)}</th>' for h in headers)
     body = ''.join(
@@ -16,7 +16,10 @@ def data_disclosure(plot_id, title, headers, rows):
         + ''.join(f'<td>{html.escape(str(cell))}</td>' for cell in cells) + '</tr>'
         for cells, year, category in rows
     )
-    table = (f'<table class="data-table chart-data-table"><caption>{html.escape(title)}</caption>'
+    table_classes = " ".join(
+        ["data-table", "chart-data-table", *(f"num-col-{idx + 1}" for idx in numeric_columns)]
+    )
+    table = (f'<table class="{table_classes}"><caption>{html.escape(title)}</caption>'
              f'<thead><tr>{headings}</tr></thead><tbody>{body}</tbody></table>') if rows else (
              f'<p>{html.escape(COMMON.empty_figure)}</p>')
     return (f'<details class="chart-data" data-chart-data="{html.escape(plot_id, quote=True)}">'
@@ -33,12 +36,14 @@ def chart_data(key, title, analytics, history=None, fig=None):
         'owner_workload': ('owner_workload', 'owner', 'Submitter'),
         'submitted_by_workload': ('submitted_by_workload', 'owner', 'Submitter'),
     }
+    numeric_columns: tuple[int, ...] = ()
     if key in categorical:
         source, column, heading = categorical[key]
         table = analytics.chart_tables[source]
         rows = [([str(row[column]), f"{int(row['count']):,}"], '', str(row[column]))
                 for _, row in table.iterrows()]
         headers = [heading, 'Cases']
+        numeric_columns = (1,)
     elif key == 'aging_by_step':
         table = analytics.chart_tables[key]
         rows = [([str(row['step_name']), format_one_decimal(row['age_days'], suffix=' days',
@@ -46,27 +51,32 @@ def chart_data(key, title, analytics, history=None, fig=None):
                   f"{int(row['age_valid_count'])}/{int(row['age_total_count'])} valid"], '', str(row['step_name']))
                 for _, row in table.iterrows()]
         headers = ['Workflow step', 'Median case-open age', 'Coverage']
+        numeric_columns = (1, 2)
     elif key == 'closed_by_month':
         rows = [([row['closed_month_label'], f"{int(row['closed_count']):,}",
                   format_one_decimal(row['median_completion_days'], suffix=' days', missing=COMMON.insufficient_data),
                   f"{int(row['completion_valid_count'])}/{int(row['completion_total_count'])} valid"],
                   str(row['closed_month'])[:4], '') for _, row in analytics.chart_tables[key].iterrows()]
         headers = ['Estimated completion month', 'Completed cases', 'Median completion time', 'Coverage']
+        numeric_columns = (1, 2, 3)
     elif key == 'daily_closures':
         rows = [([pd.Timestamp(row['closed_date']).strftime('%Y-%m-%d'), f"{int(row['closed_count']):,}",
                   format_one_decimal(row['rolling_7_day_avg'], missing=COMMON.insufficient_data)],
                   str(pd.Timestamp(row['closed_date']).year), '') for _, row in analytics.chart_tables[key].iterrows()]
         headers = ['Estimated completion date', 'Completed cases', '7-day average']
+        numeric_columns = (1, 2)
     elif key in ('recent_closures', 'overview_completions'):
         rows = [([pd.Timestamp(date).strftime('%Y-%m-%d'), f'{int(value):,}'], '', '')
                 for date, value in zip(fig.data[0].x, fig.data[0].y)] if fig.data else []
         headers = ['Date', 'Completed cases']
+        numeric_columns = (1,)
     elif key in ('backlog_trend', 'age_trend'):
         column = 'backlog_count' if key == 'backlog_trend' else 'median_age_days'
         headers = ['Date', 'Backlog cases' if key == 'backlog_trend' else 'Median case-open age']
         has_coverage = key == 'age_trend' and {'age_valid_count', 'age_total_count'}.issubset(history.columns)
         if has_coverage:
             headers.append('Coverage')
+        numeric_columns = (1, 2) if has_coverage else (1,)
         rows = []
         for _, row in history.iterrows():
             date = dashboard_timestamp(row['generated_at'])
@@ -82,13 +92,21 @@ def chart_data(key, title, analytics, history=None, fig=None):
                   f"{int(row['step_total']):,}", f"{int(row['excluded_age_count']):,}"], '', '')
                 for _, row in analytics.chart_tables[key].iterrows()]
         headers = ['Workflow step', 'Aging band', 'Open cases', 'Step total', 'Excluded age']
+        numeric_columns = (2, 3, 4)
     elif key == 'submitted_by_date_activity':
         rows = [([str(row['submitted_date']), row['owner'], f"{int(row['count']):,}"], '', '')
                 for _, row in analytics.chart_tables[key].iterrows()]
         headers = ['Submission date', 'Submitter', 'Cases']
+        numeric_columns = (2,)
     else:
         return ''
-    return data_disclosure('plot-' + key.replace('_', '-'), title, headers, rows)
+    return data_disclosure(
+        'plot-' + key.replace('_', '-'),
+        title,
+        headers,
+        rows,
+        numeric_columns=numeric_columns,
+    )
 
 
 DATA_SCRIPT = """

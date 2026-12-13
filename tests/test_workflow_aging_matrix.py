@@ -207,6 +207,13 @@ def test_matrix_distinguishes_large_young_and_small_aged_queues() -> None:
     assert [annotation.text for annotation in chart.layout.annotations].count(
         "<b>10</b>"
     ) == 1
+    assert len(chart.layout.shapes) == 1
+    assert chart.layout.shapes[0].x0 == 1.5
+    assert "Backlog (>7 days)" in [a.text for a in chart.layout.annotations]
+    assert "Within 7 days" in [a.text for a in chart.layout.annotations]
+    # Non-zero cells get a perceptual floor above the empty-cell zero baseline.
+    assert trace.z[syllabi_index][0] == 0.0
+    assert trace.z[syllabi_index][5] > 5 * 2.0 + 0.32
 
 
 def test_matrix_height_expands_for_unrecognized_workflow_steps() -> None:

@@ -82,7 +82,7 @@ def export_script(json_for_script) -> str:
               image.className = "pdf-chart";
               image.alt = plot.closest(".chart-container").getAttribute("aria-label") || "";
               image.src = await Plotly.toImage(plot, {
-                format: "svg", width: plot.closest(".donut-plot") ? 420 : 1000, height: plot._fullLayout.height,
+                format: "svg", width: 1000, height: plot._fullLayout.height,
               });
               await image.decode();
               snapshots.push(image);

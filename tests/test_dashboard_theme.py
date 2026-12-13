@@ -26,20 +26,19 @@ def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
     assert "linear-gradient" in page.locator('.overview-charts .chart-container').first.evaluate("e => getComputedStyle(e).backgroundImage")
     page.evaluate("document.documentElement.style.setProperty('--primary', '#654321')")
     assert "rgb(101, 67, 33)" in card.evaluate("e => getComputedStyle(e).backgroundImage")
-    _select_tab(page, 'operations-panel')
-    for plot in page.locator('#case-metrics-panel .donut-layout').all():
-        assert plot.evaluate("""layout => {
-          const chart = layout.querySelector('.js-plotly-plot');
-          const probe = document.createElement('span');
-          layout.append(probe);
-          const colors = chart.data[0].marker.colors;
-          const matches = [...layout.querySelectorAll('.category-swatch')].every((swatch, i) => {
-            probe.style.color = colors[i];
-            return getComputedStyle(swatch).backgroundColor === getComputedStyle(probe).color;
-          });
-          probe.remove();
-          return matches;
-        }""")
+    _select_tab(page, 'risk-panel')
+    assert page.locator('.risk-chart-frame').evaluate("""frame => {
+      const chart = frame.querySelector('.js-plotly-plot');
+      const probe = document.createElement('span');
+      frame.append(probe);
+      const matches = [...frame.querySelectorAll('.category-swatch')].every((swatch, i) => {
+        probe.style.color = chart.data[i].marker.color;
+        const shape = swatch.firstElementChild;
+        return Boolean(shape) && getComputedStyle(shape).fill === getComputedStyle(probe).color;
+      });
+      probe.remove();
+      return matches;
+    }""")
 
 
 def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path):
@@ -65,6 +64,6 @@ def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):
     size = page.evaluate("""async () => {
       const image = await Plotly.toImage('plot-aging-by-step', {format: 'svg', width: 600, height: 380});
       const svg = new DOMParser().parseFromString(decodeURIComponent(image.split(',')[1]), 'image/svg+xml');
-      return [...svg.querySelectorAll('text')].find(t => t.textContent === 'Overall median').style.fontSize;
+      return [...svg.querySelectorAll('text')].find(t => t.textContent.startsWith('Overall median')).style.fontSize;
     }""")
     assert size == f'{theme.number("chart-font-size"):g}px'

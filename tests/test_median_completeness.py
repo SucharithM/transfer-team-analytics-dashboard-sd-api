@@ -141,8 +141,13 @@ def test_age_by_step_keeps_undercovered_group_with_coverage() -> None:
     assert pd.isna(trace.x[1])
     assert list(trace.text) == ["1.0 days", "Insufficient Data"]
     assert list(trace.customdata[1]) == ['Insufficient Data', '1/2 valid']
-    assert any(a.text == 'Overall median' for a in chart.layout.annotations)
-    assert chart.layout.shapes[0].x0 == 1.0
+    assert any(a.text == 'Overall median: 1.0 days' for a in chart.layout.annotations)
+    assert len(chart.layout.shapes) == 2
+    assert all(shape.x0 == 1.0 and shape.layer == "above" for shape in chart.layout.shapes)
+    assert chart.layout.shapes[1].line.dash == "dot"
+    # Undercovered rows (None age) do not consume a visible shade slot.
+    from workflow_dashboard import theme
+    assert trace.marker.color[0] == theme.value("role-other")
 
 
 def test_suppressed_age_trend_uses_insufficient_data_and_keeps_empty_state():

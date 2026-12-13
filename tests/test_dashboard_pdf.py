@@ -241,8 +241,8 @@ def _prepare(page):
             'image => image.closest(".chart-container").getAttribute("aria-label")'
         )
     for title in (
-        "Current Open Cases",
-        "Progress and Aging of Open Cases",
+        "Current open cases",
+        "Progress and aging of open cases",
         "Open cases by age and activity",
     ):
         assert page.locator(f'.pdf-chart[alt="{title}"]').count() == 1
@@ -259,10 +259,12 @@ def test_header_layout_and_tooltip(page, tmp_path, width):
     header_height = page.locator(".dashboard-header").bounding_box()["height"]
     assert page.locator(".dashboard-header").evaluate("""header => {
       const title = header.querySelector('h1').getBoundingClientRect();
-      const brand = header.querySelector('.header-top').getBoundingClientRect();
-      return title.top >= brand.bottom && title.width >= header.clientWidth - 60;
+      const intro = header.querySelector('.header-intro').getBoundingClientRect();
+      return intro.top >= title.bottom && title.width > 0;
     }""")
-    for selector in (".header-top", "h1", ".header-utility-row"):
+    expect(page.locator(".dashboard-header .header-top")).to_be_hidden()
+    assert page.locator(".dashboard-header .generated-at").count() == 0
+    for selector in ("h1", ".header-intro"):
         bounds = page.locator(f".dashboard-header {selector}").bounding_box()
         assert bounds["x"] >= 0
         assert bounds["x"] + bounds["width"] <= width
@@ -448,7 +450,7 @@ def test_preparation_failure_and_duplicate_clicks(page, tmp_path):
       button.dispatchEvent(new Event('click'));
     }""")
     page.wait_for_function("() => window.printCalls === 1")
-    assert page.locator(".pdf-chart").count() == 15
+    assert page.locator(".pdf-chart").count() == 14
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     assert page.locator("#save-pdf").is_enabled()
     expect(page.locator("#pdf-export-status")).to_be_empty()

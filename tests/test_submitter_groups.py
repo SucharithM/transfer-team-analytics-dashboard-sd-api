@@ -14,7 +14,7 @@ from workflow_dashboard.analytics import (
 )
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_content import action_bucket_labels
-from workflow_dashboard.dashboard_html import _category_color, _donut_chart, _age_idle_action_matrix_chart
+from workflow_dashboard.dashboard_html import _category_color, _workload_bar_chart, _age_idle_action_matrix_chart
 from workflow_dashboard.history import (
     build_metric_definition,
     load_history,
@@ -52,11 +52,15 @@ def test_missing_submitter_color_is_fixed_and_named_submitters_get_colors():
     order = DashboardConfig().team_members
     assert _category_color('Missing Name Data', 'staff', category_order=order) == theme.value("staff-missing")
     table = _submitter_counts(_submitter_names(pd.DataFrame({'owner': ['External', None, order[0]]})))
-    chart = _donut_chart(table, 'owner', 'count', 'Staff', color_dimension='staff', category_order=order)
-    colors = dict(zip(chart.data[0].labels, chart.data[0].marker.colors))
-    assert colors['External'] == _category_color('External', 'staff', category_order=order)
-    assert colors['Missing Name Data'] == theme.value("staff-missing")
-    assert sum(chart.data[0].values) == 3
+    chart = _workload_bar_chart(table, 'owner', 'count', 'Staff', color_dimension='staff_uniform', category_order=order)
+    labels = [label.replace('<br>', ' ') for label in chart.data[0].y]
+    colors = dict(zip(labels, chart.data[0].marker.color))
+    named_labels = [label for label in labels if label != 'Missing Name Data']
+    assert [colors[label] for label in named_labels] == list(
+        theme.generate_shades(theme.value("workload-staff"), len(named_labels))
+    )
+    assert colors['Missing Name Data'] == theme.value("workload-staff-missing")
+    assert sum(chart.data[0].x) == 3
 
 
 def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_path):
@@ -105,8 +109,8 @@ def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
     )
     chart = _age_idle_action_matrix_chart(analytics.chart_tables['age_idle_action_matrix'])
     labels = action_bucket_labels(8)
-    assert labels['young_active'] == 'Up to 8 Days · Active'
-    assert labels['backlog_stale'] == 'Over 8 Days · Idle'
+    assert labels['young_active'] == 'Up to 8 days · Active'
+    assert labels['backlog_stale'] == 'Over 8 days · Idle'
     annotations = [a.text for a in chart.layout.annotations]
     assert "Backlog >8 days" in annotations
     assert "Idle ≥4 days" in annotations
@@ -116,8 +120,8 @@ def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
     assert priority_region.y0 == math.sqrt(4)
     from workflow_dashboard.dashboard_html import _age_idle_action_matrix_card
     card = _age_idle_action_matrix_card('', analytics.chart_tables['age_idle_action_matrix'])
-    assert 'Up to 8 Days · Active' in card
-    assert 'Over 8 Days · Idle' in card
+    assert 'Up to 8 days · Active' in card
+    assert 'Over 8 days · Idle' in card
     for trace in chart.data:
         for row in trace.customdata:
             assert row[6] == labels[row[5]]
