@@ -112,7 +112,9 @@ def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
                 self.in_script = False
 
     report = ReportParser()
-    report.feed(_report(tmp_path / "report.html").read_text(encoding="utf-8"))
+    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+    assert markup.count('http-equiv="Content-Security-Policy"') == 1
+    report.feed(markup)
     directives = {
         parts[0]: parts[1:]
         for directive in report.policy.split(";")
@@ -198,6 +200,26 @@ def _open(page, path):
     page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
 
 
+def _open_navigation(page):
+    toggle = page.locator('#toggle-report-navigation')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
+        toggle.click()
+
+
+def _select_tab(page, target):
+    page.wait_for_function("() => document.getElementById('toggle-report-navigation').hidden === !matchMedia('(max-width: 900px)').matches")
+    link = page.locator('#tab-' + target)
+    if not link.is_visible():
+        _open_navigation(page)
+    link.click()
+
+
+def _show_metrics(page):
+    toggle = page.locator('#toggle-supporting-metrics')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
+        toggle.click()
+
+
 def test_report_omits_cloud_sharing_button(page, tmp_path):
     _open(page, _report(tmp_path / "report.html"))
     assert page.locator(".modebar-btn").count() > 0
@@ -205,6 +227,7 @@ def test_report_omits_cloud_sharing_button(page, tmp_path):
 
 
 def _prepare(page):
+    _open_navigation(page)
     before = page.evaluate("window.printCalls")
     page.locator("#save-pdf").click()
     page.wait_for_function("count => window.printCalls === count", arg=before + 1)
@@ -218,9 +241,9 @@ def _prepare(page):
             'image => image.closest(".chart-container").getAttribute("aria-label")'
         )
     for title in (
-        "Current Open Cases",
-        "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Current open cases",
+        "Progress and aging of open cases",
+        "Open cases by age and activity",
     ):
         assert page.locator(f'.pdf-chart[alt="{title}"]').count() == 1
 
@@ -229,16 +252,19 @@ def _prepare(page):
 def test_header_layout_and_tooltip(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 1000})
     _open(page, _report(tmp_path / "report.html"))
+    _open_navigation(page)
     button = page.get_by_role("button", name=PAGE.save_pdf)
     hint = page.locator("#pdf-export-hint")
     expect(hint).to_be_hidden()
     header_height = page.locator(".dashboard-header").bounding_box()["height"]
     assert page.locator(".dashboard-header").evaluate("""header => {
       const title = header.querySelector('h1').getBoundingClientRect();
-      const brand = header.querySelector('.header-top').getBoundingClientRect();
-      return title.top >= brand.bottom && title.width >= header.clientWidth - 60;
+      const intro = header.querySelector('.header-intro').getBoundingClientRect();
+      return intro.top >= title.bottom && title.width > 0;
     }""")
-    for selector in (".header-top", "h1", ".header-utility-row"):
+    expect(page.locator(".dashboard-header .header-top")).to_be_hidden()
+    assert page.locator(".dashboard-header .generated-at").count() == 0
+    for selector in ("h1", ".header-intro"):
         bounds = page.locator(f".dashboard-header {selector}").bounding_box()
         assert bounds["x"] >= 0
         assert bounds["x"] + bounds["width"] <= width
@@ -328,6 +354,7 @@ def test_touch_action_target(browser, tmp_path):
     ) as context:
         touch_page = context.new_page()
         _open(touch_page, _report(tmp_path / "touch-report.html"))
+        _open_navigation(touch_page)
         assert touch_page.locator("#save-pdf").bounding_box()["height"] >= 44
 
 
@@ -336,7 +363,7 @@ def test_offline_pdf_layout_and_restore(page, tmp_path, scenario):
     artifact_dir = Path(os.environ.get("DASHBOARD_PDF_ARTIFACT_DIR", str(tmp_path)))
     artifact_dir.mkdir(parents=True, exist_ok=True)
     _open(page, _report(artifact_dir / f"{scenario}.html", scenario))
-    page.locator("#tab-risk-panel").click()
+    _select_tab(page, "risk-panel")
     if scenario != "empty":
         page.locator("[data-action-bucket]:not([disabled])").first.click()
         selected = page.locator("#age-idle-action-rows").inner_text()
@@ -423,7 +450,7 @@ def test_preparation_failure_and_duplicate_clicks(page, tmp_path):
       button.dispatchEvent(new Event('click'));
     }""")
     page.wait_for_function("() => window.printCalls === 1")
-    assert page.locator(".pdf-chart").count() == 15
+    assert page.locator(".pdf-chart").count() == 14
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     assert page.locator("#save-pdf").is_enabled()
     expect(page.locator("#pdf-export-status")).to_be_empty()

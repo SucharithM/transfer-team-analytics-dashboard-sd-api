@@ -20,7 +20,7 @@ from .api_client import (
     WorkflowApiClient,
     inspect_payload,
 )
-from .config import DashboardConfig, DEFAULT_API_URL, is_secure_api_url
+from .config import DashboardConfig, DEFAULT_API_URL, ETRIEVE_PACKAGES_PATH, is_secure_api_url
 from .process_guard import ProcessGuard
 from .diagnostics import (
     capture,
@@ -49,7 +49,11 @@ MESSAGES = {
     "signin": "The browser session failed while waiting for workflow access after sign-in. Start again and complete MFA in the app's separate browser window.",
     "browser_cleanup": "The sign-in browser did not close safely. Nothing was generated; start again to try a fresh sign-in.",
     "dependency": "Browser sign-in requires Playwright. Install the application dependencies.",
-    "endpoint": "Browser sign-in supports only the configured HTTPS workflow packages endpoint.",
+    "endpoint": (
+        f"Browser sign-in requires an HTTPS URL ending in {ETRIEVE_PACKAGES_PATH} "
+        "without credentials, query parameters, or fragments. Check WORKFLOW_API_URL "
+        "(terminal environment overrides .env) or the desktop api_url setting."
+    ),
     "redirect": "The workflow API redirected to sign-in. Start a fresh session and try again.",
     "containment": "The API response contained authentication material and was rejected.",
     "worker": "The authentication worker did not finish safely. Nothing was generated; try again.",
@@ -385,7 +389,10 @@ def browser_fetch(
 
 def _browser_fetch(config, *, cancel, progress, channel, inspect_only, sign_in_timeout):
     """Return only after the worker and its browser descendants have exited."""
-    if not is_packages_request(config.api_url, api_url=config.api_url):
+    if (
+        not is_secure_api_url(config.api_url)
+        or urlsplit(config.api_url).path != ETRIEVE_PACKAGES_PATH
+    ):
         raise BrowserAuthError("endpoint")
     # Never transfer legacy credentials or arbitrary caller-supplied auth headers.
     safe_config = replace(

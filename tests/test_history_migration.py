@@ -118,7 +118,7 @@ def test_definition_hash_is_canonical_and_ignores_unrelated_config(tmp_path) -> 
         api_token="secret-two",
         api_take=500,
         status_filters=tuple(reversed(config.status_filters)),
-        team_members=tuple(reversed(config.team_members)),
+        team_members=("Different, Person",),
         terminal_steps=tuple(reversed(config.terminal_steps)),
         workflow_filter="workflow a",
         dashboard_title="Different title",
@@ -151,7 +151,6 @@ def test_definition_hash_is_canonical_and_ignores_unrelated_config(tmp_path) -> 
         DashboardConfig(status_filters=("Other",)),
         DashboardConfig(backlog_age_days=14.0),
         DashboardConfig(terminal_steps=("finish",)),
-        DashboardConfig(team_members=("Different, Person",)),
         DashboardConfig(stale_idle_days=4),
         DashboardConfig(old_age_days=15),
         DashboardConfig(minimum_wait_completeness=1.0),
@@ -225,7 +224,7 @@ def test_unversioned_legacy_history_is_rejected(tmp_path) -> None:
         ).fetchone()[0] == 0
 
 
-def test_new_snapshot_round_trips_definition_and_all_roster_members(
+def test_new_snapshot_round_trips_definition_and_all_open_case_submitters(
     tmp_path,
 ) -> None:
     db_path = tmp_path / "history.sqlite"
@@ -256,7 +255,9 @@ def test_new_snapshot_round_trips_definition_and_all_roster_members(
     assert set(snapshots["age_total_count"]) == {5}
     assert set(owners["run_id"]) == {first_run, second_run}
     assert set(owners["definition_hash"]) == {definition.definition_hash}
-    assert len(owners) == 2 * (len(analytics.team_members) + 1)
+    expected_counts = analytics.chart_tables["owner_workload"].set_index("owner")["count"].to_dict()
+    for run_id in (first_run, second_run):
+        assert owners.loc[owners["run_id"].eq(run_id)].set_index("owner")["in_the_works_count"].to_dict() == expected_counts
     assert set(monthly_completion["run_id"]) == {first_run, second_run}
     assert set(monthly_completion["completion_valid_count"]) == {1}
     assert set(monthly_completion["completion_total_count"]) == {1}

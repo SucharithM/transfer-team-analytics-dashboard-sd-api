@@ -1,12 +1,15 @@
 import pandas as pd
-
-from workflow_dashboard import theme
 import pytest
 
-from workflow_dashboard.dashboard_html import _category_color, _donut_chart
+from workflow_dashboard import theme
+from workflow_dashboard.dashboard_html import (
+    _status_mix_visual,
+    _workflow_step_role_color,
+    _workload_bar_chart,
+)
 
 
-def test_donut_chart_orders_and_displays_complete_category_counts() -> None:
+def test_workload_bar_chart_orders_and_displays_counts_and_shares() -> None:
     table = pd.DataFrame(
         {
             "category": ["Beta", "Gamma", "Alpha"],
@@ -14,62 +17,39 @@ def test_donut_chart_orders_and_displays_complete_category_counts() -> None:
         }
     )
 
-    figure = _donut_chart(
+    figure = _workload_bar_chart(
         table,
         "category",
         "count",
         "Open cases",
+        value_label="Open cases",
+        color_dimension="staff_uniform",
     )
 
     trace = figure.data[0]
-    assert trace.type == "pie"
-    assert trace.hole == pytest.approx(theme.number("chart-donut-hole"))
-    assert trace.sort is False
-    assert list(trace.labels) == ["Gamma", "Alpha", "Beta"]
-    assert list(trace.values) == [6, 2, 2]
-    assert list(trace.customdata) == ["Gamma", "Alpha", "Beta"]
-    assert list(trace.marker.colors) == [
-        _category_color(label, "generic")
-        for label in ["Gamma", "Alpha", "Beta"]
+    assert trace.type == "bar"
+    assert trace.orientation == "h"
+    assert list(trace.y) == ["Gamma", "Alpha", "Beta"]
+    assert list(trace.x) == [6, 2, 2]
+    assert list(trace.text) == ["6 · 60.0%", "2 · 20.0%", "2 · 20.0%"]
+    assert [list(point) for point in trace.customdata] == [
+        ["Gamma", "60.0%"],
+        ["Alpha", "20.0%"],
+        ["Beta", "20.0%"],
     ]
-    assert trace.marker.line.color == theme.value("on-accent")
-    assert trace.marker.line.width == theme.number("chart-donut-border-width")
-    assert trace.texttemplate == "%{value:,}<br>%{percent:.1%}"
-    assert "Cases: %{value:,}" in trace.hovertemplate
-    assert "Share: %{percent:.1%}" in trace.hovertemplate
-    assert figure.layout.annotations[0].text == "<b>10</b>"
-    assert figure.layout.height == theme.number("chart-height-donut")
-    assert figure.layout.showlegend is False
-    assert figure.layout.meta["category_values"] == ["6", "2", "2"]
-    assert figure.layout.uniformtext.minsize == theme.number("chart-small-label-size")
-    assert figure.layout.uniformtext.mode == "hide"
-
-
-def test_donut_chart_keeps_plot_height_independent_of_category_count() -> None:
-    table = pd.DataFrame(
-        {
-            "category": [
-                "A workflow category with a long name",
-                "Category B",
-                "Category C",
-                "Category D",
-                "Category E",
-            ],
-            "count": [5, 4, 3, 2, 1],
-        }
+    assert list(trace.marker.color) == list(
+        theme.generate_shades(theme.value("workload-staff"), 3)
     )
-
-    figure = _donut_chart(table, "category", "count", "Open cases")
-
-    assert list(figure.data[0].values) == [5, 4, 3, 2, 1]
-    assert "<br>" in figure.data[0].labels[0]
-    assert len(figure.data[0].labels) == len(table)
-    assert figure.layout.height == theme.number("chart-height-donut")
-    assert figure.layout.margin.b == theme.margin("chart-margin-donut")["b"]
+    assert trace.marker.line.width == 0
+    assert figure.layout.bargap == pytest.approx(theme.number("chart-workload-bar-gap"))
+    assert "Open cases: %{x:,}" in trace.hovertemplate
+    assert "Share: %{customdata[1]}" in trace.hovertemplate
+    assert figure.layout.yaxis.autorange == "reversed"
+    assert figure.layout.showlegend is False
 
 
-def test_donut_chart_keeps_existing_empty_state() -> None:
-    figure = _donut_chart(
+def test_workload_bar_chart_keeps_empty_state() -> None:
+    figure = _workload_bar_chart(
         pd.DataFrame(columns=["category", "count"]),
         "category",
         "count",
@@ -81,19 +61,50 @@ def test_donut_chart_keeps_existing_empty_state() -> None:
     assert figure.layout.height == theme.number("chart-height-empty")
 
 
-def test_category_list_preserves_tiny_zero_and_unavailable_values():
-    from workflow_dashboard.dashboard_html import _chart_category_list
-    table = pd.DataFrame({"label": ["Large", "Tiny <category>", "Zero"], "value": [999, 1, 0]})
-    fig = _donut_chart(table, "label", "value", "Counts")
-    markup = _chart_category_list(fig, "owner_workload")
-    assert "999 · 99.9%" in markup
-    assert "1 · 0.1%" in markup
-    assert "0 · 0.0%" in markup
-    assert "Tiny &lt;category&gt;" in markup
-    assert markup.count('aria-pressed="true"') == 3
-    table.loc[1, "value"] = float("nan")
-    fig = _donut_chart(table, "label", "value", "Age", one_decimal=True, show_percent=False, value_suffix=" days")
-    markup = _chart_category_list(fig, "aging_by_step")
-    assert "<strong>—</strong>" in markup
-    assert "<strong>0.0 days</strong>" in markup
-    assert "%" not in markup
+def test_status_mix_visual_renders_inline_kpis_svg_bar_and_escapes_labels() -> None:
+    table = pd.DataFrame(
+        {
+            "status": ["Completed", "Needs Review", "In Progress", "Other <custom>"],
+            "count": [662, 77, 61, 1],
+        }
+    )
+
+    markup = _status_mix_visual(table)
+
+    assert 'id="plot-status-mix"' in markup
+    assert 'class="status-kpi-grid"' in markup
+    assert 'class="status-bar-svg"' in markup
+    assert markup.count('class="status-kpi"') == 4
+    assert markup.count('class="status-bar-segment"') == 4
+    assert 'data-status-color="status-bar-completed"' in markup
+    assert 'data-status-color="status-bar-review"' in markup
+    assert 'data-status-color="status-bar-progress"' in markup
+    assert 'data-status-color="status-bar-other"' in markup
+    assert "662" in markup and "82.6%" in markup
+    assert "Other &lt;custom&gt;" in markup
+    assert "Other <custom>" not in markup
+    assert "style=" not in markup
+
+
+def test_status_mix_visual_handles_empty_and_zero_tables() -> None:
+    empty_markup = _status_mix_visual(pd.DataFrame(columns=["status", "count"]))
+    zero_markup = _status_mix_visual(pd.DataFrame({"status": ["Completed"], "count": [0]}))
+    assert "No data available" in empty_markup
+    assert "No data available" in zero_markup
+    assert 'id="plot-status-mix"' in empty_markup
+    assert 'id="plot-status-mix"' in zero_markup
+
+
+def test_workflow_step_role_colors_group_transcript_faculty_and_other() -> None:
+    assert _workflow_step_role_color("Transcript Evaluator") == theme.value("role-transcript")
+    assert _workflow_step_role_color(
+        "Transcript Evaluator - Pending Student Syllabi"
+    ) == theme.value("role-transcript")
+    assert _workflow_step_role_color(
+        "Faculty Evaluator - Initial Review"
+    ) == theme.value("role-faculty")
+    assert _workflow_step_role_color(
+        "Faculty Evaluator - Second Review"
+    ) == theme.value("role-faculty")
+    assert _workflow_step_role_color("Unknown Queue") == theme.value("role-other")
+    assert _workflow_step_role_color("No step") == theme.value("role-other")

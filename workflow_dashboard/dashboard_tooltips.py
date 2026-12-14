@@ -114,7 +114,7 @@ TOOLTIP_SCRIPT = """
       document.body.classList.add('tooltips-ready');
       document.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
-          if (active) active.dismissed = true;
+          if (active) { active.dismissed = true; event.preventDefault(); }
           hide();
         }
       });

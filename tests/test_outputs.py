@@ -91,16 +91,15 @@ def test_saved_run_trends_use_latest_eastern_snapshot_per_day() -> None:
     )
 
     assert latest["run_id"].tolist() == ["run-c", "run-f"]
-    assert list(chart.data[0].x) == [pd.Timestamp("2026-07-20")]
-    assert list(chart.data[0].y) == [3.0]
+    assert list(chart.data[0].x) == [pd.Timestamp("2026-07-20"), pd.Timestamp("2026-07-21")]
+    assert chart.data[0].y[0] == 3.0
+    assert pd.isna(chart.data[0].y[1])
+    assert chart.data[0].connectgaps is False
+    assert chart.data[0].customdata[1][1] == 'Insufficient Data'
     assert chart.data[0].customdata[0][0] == "2026-07-20 11:30 PM EDT"
     assert chart.data[0].customdata[0][2] == "3/4 valid"
     assert chart.layout.xaxis.title.text == "Date"
-    assert list(chart.layout.xaxis.tickvals) == [pd.Timestamp("2026-07-20")]
-    assert list(chart.layout.xaxis.range) == [
-        pd.Timestamp("2026-07-19"),
-        pd.Timestamp("2026-07-21"),
-    ]
+    assert chart.layout.xaxis.dtick == 86400000
     assert chart.layout.xaxis.tickformat == "%b %-d"
 
 
@@ -127,16 +126,16 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     assert "The current month shows progress so far" in html_text
     assert "Where open cases are in the evaluation process" in html_text
     assert "reached End appear as Completed" in html_text
-    assert "Current Open Cases" in html_text
-    assert "Cases by Status" in html_text
-    assert "Open Cases by Submitter" in html_text
-    assert "Progress and Aging of Open Cases" in html_text
-    assert "Open Cases Risk and Action Overview" in html_text
+    assert "Current open cases" in html_text
+    assert "Cases by status" in html_text
+    assert "Open cases by submitter" in html_text
+    assert "Progress and aging of open cases" in html_text
+    assert "Open cases by age and activity" in html_text
     assert 'id="plot-age-idle-action-matrix"' in html_text
     assert 'id="age-idle-action-drilldown"' in html_text
     assert 'data-action-bucket="backlog_stale"' in html_text
-    assert "Up to 7 Days · Active" in html_text
-    assert "Up to 7 Days · Idle" in html_text
+    assert "Up to 7 days · Active" in html_text
+    assert "Up to 7 days · Idle" in html_text
     assert 'plot.on("plotly_click"' in html_text
     assert "excluded for missing or invalid timing" in html_text
     assert (
@@ -149,39 +148,53 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     for label in (
         "Median Case-Open Age",
         "Typical Idle Time",
-        "Current Open Cases",
-        "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Current open cases",
+        "Progress and aging of open cases",
+        "Open cases by age and activity",
     ):
         assert f'aria-label="About {label}"' in html_text
     for title in (
-        "Current Open Cases",
-        "Progress and Aging of Open Cases",
-        "Open Cases Risk and Action Overview",
+        "Current open cases",
+        "Progress and aging of open cases",
+        "Open cases by age and activity",
     ):
         assert f'aria-label="{title}"' in html_text
         assert f"<h2>{title}</h2>" in html_text
-    assert "Cases Completed — Last 7 Days" in html_text
+    assert "Cases completed — last 7 days" in html_text
     assert "Open cases by submitter over time" not in html_text
-    assert "Daily Completed Cases" in html_text
+    assert "Daily completed cases" in html_text
     assert "grouped as Other" in html_text
-    assert html_text.count('"hole":0.58') == 3
-    assert '<div class="current-open-grid">' in html_text
+    assert '"hole":0.58' not in html_text
+    assert html_text.count('class="card-count-pill"') == 10
+    assert 'class="staff-grid"' in html_text
+    assert 'id="staff-volume-drilldown"' in html_text
+    assert 'id="staff-volume-inspect"' in html_text
+    assert 'class="staff-heatmap-scale"' in html_text
+    assert "Staff activity" not in html_text
+    assert 'class="status-kpi-grid"' in html_text
+    assert 'class="status-bar-svg"' in html_text
+    assert '<div class="risk-grid">' in html_text
     assert 'id="evaluation-type-summary-table"' in html_text
-    assert "Case Overview" in html_text
-    assert "Evaluation Cases by Evaluation Type" in html_text
-    assert "Evaluation Progress" in html_text
-    assert "Total Cases" in html_text
+    assert 'id="evaluation-type-drilldown"' in html_text
+    assert 'class="table-sort-button"' in html_text
+    assert 'class="eval-pct-bar"' in html_text
+    assert 'id="eval-open-backlog-card"' not in html_text
+    assert 'id="eval-timing-card"' not in html_text
+    assert 'id="eval-type-mix-visual"' not in html_text
+    assert "Case Overview" not in html_text
+    assert "Evaluation Types" in html_text
+    assert "Evaluation progress" in html_text
+    assert "Total cases" in html_text
     assert "Package mix" not in html_text
     assert "Total Packages" not in html_text
-    assert "Median Case-Open Age" in html_text
-    assert "Median Completion Time" in html_text
+    assert "Median open age" in html_text
+    assert "Median completion time" in html_text
     assert "Each median includes its valid/total sample" not in html_text
     assert "evaluation-type-table" in html_text
     assert "evaluation-type-section" not in html_text
     assert ".evaluation-type-table-container .table-card-header" not in html_text
-    assert ".evaluation-type-table th," in html_text
-    assert "min-width: 1080px" in html_text
+    assert ".data-table.evaluation-type-table th," in html_text
+    assert "min-width: 760px" in html_text
     assert "Service Performance" not in html_text
     assert "evaluation-type-grid" not in html_text
     assert 'id="plot-evaluation-type-volume"' not in html_text
@@ -197,9 +210,9 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
     assert "Steps with older cases appear first" in html_text
     assert "valid/total sample used for its median age" not in html_text
     assert "<th>Package ID</th>" in html_text
-    assert "<td>missing-date</td>" in html_text
+    assert '<td data-field="record_id">missing-date</td>' in html_text
     assert "<th>Record Id</th>" not in html_text
-    assert "grid-template-columns: repeat(7, minmax(0, 1fr))" in html_text
+    assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in html_text
     assert html_text.index("Cases Completed Today") < html_text.index(
         "Total Completed Cases"
     )
@@ -210,21 +223,21 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
         'aria-labelledby="evaluation-types-title"'
     ) < html_text.index('aria-labelledby="trends-title"')
     assert (
-        html_text.index('aria-label="Cases Completed by Month"')
-        < html_text.index('aria-label="Daily Completed Cases"')
-        < html_text.rindex('aria-label="Cases Completed — Last 7 Days"')
-        < html_text.index('aria-label="Backlog Trend — Open Cases Over 7 Days Old"')
-        < html_text.index('aria-label="Median Open-Case Age Trend"')
+        html_text.index('aria-label="Daily completed cases"')
+        < html_text.index('aria-label="Cases completed by month"')
+        < html_text.rindex('aria-label="Cases completed — last 7 days"')
+        < html_text.index('aria-label="Backlog trend — open cases over 7 days"')
+        < html_text.index('aria-label="Median open-case age trend"')
     )
-    assert html_text.index('aria-label="Open Cases by Submitter"') < html_text.index(
-        'aria-label="Median Open-Case Age by Workflow Step"'
+    assert html_text.index('aria-label="Open cases by submitter"') < html_text.index(
+        'aria-label="Median open-case age by workflow step"'
     )
     assert html_text.index(
-        'aria-label="Median Open-Case Age by Workflow Step"'
-    ) < html_text.index('aria-label="Progress and Aging of Open Cases"')
+        'aria-label="Median open-case age by workflow step"'
+    ) < html_text.index('aria-label="Progress and aging of open cases"')
     assert html_text.index(
-        'aria-label="Progress and Aging of Open Cases"'
-    ) < html_text.index('aria-label="Open Cases Risk and Action Overview"')
+        'aria-label="Progress and aging of open cases"'
+    ) < html_text.index('aria-label="Open cases by age and activity"')
     assert ">I understand</button>" not in html_text
     assert "notice.showModal()" not in html_text
     assert "Please note that the dashboard metrics" not in html_text
@@ -258,15 +271,15 @@ def test_case_observations_retain_package_labels_and_all_rows_in_age_order() -> 
     exceptions.loc[0, "item_label"] = package_label
     table_html = _table_html(exceptions)
 
-    assert f"<td>{package_label}</td>" in table_html
-    assert table_html.index("<td>case-101</td>") < table_html.index("<td>case-100</td>")
-    assert "<td>case-2</td>" in table_html
-    assert "<td>case-1</td>" in table_html
-    assert "<td>case-0</td>" in table_html
-    assert "<td>missing-age</td>" in table_html
-    assert table_html.count("<tr>") == len(exceptions) + 1
-    assert table_html.index("<td>case-0</td>") < table_html.index(
-        "<td>missing-age</td>"
+    assert f'<td data-field="item_label">{package_label}</td>' in table_html
+    assert table_html.index('>case-101</td>') < table_html.index('>case-100</td>')
+    assert '>case-2</td>' in table_html
+    assert '>case-1</td>' in table_html
+    assert '>case-0</td>' in table_html
+    assert '>missing-age</td>' in table_html
+    assert table_html.count('<tr data-package-id=') == len(exceptions)
+    assert table_html.index('>case-0</td>') < table_html.index(
+        '>missing-age</td>'
     )
 
 

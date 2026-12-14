@@ -8,19 +8,22 @@ from openpyxl import load_workbook
 
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.desktop import desktop_config
-from workflow_dashboard.dashboard_html import _donut_chart
+from workflow_dashboard.dashboard_html import _aging_by_step_chart
 from workflow_dashboard.generation import generate_dashboard
 from workflow_dashboard.history import build_metric_definition, load_history, store_snapshot
 from .test_analytics_cohorts import build_sample_analytics
 
 
-def test_decimal_donut_keeps_raw_values_and_shared_display_strings():
-    fig = _donut_chart(pd.DataFrame({'step': ['Review'], 'age_days': [23.15]}),
-                       'step', 'age_days', 'Age', one_decimal=True, value_suffix=' days')
-    assert list(fig.data[0].values) == [23.15]
-    assert list(fig.data[0].text) == ['23.2 days']
-    assert '%{text}' in fig.data[0].texttemplate
-    assert '%{text}' in fig.data[0].hovertemplate
+def test_decimal_aging_bar_keeps_raw_values_and_shared_display_strings():
+    fig = _aging_by_step_chart(
+        pd.DataFrame({'step_name': ['Review'], 'age_days': [23.15], 'age_valid_count': [1], 'age_total_count': [1]}),
+        overall_age_days=23.15,
+    )
+    assert list(fig.data[0].x) == [23.15]
+    assert fig.data[0].customdata[0][0] == '23.2 days'
+    annotations = [a.text for a in fig.layout.annotations]
+    assert '23.2 days' in annotations
+    assert 'Overall median: 23.2 days' in annotations
 
 
 def test_case_only_workflow_changes_keep_saved_history(tmp_path):

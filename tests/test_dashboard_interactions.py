@@ -1,4 +1,5 @@
 """Regression checks for clipped help and involuntary tab scrolling."""
+from .test_dashboard_pdf import _select_tab, _open_navigation, _show_metrics
 
 import os
 from pathlib import Path
@@ -19,13 +20,30 @@ def _settled(page):
     }""")
 
 
+def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_path):
+    _open(page, _report(tmp_path / "report.html"))
+    _select_tab(page, "operations-panel")
+    expect(page.locator("#plot-owner-workload .ytick").get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+    _select_tab(page, "staff-panel")
+    expect(page.locator("#plot-submitted-by-workload .ytick").get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+    expect(page.locator("#plot-submitted-by-date-activity .ytick").get_by_text(
+        "Outside, Person", exact=True
+    )).to_be_visible()
+
+
 @pytest.mark.parametrize('width', [1440, 2560])
 def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _open(page, _report(tmp_path / 'scrollbar.html'))
-    for section, scrolling in [('staff-panel', False), ('trends-panel', True),
-                               ('staff-panel', False)]:
-        page.locator('#tab-' + section).click()
+    for section, scrolling in [('evaluation-types-panel', False), ('trends-panel', True),
+                               ('evaluation-types-panel', False)]:
+        _select_tab(page, '' + section)
         _settled(page)
         assert page.evaluate('document.documentElement.scrollHeight > innerHeight') == scrolling
         if scrolling:
@@ -47,14 +65,17 @@ def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp
 def test_process_guide_modal_is_available_from_every_section(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 700 if width == 390 else 900})
     _open(page, _report(tmp_path / "report.html"))
+    _open_navigation(page)
     trigger = page.get_by_role('button', name='Process guide', exact=True)
     guide = page.get_by_role('dialog', name='Transcript Evaluation Workflow Legend')
     assert page.locator('#overview-panel dialog').count() == 0
     assert not trigger.get_attribute('aria-expanded')
     for tab in ('overview-panel', 'operations-panel', 'aging-panel', 'risk-panel',
-                'evaluation-types-panel', 'trends-panel', 'staff-panel',
-                'staff-date-panel', 'exceptions-panel'):
-        page.locator('#tab-' + tab).click()
+                'evaluation-types-panel', 'trends-panel', 'trends-history-panel',
+                'staff-panel', 'exceptions-panel'):
+        _select_tab(page, '' + tab)
+        _settled(page)
+        _open_navigation(page)
         _settled(page)
         trigger.scroll_into_view_if_needed()
         before = page.evaluate('({hash: location.hash, y: scrollY})')
@@ -65,7 +86,7 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
         expect(guide.locator('.legend-item')).to_have_count(6)
         expect(page.locator('#tab-' + tab)).to_have_attribute('aria-selected', 'true')
         if width > 900:
-            assert page.locator('.dashboard-sidebar').bounding_box()['y'] == pytest.approx(76, abs=1)
+            assert page.locator('.dashboard-sidebar').bounding_box()['y'] == pytest.approx(60, abs=1)
         assert guide.evaluate('''dialog => {
           const rect = dialog.getBoundingClientRect();
           return rect.left >= 15 && rect.top >= 15 && rect.right <= innerWidth - 15
@@ -91,21 +112,21 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
-@pytest.mark.parametrize('width,height', [(1440, 900), (1024, 600)])
+@pytest.mark.parametrize('width,height', [(1440, 900), (1024, 600), (2560, 1440), (3840, 2160)])
 def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, tmp_path, width, height):
     page.set_viewport_size({'width': width, 'height': height})
     _open(page, _report(tmp_path / 'sidebar.html'))
     sidebar = page.locator('.dashboard-sidebar')
     timestamp = sidebar.locator('.sidebar-generated-at')
-    expect(timestamp).to_have_text(page.locator('.generated-at').inner_text())
+    expect(timestamp).to_contain_text('Generated ')
     assert timestamp.evaluate('p => parseFloat(getComputedStyle(p).fontSize)') <= 12
     for section in ('overview-panel', 'trends-panel', 'overview-panel'):
-        page.locator('#tab-' + section).click()
+        _select_tab(page, '' + section)
         _settled(page)
         page.evaluate("window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
         bounds = sidebar.bounding_box()
-        assert bounds['y'] == pytest.approx(76, abs=1)
-        assert bounds['height'] == height - 76
+        assert bounds['y'] == pytest.approx(60, abs=1)
+        assert bounds['height'] == height - 60
         button = sidebar.locator('#save-pdf').bounding_box()
         guide = sidebar.locator('#show-workflow-guide').bounding_box()
         generated = timestamp.bounding_box()
@@ -130,8 +151,7 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
 
 def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
     _open(page, _report(tmp_path / 'report.html'))
-    page.locator('#tab-staff-panel').click()
-    page.locator('#tab-staff-date-panel').click()
+    _select_tab(page, 'staff-panel')
     _settled(page)
     page.locator('#show-workflow-guide').click()
     expect(page.locator('#workflow-guide')).to_be_visible()
@@ -145,7 +165,7 @@ def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     page.emulate_media(media='screen')
     expect(page.locator('#workflow-guide')).to_be_hidden()
-    expect(page.locator('#staff-date-panel')).to_be_visible()
+    expect(page.locator('#staff-panel')).to_be_visible()
 
 
 def _assert_framed(page, tip):
@@ -166,6 +186,7 @@ def _assert_framed(page, tip):
 def test_kpi_tooltips_fit_edges_and_overlay_the_tabs(page, tmp_path, width, height):
     page.set_viewport_size({"width": width, "height": height})
     _open(page, _report(tmp_path / "report.html"))
+    _show_metrics(page)
     for trigger in page.locator(".kpi .info-button").all():
         trigger.scroll_into_view_if_needed()
         trigger.focus()
@@ -191,7 +212,7 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
     page.set_viewport_size({"width": 1440, "height": 400})
     _open(page, _report(tmp_path / "report.html"))
     # Allow this geometry check to place a card against either viewport edge.
-    page.add_style_tag(content='#overview-panel { min-height: 1200px; }')
+    page.add_style_tag(content='#overview-panel { min-height: 1200px; padding-top: 200px; }')
     trigger = page.locator(".kpi .info-button").first
     tip = page.locator("#" + trigger.get_attribute("aria-describedby"))
     trigger.evaluate("""button => window.scrollTo({
@@ -215,7 +236,7 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
       const trigger = document.querySelector('.kpi .info-button');
       return Math.abs(document.getElementById(id).getBoundingClientRect().top - trigger.getBoundingClientRect().bottom - 8) < 1;
     }""", arg=tip.get_attribute("id"))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     expect(tip).to_be_hidden()
 
 
@@ -223,10 +244,10 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
 def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 700})
     _open(page, _report(tmp_path / "report.html"))
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     for tab in ("case-metrics-panel", "aging-panel", "risk-panel", "evaluation-types-panel",
-                "trends-panel", "staff-panel", "staff-date-panel", "exceptions-panel"):
-        page.locator("#tab-" + tab).click()
+                "trends-panel", "trends-history-panel", "staff-panel", "exceptions-panel"):
+        _select_tab(page, tab)
         _settled(page)
         for trigger in page.locator("#" + tab + " .info-button:visible").all():
             trigger.scroll_into_view_if_needed()
@@ -243,6 +264,7 @@ def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, widt
     assert tip.evaluate("tip => getComputedStyle(tip).overflowY") == "auto"
     tip.evaluate("tip => tip.scrollTop = tip.scrollHeight")
     page.wait_for_function("""id => document.getElementById(id).scrollTop > 0""", arg=tip.get_attribute("id"))
+    _open_navigation(page)
     page.locator("#tab-operations-panel").focus()
     page.keyboard.press("Enter")
     expect(tip).to_be_hidden()
@@ -292,16 +314,19 @@ def test_normal_tab_switches_do_not_move_the_page(page, tmp_path, width):
         if before["y"] <= final_max:
             assert max(abs(sample["top"] - before["top"]) for sample in samples) < 2
         assert any(0 < sample["opacity"] < 1 for sample in samples)
-        expect(page.locator("#tab-" + tab)).to_be_focused()
+        if width <= 900 and tab in ('trends-panel', 'exceptions-panel', 'operations-panel'):
+            expect(page.locator('#' + tab).locator('h1,h2').first).to_be_focused()
+        else:
+            expect(page.locator("#tab-" + tab)).to_be_focused()
 
 
 def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_path):
     _open(page, _report(tmp_path / "report.html"))
-    page.locator("#tab-trends-panel").click()
+    _select_tab(page, "trends-panel")
     _settled(page)
     page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop + 250, behavior: 'instant'})")
     old_y = page.evaluate("scrollY")
-    page.locator("#tab-exceptions-panel").click()
+    _select_tab(page, "exceptions-panel")
     samples = page.evaluate("""() => new Promise(resolve => {
       const values = [];
       const sample = () => {
@@ -318,7 +343,7 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
     assert all(samples[index + 1]["y"] <= samples[index]["y"] + 2 for index in range(len(samples) - 1))
     assert page.locator('#exceptions-panel').bounding_box()['y'] >= 0
     page.evaluate("""() => {
-      ['operations-panel', 'risk-panel', 'staff-panel', 'staff-date-panel', 'operations-panel', 'aging-panel']
+      ['operations-panel', 'risk-panel', 'staff-panel', 'trends-panel', 'operations-panel', 'aging-panel']
         .forEach((id, index) => setTimeout(() => document.getElementById('tab-' + id).click(), index * 25));
     }""")
     expect(page.locator("#tab-aging-panel")).to_have_attribute("aria-selected", "true")
@@ -333,12 +358,11 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
 def test_reduced_motion_and_print_finish_pending_transitions(page, tmp_path):
     page.emulate_media(reduced_motion="reduce")
     _open(page, _report(tmp_path / "report.html"))
-    page.locator("#tab-staff-panel").click()
-    page.locator("#tab-staff-date-panel").click()
+    _select_tab(page, "staff-panel")
     _settled(page)
     assert page.evaluate("document.getAnimations().length") == 0
     page.emulate_media(reduced_motion="no-preference")
-    page.locator("#tab-trends-panel").click()
+    _select_tab(page, "trends-panel")
     _prepare(page)
     assert page.locator(".tab-panels[style*=height]").count() == 0
     page.emulate_media(media="print")
@@ -392,7 +416,7 @@ def test_overview_risk_action_opens_matching_list_and_restores_history(page, tmp
     expect(page.locator('#age-idle-action-drilldown')).to_be_hidden()
     page.reload()
     assert_list()
-    page.locator('#tab-overview-panel').click()
+    _select_tab(page, 'overview-panel')
     _settled(page)
     page.locator('.overview-action[href="#problem-rows-table"]').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()
@@ -408,3 +432,128 @@ def test_empty_overview_actions_do_not_offer_unavailable_risk_cases(page, tmp_pa
     page.locator('.overview-action[href="#problem-rows-table"]').click()
     expect(page.locator('#exceptions-panel')).to_be_visible()
     expect(page.locator('#problem-rows-table .empty-table')).to_be_visible()
+
+
+def test_empty_sidebar_reaches_bottom_on_large_displays(page, tmp_path):
+    _open(page, _report(tmp_path / 'empty-sidebar.html', 'empty'))
+    for width, height in ((2560, 1440), (3840, 2160)):
+        page.set_viewport_size({'width': width, 'height': height})
+        for section in ('overview-panel', 'trends-panel', 'exceptions-panel'):
+            _select_tab(page, section)
+            _settled(page)
+            bounds = page.locator('.dashboard-sidebar').bounding_box()
+            assert bounds['y'] + bounds['height'] == pytest.approx(height, abs=1)
+            expect(page.locator('.sidebar-generated-at')).to_be_in_viewport()
+
+
+def test_evaluation_type_table_sorting_and_drilldown(page, tmp_path):
+    from workflow_dashboard.analytics import build_analytics
+    from workflow_dashboard.config import DashboardConfig
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from .test_analytics_cohorts import GENERATED_AT
+    from .test_outputs import _history_frames
+    import pandas as pd
+
+    cases = pd.DataFrame(
+        [
+            {
+                "record_id": "intl-backlog-1",
+                "item_label": "International Transcript Evaluation | Student One | College A",
+                "step_name": "Faculty Evaluator - Initial Review",
+                "status": "InProgress",
+                "owner": "Staff Member A",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=20),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=5),
+                "age_days": 20.0,
+                "idle_days": 5.0,
+            },
+            {
+                "record_id": "intl-recent-2",
+                "item_label": "International Transcript Evaluation | Student Two | College B",
+                "step_name": "Transcript Evaluator",
+                "status": "NeedsReview",
+                "owner": "Staff Member B",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=2),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=1),
+                "age_days": 2.0,
+                "idle_days": 1.0,
+            },
+            {
+                "record_id": "nr-open-1",
+                "item_label": "No-Rule Transcript Evaluation | Student Three | College C",
+                "step_name": "Transcript Evaluator - Final Review",
+                "status": "InProgress",
+                "owner": "Staff Member A",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=10),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=1),
+                "age_days": 10.0,
+                "idle_days": 1.0,
+            },
+            {
+                "record_id": "nr-done-2",
+                "item_label": "No-Rule Transcript Evaluation | Student Four | College D",
+                "step_name": "End",
+                "status": "Completed",
+                "owner": "Staff Member A",
+                "is_terminal": True,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=12),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=6),
+                "age_days": 6.0,
+                "idle_days": 6.0,
+            },
+            {
+                "record_id": "nr-done-3",
+                "item_label": "No-Rule Transcript Evaluation | Student Five | College E",
+                "step_name": "End",
+                "status": "Completed",
+                "owner": "Staff Member A",
+                "is_terminal": True,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=8),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 4.0,
+                "idle_days": 4.0,
+            },
+        ]
+    )
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    history, owners = _history_frames(analytics)
+    report_path = tmp_path / "eval-interactive.html"
+    render_dashboard(
+        df=cases, analytics=analytics, history=history, owner_history=owners, output_path=report_path
+    )
+    _open(page, report_path)
+    _select_tab(page, "evaluation-types-panel")
+    _settled(page)
+
+    # Default sort is Total cases descending: No-Rule (3) then International (2)
+    rows = page.locator(".evaluation-type-table tbody tr")
+    assert rows.nth(0).get_attribute("data-eval-type") == "No-Rule"
+    assert rows.nth(1).get_attribute("data-eval-type") == "International"
+
+    # Sort by Open cases descending -> International (2) moves first; All types stays in tfoot
+    page.locator('.table-sort-button[data-sort-key="open"]').click()
+    assert rows.nth(0).get_attribute("data-eval-type") == "International"
+    expect(page.locator(".evaluation-type-table tfoot th")).to_have_text("All types")
+
+    # Click International row trigger to open drilldown
+    intl_trigger = page.locator('.eval-type-trigger[data-eval-type="International"]')
+    intl_trigger.click()
+    drilldown = page.locator("#evaluation-type-drilldown")
+    expect(drilldown).to_be_visible()
+    expect(page.locator("#evaluation-type-drilldown-title")).to_have_text("International")
+    expect(page.locator("#evaluation-type-drilldown-rows tr")).to_have_count(2)
+    # Oldest case first
+    expect(page.locator("#evaluation-type-drilldown-rows tr").first.locator("td").first).to_have_text("intl-backlog-1")
+
+    # Filter to Backlog only
+    page.locator('[data-eval-filter="backlog"]').click()
+    expect(page.locator("#evaluation-type-drilldown-rows tr")).to_have_count(1)
+    expect(page.locator('[data-eval-filter="backlog"]')).to_have_attribute("aria-pressed", "true")
+
+    # Close drawer and verify focus returns to trigger
+    page.locator("#evaluation-type-drilldown-clear").click()
+    expect(drilldown).to_be_hidden()
+    expect(intl_trigger).to_be_focused()

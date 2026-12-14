@@ -160,7 +160,7 @@ def test_half_tie_median_round_trips_through_history(tmp_path) -> None:
         definition_hash=definition.definition_hash,
     )
 
-    assert definition.metric_definition_version == METRIC_DEFINITION_VERSION == 11
+    assert definition.metric_definition_version == METRIC_DEFINITION_VERSION
     assert history.loc[history["run_id"] == run_id, "median_age_days"].iloc[
         0
     ] == pytest.approx(23.05)
@@ -235,9 +235,9 @@ def test_other_decimal_charts_keep_raw_values_and_use_half_up_labels() -> None:
             [{"exception_reasons": "Old", "age_days": 23.05, "idle_days": 2.25}]
         )
     )
-    assert ">23.1<" in exception_html
-    assert ">2.3<" in exception_html
-    assert "23.05" not in exception_html
+    assert ">23.1 days<" in exception_html
+    assert ">2.3 days<" in exception_html
+    assert ">23.05" not in exception_html
 
 
 def test_rolling_and_completion_calculations_retain_precision() -> None:

@@ -3,7 +3,7 @@
 api_url = "https://tenant.example.test/flow/api/user-dashboard/packages"
 dashboard_title = "Transfer Credit Evaluation Executive Dashboard"
 workflow_filter = "Example  Transcript Evaluation Form"
-# Keep this example synthetic; configure real submitter names only in settings.toml.
+# Optional chart color order. Configure real submitter names only in settings.toml.
 team_members = ["Staff Member A", "Staff Member B", "Staff Member C", "Staff Member D", "Staff Member E"]
 # Optional absolute path for history and preferences. Leave unset for portable
 # builds: Windows uses %LOCALAPPDATA%\WorkflowTransferDashboard for each user.

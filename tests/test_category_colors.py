@@ -1,12 +1,14 @@
 import pandas as pd
 
 from workflow_dashboard import theme
+from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
 
 from workflow_dashboard.dashboard_html import (
+    _aging_by_step_chart,
     _bar_chart,
     _category_color,
-    _donut_chart,
     _submitted_by_date_heatmap,
+    _workload_bar_chart,
 )
 
 
@@ -17,11 +19,14 @@ def test_staff_category_charts_use_the_standard_roster_palette() -> None:
         "Staff Member C",
         "Staff Member D",
         "Staff Member E",
+        "Staff Member F",
+        "Staff Member G",
+        "Staff Member H",
     )
     table = pd.DataFrame(
         {
-            "owner": ["Staff Member E", "Staff Member A"],
-            "count": [12, 5],
+            "owner": list(reversed(roster)),
+            "count": range(1, len(roster) + 1),
         }
     )
 
@@ -33,7 +38,7 @@ def test_staff_category_charts_use_the_standard_roster_palette() -> None:
     assert _category_color(
         " Staff  Member E ",
         "staff",
-        category_order=tuple(reversed(roster)),
+        category_order=tuple(reversed(roster[:5])),
     ) == theme.value("category-1")
     assert _category_color(
         "New Colleague",
@@ -46,14 +51,6 @@ def test_staff_category_charts_use_the_standard_roster_palette() -> None:
         category_order=roster,
     ) == theme.value("category-1")
 
-    donut = _donut_chart(
-        table,
-        "owner",
-        "count",
-        "Open cases",
-        color_dimension="staff",
-        category_order=roster,
-    )
     bar = _bar_chart(
         table,
         "owner",
@@ -63,12 +60,74 @@ def test_staff_category_charts_use_the_standard_roster_palette() -> None:
         color_dimension="staff",
         category_order=roster,
     )
-    donut_colors = dict(
-        zip(donut.data[0].customdata, donut.data[0].marker.colors)
-    )
     bar_colors = dict(zip(bar.data[0].y, bar.data[0].marker.color))
-    assert donut_colors["Staff Member E"] == theme.value("category-5")
-    assert bar_colors["Staff Member E"] == theme.value("category-5")
+    expected_colors = dict(zip(roster, (
+        "#aed6f1", "#a9dfbf", "#c9b8e8", "#fac9a6",
+        "#f9e4a0", "#f4b8c1", "#b8cce0", "#b2e4d8",
+    )))
+    assert bar_colors == expected_colors
+
+    workload = _workload_bar_chart(
+        table,
+        "owner",
+        "count",
+        "Open cases by submitter",
+        value_label="Open cases",
+        color_dimension="staff_uniform",
+        category_order=roster,
+    )
+    assert list(workload.data[0].marker.color) == list(
+        theme.generate_shades(theme.value("workload-staff"), len(roster))
+    )
+    assert theme.value("role-transcript") == theme.value("workload-staff")
+    assert theme.value("status-bar-progress") == theme.value("workload-staff")
+
+
+def test_workflow_step_role_colors_match_across_overview_workload_and_aging_bars() -> None:
+    table = pd.DataFrame({
+        "step_name": WORKFLOW_STEP_ORDER,
+        "count": [2, 6, 3, 1, 5, 4],
+        "age_days": [7, 3, 2, 9, 1, 5],
+    })
+    workload = _workload_bar_chart(
+        table, "step_name", "count", "Current open cases", color_dimension="workflow_role"
+    )
+    overview = _bar_chart(
+        table, "step_name", "count", "Open cases", "Cases",
+        color_dimension="workflow_role", largest_first=True,
+    )
+    aging = _aging_by_step_chart(table)
+
+    expected_transcript = list(theme.generate_shades(theme.value("role-transcript"), 4))
+    expected_faculty = list(theme.generate_shades(theme.value("role-faculty"), 2))
+
+    workload_colors = dict(zip(
+        (label.replace("<br>", " ") for label in workload.data[0].y),
+        workload.data[0].marker.color,
+    ))
+    overview_colors = dict(zip(
+        (label.replace("<br>", " ") for label in overview.data[0].y),
+        overview.data[0].marker.color,
+    ))
+    assert workload_colors == overview_colors
+
+    for chart, raw_labels in (
+        (workload, [label.replace("<br>", " ") for label in workload.data[0].y]),
+        (overview, [label.replace("<br>", " ") for label in overview.data[0].y]),
+        (aging, list(aging.data[0].y)),
+    ):
+        colors = list(chart.data[0].marker.color)
+        transcript_colors = [
+            color for label, color in zip(raw_labels, colors)
+            if label.startswith("Transcript Evaluator")
+        ]
+        faculty_colors = [
+            color for label, color in zip(raw_labels, colors)
+            if label.startswith("Faculty Evaluator")
+        ]
+        assert transcript_colors == expected_transcript
+        assert faculty_colors == expected_faculty
+        assert chart.data[0].marker.line.width == 0
 
 
 def test_staff_heatmap_keeps_shared_blue_intensity_scale() -> None:
@@ -82,7 +141,18 @@ def test_staff_heatmap_keeps_shared_blue_intensity_scale() -> None:
 
     heatmap = _submitted_by_date_heatmap(table)
     colorscale = [color for _, color in heatmap.data[0].colorscale]
-    assert colorscale == [theme.value("primary-soft"), theme.value("primary")]
+    assert colorscale == [
+        theme.value("matrix-empty"),
+        theme.value("heatmap-step-1"),
+        theme.value("heatmap-step-2"),
+        theme.value("heatmap-step-3"),
+        theme.value("heatmap-step-4"),
+    ]
+
+
+def test_status_colors_match_compact_source_labels() -> None:
+    assert _category_color("InProgress", "status") == theme.value("status-progress")
+    assert _category_color("NeedsReview", "status") == "#f9e4a0"
 
 
 def test_status_chart_is_a_largest_first_direct_labeled_bar() -> None:

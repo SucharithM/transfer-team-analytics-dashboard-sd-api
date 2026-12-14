@@ -6,10 +6,12 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 import pandas as pd
+import pytest
 
 from workflow_dashboard import __main__ as cli
 from workflow_dashboard import generation
 from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard.api_client import PaginationIntegrityError
 from workflow_dashboard.history import build_metric_definition, store_snapshot
 
 from .test_analytics_cohorts import build_sample_analytics
@@ -67,6 +69,16 @@ def test_empty_api_population_exports_all_files_and_zero_history(tmp_path):
         assert connection.execute(
             "SELECT total_records, in_the_works_count FROM snapshot_metrics"
         ).fetchall() == [(0, 0)]
+
+
+@pytest.mark.parametrize('metadata', [{'pagination_validated': False}, {}])
+def test_unvalidated_api_generation_preserves_files_and_history(tmp_path, metadata):
+    config = DashboardConfig(output_dir=tmp_path / 'new-output', history_db_path=tmp_path / 'history.sqlite')
+    config.history_db_path.write_bytes(b'existing history')
+    with pytest.raises(PaginationIntegrityError):
+        generation.generate_dashboard(config, [], metadata, source='api')
+    assert not config.output_dir.exists()
+    assert config.history_db_path.read_bytes() == b'existing history'
 
 
 def test_output_directory_failure_writes_no_history(tmp_path, capsys) -> None:
@@ -171,11 +183,13 @@ def test_success_publishes_complete_set_and_commits_rendered_run(
     assert _snapshot_count(args.history_db) == 1
 
     with sqlite3.connect(args.history_db) as connection:
-        owner_count = connection.execute(
-            "SELECT COUNT(*) FROM owner_workload_history WHERE run_id = ?",
+        owners = connection.execute(
+            "SELECT owner FROM owner_workload_history WHERE run_id = ?",
             (result["run_id"],),
-        ).fetchone()[0]
-    assert owner_count == 6
+        ).fetchall()
+    assert {owner for (owner,) in owners} == set(
+        pd.read_csv(output_paths["csv"]).loc[lambda rows: ~rows["is_terminal"], "owner"]
+    )
 
     workbook = load_workbook(output_paths["excel"], read_only=True)
     history_rows = list(workbook["History Trends"].iter_rows(values_only=True))

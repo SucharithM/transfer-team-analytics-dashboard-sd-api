@@ -78,7 +78,7 @@ def test_monthly_chart_uses_date_axis_and_has_no_duplicate_trendline() -> None:
 
     assert len(chart.data) == 1
     assert chart.data[0].type == "bar"
-    assert chart.data[0].name == "Completed Cases"
+    assert chart.data[0].name == "Completed cases"
     assert list(chart.data[0].y) == [1, 0, 1]
     assert list(chart.data[0].x) == list(pd.date_range("2026-01-01", periods=3, freq="MS"))
     assert chart.layout.xaxis.type == "date"

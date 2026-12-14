@@ -1,11 +1,12 @@
 # sd-transfer-team-analytics
 
-Transfer Team dashboard for open cases, backlog, workflow aging, completions,
-submitter activity, and case observations.
+Transfer Credit Team analytics dashboard for open cases, backlog, aging,
+completions, submitter activity, and case observations.
 
 ## Setup
 
-Python 3.13 is tested. Bundled records, staff names, and tenant URLs are synthetic.
+Tested on Python 3.13. Bundled records, staff names, and tenant URLs are
+synthetic.
 
 ```bash
 python3 -m venv .venv
@@ -14,145 +15,99 @@ python -m pip install -r requirements-bootstrap.txt
 python -m pip install -r requirements-dev.txt
 ```
 
-For live CLI use, copy [`.env.example`](.env.example) to `.env` and configure an
-HTTPS endpoint you are authorized to access. Browser sign-in is the default;
-keep credentials out of `.env` when using it.
+For live CLI runs, copy [`.env.example`](.env.example) to `.env` and set
+`WORKFLOW_API_URL` to your tenant's HTTPS endpoints. Use the default browser
+sign-in and keep credentials out of `.env`.
 
-`WORKFLOW_FILTER` matches one workflow case-insensitively, trimming outer
-whitespace only. A missing match aborts generation. Without a filter, a nonempty
-source must contain only one named workflow. `WORKFLOW_DASHBOARD_TITLE` sets the
-display title separately.
+`WORKFLOW_FILTER` matches one workflow, ignoring case and outer whitespace, and
+stops generation if nothing matches. Without a filter, a nonempty source must
+contain one named workflow. `WORKFLOW_DASHBOARD_TITLE` sets the report title.
 
 ## Commands
 
-Generate a report from the bundled fixture:
+Run against the bundled fixture:
 
 ```bash
 python -m workflow_dashboard inspect --source fixture
 python -m workflow_dashboard run --source fixture
 ```
 
-For live records, complete SSO in the separate Edge window:
+Run against live records through a separate Edge sign-in window:
 
 ```bash
 python -m workflow_dashboard inspect --source api
 python -m workflow_dashboard run --source api
 ```
 
-`inspect` checks one page and prints field names and counts without record values
-or writing files. `run` fetches all pages and validates completeness before
-creating outputs. Existing bearer-token integrations can explicitly use
-`--auth env`; only that mode loads saved credentials.
+`inspect` reads one page and prints field names and counts without showing
+record values or writing files. `run` fetches all pages and requires a
+validated total for live data before writing reports or history. Existing
+bearer-token setups can pass `--auth env` to load saved credentials.
 
 For larger fictional datasets and multi-year history, see
 [synthetic UI previews](docs/development.md#synthetic-ui-previews).
 
 ## Desktop sign-in and generation
 
-On Windows with Edge installed:
-
-```bash
-python -m workflow_dashboard desktop
-```
-
-Select **Generate Dashboard**, choose an output folder, complete sign-in and MFA,
-and open the eTrieve workflow dashboard if needed. Each generation asks for a
-folder, starting from the last selection. A successful report opens automatically.
+On Windows with Edge installed, run `python -m workflow_dashboard desktop`.
+Click Generate Dashboard, pick a folder (the picker remembers your last choice),
+complete sign-in and MFA, and open the Etrieve workflow dashboard if prompted.
+The report opens automatically once generation finishes.
 
 Copy [`desktop_settings.toml.example`](workflow_dashboard/desktop_settings.toml.example)
-to an ignored `settings.toml` and customize it. Load it with
-`desktop --settings /path/to/settings.toml`, or place it in the per-user location
-below. Desktop settings accept no credentials or custom headers; the app does
-not load `.env`.
+to an ignored `settings.toml` and set `api_url`, either in the per-user folder
+below or by passing `desktop --settings /path/to/settings.toml`. The desktop
+app reads only its own TOML settings and rejects credentials and custom headers.
 
-Each attempt uses fresh browser sign-in without your usual browser profile or
-saved sessions. Sign-in times out after ten minutes; API requests default to
-30 seconds with a 30-minute overall fetch budget. A `401` requires a fresh run;
-a `403` indicates missing permissions. Cancelled or incomplete fetches leave
-existing outputs and history intact. Cancellation is available during sign-in
-and fetching; file generation finishes before the app closes.
+Each run opens a fresh browser session with a 10-minute sign-in timeout, a
+30-second default API request timeout, and a 30-minute fetch budget. Retry a
+`401` with a new run; a `403` means missing permissions. Cancelling sign-in or
+fetching leaves existing reports and history untouched, and closing during file
+generation waits for writes to finish.
 
-Pilot sign-in and workplace browser policy before distribution. If policy blocks
-browser control, use an IT-supported OAuth integration.
+Verify sign-in under workplace browser policy before distribution, and use
+IT-supported OAuth if policy blocks browser control. Append
+`--browser-channel chrome` to desktop or API commands for local Chrome testing.
 
-After an error, **Send Error Logs** opens a preview; **Copy Logs** copies it for
-manual sharing. Nothing is uploaded automatically. See [Security](SECURITY.md).
+Exports go into a dated subfolder of the chosen folder. Per-user files
+(`history/workflow_history.sqlite`, `preferences.json`, and `settings.toml`)
+live under `%LOCALAPPDATA%\WorkflowTransferDashboard` on Windows or
+`~/Library/Application Support/WorkflowTransferDashboard` on macOS.
 
-Exports go into a dated subfolder of the chosen destination. History and settings
-stay per user:
-
-```text
-%LOCALAPPDATA%\WorkflowTransferDashboard\history\workflow_history.sqlite
-%LOCALAPPDATA%\WorkflowTransferDashboard\preferences.json
-%LOCALAPPDATA%\WorkflowTransferDashboard\settings.toml
-```
-
-On macOS, these files use `~/Library/Application Support/WorkflowTransferDashboard`.
-Append `--browser-channel chrome` to desktop or API commands for local Chrome testing.
+After an error, Send Error Logs previews diagnostics and Copy Logs copies them
+for manual sharing. See [Security](SECURITY.md#diagnostics).
 
 ## Outputs
 
-CLI runs create timestamped HTML, Excel, and normalized CSV files under
-`outputs/YYYY-MM-DD_Weekday/`. History defaults to
-`outputs/history/workflow_history.sqlite`. Previous exports are retained;
-regenerate reports to apply application updates. See the
-[history compatibility rules](docs/metrics.md#historical-trend-definitions).
+The CLI writes timestamped HTML, Excel, and normalized CSV files to
+`outputs/YYYY-MM-DD_Weekday/`, with SQLite history at
+`outputs/history/workflow_history.sqlite`. Exports are standalone snapshots;
+regenerate them after code or style changes. See
+[historical trend definitions](docs/metrics.md#historical-trend-definitions) for
+history compatibility rules.
 
-**Exports contain workflow data, including student names and institutions in
-Case Observations.** Keep reports and history private; follow [Security](SECURITY.md).
+Reports and history can contain student names and institutions. Keep them
+private and follow [Security](SECURITY.md).
 
-Choose a report section in the sidebar, then use its horizontal tabs to switch
-between views. Dashboard Overview highlights open cases, backlog, completions,
-and observations in eight cards, with workflow and seven-day completion charts.
-The counted actions below the charts open matching aged-and-idle cases in Risk
-Overview or the full observations table. The sidebar stays at the left edge
-while scrolling on desktop. Its bottom shows the
-Print / PDF, a Process guide button, the developer credit, and the generation time.
-The guide includes the full report introduction and is available from every
-section; close it with Close or Escape.
-Use Up/Down in the sidebar, Left/Right in horizontal tabs, and Enter or Space to select.
-Hover, focus, or tap for help; Escape or an outside tap dismisses it.
+Observations supports one-click reason triage filtering, search by Package ID
+or item label, dropdown filters (workflow step, status, submitter), and
+client-side column sorting.
 
 ### Print / PDF
 
-Select **Print / PDF** in the HTML report, then choose your browser's PDF printer.
-Charts are prepared locally; Chrome and Edge work offline. The default is US
-Letter landscape with 10 mm margins. Turn off browser headers and footers to
-omit the local file URL.
+Choose Print / PDF and pick your browser's PDF printer (Chrome and Edge work
+offline). The print layout defaults to US Letter landscape with 10 mm margins;
+turn off browser headers and footers to hide the local file URL.
 
-Printing includes all sections, all case observations, and any open drilldown.
-Year-filtered charts use their selected periods. Saving or cancelling preserves
-the interactive report's selections. Normal generation does not create a PDF.
+Printing outputs all sections, all eight overview metrics, every observation
+row regardless of active screen filters, and any open drilldown, using the
+selected trend years. Saving or cancelling keeps your screen selections intact.
 
-### Styling
+## Documentation
 
-Edit [`workflow_dashboard/styles.css`](workflow_dashboard/styles.css) for all
-dashboard CSS and shared colors, fonts, chart sizing, workbook styling, and native
-launcher measurements. Exports remain self-contained and
-work offline. See [styling guidance](docs/development.md#styling).
-
-## Metric definitions
-
-See the [metric reference](docs/metrics.md) for case and completion definitions,
-timezone rules, completeness thresholds, aging bands, and history semantics.
-
-## Windows executable build
-
-From a Windows Python 3.12+ virtual environment (3.13 tested), with Git on PATH:
-
-```powershell
-.\packaging\build_windows.ps1
-```
-
-The script installs dependencies, runs tests, and builds
-`dist/WorkflowTransferDashboard/WorkflowTransferDashboard.exe`.
-Distribute the entire folder, including `_internal`, and extract it to a local
-drive before launching. Users need Edge but not Python. Builds exclude local
-configuration, records, reports, and history; Windows builds require Windows.
-
-See [Development](docs/development.md) for test and dependency maintenance commands.
-
-## Publication
-
-Publish only source or the packaged build, never the development directory or
-private backups. Follow the [publication checklist](SECURITY.md#before-publishing).
+- [Metric reference](docs/metrics.md): formulas, thresholds, completeness, and
+  history compatibility.
+- [Development and testing](docs/development.md): test commands, browser
+  checks, styling tokens, synthetic previews, and Windows executable packaging.
+- [Security](SECURITY.md): credential handling, HTML CSP, diagnostics
+  boundaries, and the [publication checklist](SECURITY.md#before-publishing).

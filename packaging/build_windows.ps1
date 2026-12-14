@@ -11,8 +11,22 @@ python -m pip install -r requirements-dev.txt -r packaging/requirements-build.tx
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 # Avoid stale permissions in Windows' shared pytest temp root.
 New-Item -ItemType Directory -Force -Path build | Out-Null
-python -m pytest -q --basetemp=build/pytest-temp
-if ($LASTEXITCODE -ne 0) { throw 'Tests failed; no executable will be built.' }
+$previousDashboardBrowser = $env:DASHBOARD_PDF_BROWSER
+try {
+    $env:DASHBOARD_PDF_BROWSER = 'msedge'
+    python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); browser = p.chromium.launch(channel='msedge'); browser.close(); p.stop()"
+    if ($LASTEXITCODE -ne 0) { throw 'Edge could not launch for release verification. Install Microsoft Edge and permit browser automation, then rerun. No executable will be built.' }
+    python -m pytest -q --basetemp=build/pytest-temp
+    if ($LASTEXITCODE -ne 0) { throw 'Release tests, including Edge browser checks, failed; no executable will be built.' }
+}
+finally {
+    if ($null -eq $previousDashboardBrowser) {
+        Remove-Item Env:DASHBOARD_PDF_BROWSER -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:DASHBOARD_PDF_BROWSER = $previousDashboardBrowser
+    }
+}
 python -m workflow_dashboard.build_identity --output build/build_identity.json
 if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed.' }
 # Keep dependencies beside the executable instead of extracting them on every launch.

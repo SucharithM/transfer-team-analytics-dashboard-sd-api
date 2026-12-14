@@ -1,11 +1,19 @@
+import json
+
 import pandas as pd
 import pytest
 
 from workflow_dashboard.analytics import (
     _evaluation_type,
     _evaluation_type_summary,
+    build_analytics,
 )
-from workflow_dashboard.dashboard_html import _evaluation_type_summary_html
+from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard.dashboard_html import (
+    _evaluation_type_card,
+    _evaluation_type_count_pill,
+    _evaluation_type_summary_html,
+)
 
 
 def _packages() -> pd.DataFrame:
@@ -214,14 +222,107 @@ def test_low_volume_type_keeps_completion_sample_visible() -> None:
 
 
 def test_evaluation_type_summary_html_is_simplified_and_excludes_pii() -> None:
-    html_text = _evaluation_type_summary_html(_summary(_packages()))
+    summary = _summary(_packages())
+    assert summary.attrs["overall_total_count"] == 8
+    assert summary.attrs["overall_open_count"] == 4
+    assert summary.attrs["overall_completed_count"] == 4
+    assert summary.attrs["overall_backlog_count"] == 1
+    assert summary.attrs["overall_open_age_valid_count"] == 3
+    assert summary.attrs["overall_median_open_age_days"] is None
+    assert summary.attrs["overall_completion_valid_count"] == 3
+    assert summary.attrs["overall_median_completion_days"] is None
 
-    assert "<th scope=\"row\" class=\"evaluation-type-name\">No-Rule</th>" in html_text
-    assert html_text.count("50.0%") == 1
+    html_text = _evaluation_type_summary_html(summary)
+
+    assert 'class="eval-type-trigger" data-eval-type="No-Rule"' in html_text
+    assert 'class="eval-type-static">International</span>' in html_text
+    assert 'aria-sort="descending"' in html_text
+    assert 'class="table-sort-button" data-sort-key="backlog"' in html_text
+    assert html_text.count("50.0%") == 2  # No-Rule and All types footer
     assert "secondary-value" not in html_text
     assert "metric-sample" not in html_text
     assert "15.0 days" in html_text
+    # 100%-valid rows omit the coverage sub-line.
     assert "2/2 valid" not in html_text
-    assert "1/2 valid" not in html_text
+    assert "Insufficient Data" in html_text
+    # Incomplete coverage still shows valid/total.
+    assert "1/2 valid" in html_text
+    # Zero-case timing cells show an em-dash rather than Insufficient Data.
+    assert 'aria-label="No cases">—</span>' in html_text
+    # Backlog risk styling distinguishes non-zero and zero rows.
+    assert 'class="numeric-cell backlog-cell is-backlog">1</td>' in html_text
+    assert 'class="numeric-cell backlog-cell is-zero">0</td>' in html_text
+    # Multi-type tables include the All types footer row and inline completion bars.
+    assert '<tfoot><tr><th scope="row" class="evaluation-type-name">All types</th>' in html_text
+    assert 'class="eval-pct-bar"' in html_text
+    assert "style=" not in html_text
+    assert "3/4 valid" in html_text
     assert "Person" not in html_text
     assert "College" not in html_text
+
+
+def test_single_type_summary_omits_footer_and_formats_partial_coverage() -> None:
+    single = pd.DataFrame(
+        [
+            {
+                "evaluation_type": "No-Rule",
+                "total_count": 2000,
+                "in_progress_count": 1000,
+                "completed_count": 1000,
+                "completion_rate": 0.5,
+                "backlog_count": 0,
+                "open_age_valid_count": 990,
+                "median_open_age_days": 12.4,
+                "completion_valid_count": 1000,
+                "median_completion_days": 8.2,
+            }
+        ]
+    )
+    html_text = _evaluation_type_summary_html(single)
+
+    assert "<tfoot>" not in html_text
+    assert "12.4 days" in html_text
+    assert "990/1,000 valid" in html_text
+    assert "8.2 days" in html_text
+    assert "1,000/1,000 valid" not in html_text
+    assert _evaluation_type_count_pill(single) == "1 type · 2,000 cases"
+
+
+def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> None:
+    df = _packages()
+    df["step_name"] = "Transcript Evaluator"
+    df["status"] = "InProgress"
+    df["owner"] = "Staff Member A"
+    df["idle_days"] = 2.0
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(backlog_age_days=7.0),
+        generated_at=pd.Timestamp("2026-07-30T16:00:00Z"),
+    )
+    card_html = _evaluation_type_card(analytics)
+
+    assert 'id="evaluation-type-summary-table"' in card_html
+    assert 'id="evaluation-type-drilldown"' in card_html
+    assert 'data-eval-filter="all"' in card_html
+    assert 'data-eval-filter="backlog"' in card_html
+    payload = json.loads(
+        card_html.split('id="evaluation-type-drilldown-data">')[1].split("</script>")[0]
+    )
+    assert len(payload) == 4  # 4 open cases in _packages()
+    by_id = {item["record_id"]: item for item in payload}
+    assert by_id["nr-open-old"]["evaluation_type"] == "No-Rule"
+    assert by_id["nr-open-old"]["is_backlog"] is True
+    assert by_id["nr-open-old"]["item_label"] == "No-Rule Transcript Evaluation | Person One | College A"
+    assert by_id["nr-open-new"]["is_backlog"] is False
+    assert by_id["military-open"]["evaluation_type"] == "Military"
+    assert by_id["malformed"]["evaluation_type"] == "Unclassified"
+
+    empty_analytics = build_analytics(
+        df.iloc[0:0],
+        config=DashboardConfig(),
+        generated_at=pd.Timestamp("2026-07-30T16:00:00Z"),
+    )
+    empty_card = _evaluation_type_card(empty_analytics)
+    assert "No evaluation-type cases were identified for this run." in empty_card
+    assert 'id="evaluation-type-drilldown"' not in empty_card
+    assert _evaluation_type_count_pill(pd.DataFrame()) == "0 cases"

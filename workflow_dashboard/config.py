@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 
 
-DEFAULT_API_URL = "https://tenant.example.test/flow/api/user-dashboard/packages"
+ETRIEVE_PACKAGES_PATH = "/flow/api/user-dashboard/packages"
+DEFAULT_API_URL = f"https://tenant.example.test{ETRIEVE_PACKAGES_PATH}"
 DEFAULT_STATUS_FILTERS = ("NeedsReview", "InProgress", "Completed")
 DEFAULT_DASHBOARD_TITLE = "Transfer Credit Evaluation Executive Dashboard"
 DEFAULT_TEAM_MEMBERS = (

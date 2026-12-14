@@ -59,6 +59,7 @@ def test_content_catalog_covers_all_dashboard_components() -> None:
     assert set(SECTION_CONTENT) == {
         "overview",
         "operations",
+        "risk",
         "evaluation_types",
         "staff",
         "trends",
@@ -81,17 +82,35 @@ def test_content_catalog_covers_all_dashboard_components() -> None:
 
 
 def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -> None:
-    assert CHART_CONTENT["in_the_works_by_step"].title == "Current Open Cases"
-    assert CHART_CONTENT["status_mix"].title == "Cases by Status"
+    assert CHART_CONTENT["in_the_works_by_step"].title == "Current open cases"
+    assert CHART_CONTENT["status_mix"].title == "Cases by status"
     assert "reached End appear as Completed" in CHART_CONTENT["status_mix"].help_text
-    assert SECTION_CONTENT["evaluation_types"].eyebrow == "Case Overview"
+    assert SECTION_CONTENT["overview"].eyebrow == ""
+    assert SECTION_CONTENT["operations"].eyebrow == ""
+    assert SECTION_CONTENT["risk"].eyebrow == ""
+    assert SECTION_CONTENT["risk"].title == "Risk Overview"
+    assert SECTION_CONTENT["evaluation_types"].eyebrow == ""
+    assert SECTION_CONTENT["evaluation_types"].title == "Evaluation Types"
+    assert SECTION_CONTENT["trends"].eyebrow == ""
+    assert SECTION_CONTENT["trends"].title == "Workflow Trends"
+    assert SECTION_CONTENT["staff"].eyebrow == ""
+    assert SECTION_CONTENT["staff"].title == "Submission Activity"
+    assert not (SECTION_CONTENT["staff"].description or "").endswith(".")
+    assert CHART_CONTENT["submitted_by_workload"].title == "Submission volume by staff"
     assert (
-        SECTION_CONTENT["evaluation_types"].title
-        == "Evaluation Cases by Evaluation Type"
+        CHART_CONTENT["submitted_by_date_activity"].title
+        == "Cases submitted by staff and date"
     )
-    assert EVALUATION_TYPE_TABLE.title == "Evaluation Progress"
+    assert CHART_CONTENT["daily_closures"].title == "Daily completed cases"
+    assert CHART_CONTENT["closed_by_month"].title == "Cases completed by month"
+    assert (
+        CHART_CONTENT["backlog_trend"].title
+        == "Backlog trend — open cases over {backlog_age_days:g} days"
+    )
+    assert CHART_CONTENT["age_trend"].title == "Median open-case age trend"
+    assert EVALUATION_TYPE_TABLE.title == "Evaluation progress"
     assert "Completed cases have reached End" in (EVALUATION_TYPE_TABLE.help_text)
-    assert EVALUATION_TYPE_TABLE.header_labels["total_count"] == "Total Cases"
+    assert EVALUATION_TYPE_TABLE.header_labels["total_count"] == "Total cases"
     assert set(EVALUATION_TYPE_TABLE.header_labels) == {
         "evaluation_type",
         "total_count",
@@ -102,7 +121,7 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
         "median_open_age_summary",
         "median_completion_summary",
     }
-    assert CHART_CONTENT["owner_workload"].title == "Open Cases by Submitter"
+    assert CHART_CONTENT["owner_workload"].title == "Open cases by submitter"
     assert "valid/total" not in CHART_CONTENT["aging_by_step"].help_text
     assert "completeness" not in CHART_CONTENT["aging_by_step"].help_text
     assert (
@@ -110,13 +129,13 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     )
     assert (
         CHART_CONTENT["age_idle_action_matrix"].title
-        == "Open Cases Risk and Action Overview"
+        == "Open cases by age and activity"
     )
     assert "since submission" in (CHART_CONTENT["age_idle_action_matrix"].help_text)
     assert "Select a group or dot" in (
         CHART_CONTENT["age_idle_action_matrix"].help_text
     )
-    assert CHART_CONTENT["recent_closures"].title == "Cases Completed — Last 7 Days"
+    assert CHART_CONTENT["recent_closures"].title == "Cases completed — last 7 days"
     assert "last report saved" in CHART_CONTENT["backlog_trend"].help_text
     assert "last report saved" in CHART_CONTENT["age_trend"].help_text
 
@@ -192,20 +211,23 @@ def test_observation_chips_preserve_labels_and_escape_html():
     markup = _table_html(pd.DataFrame({
         "status": statuses,
         "step_name": ['<Workflow & "review">'] * 6 + [None, pd.NA, float("nan"), ""],
+        "exception_reasons": ["Idle >= 3 days; Missing submitter"] * 6 + [None, pd.NA, float("nan"), ""],
     }))
-    assert markup.count('class="observation-chip workflow-chip"') == 6
-    assert markup.count('status-progress') == 2
-    assert markup.count('status-review') == 2
-    assert markup.count('status-completed') == 1
-    assert markup.count('status-unknown') == 1
-    assert markup.count('aria-hidden="true" focusable="false"') == 5
-    for label in statuses[:5]:
+    assert markup.count('class="observation-step"') == 6
+    assert markup.count('class="role-dot" data-role="other"') == 6
+    assert markup.count('class="observation-status status-progress"') == 2
+    assert markup.count('class="observation-status status-review"') == 2
+    assert markup.count('class="observation-status status-completed"') == 1
+    assert markup.count('class="observation-status status-unknown"') == 1
+    assert markup.count('data-reason-kind="timing">Idle ≥ 3 days</span>') == 6
+    assert markup.count('data-reason-kind="data">Missing submitter</span>') == 6
+    for label in ["In Progress", "Needs Review", "Completed"]:
         assert f">{label}</span>" in markup
     assert '&lt;Unknown &amp; &quot;pending&quot;&gt;' in markup
     assert '&lt;Workflow &amp; &quot;review&quot;&gt;' in markup
     assert '<Unknown' not in markup and '<Workflow' not in markup
-    assert markup.count('<tr><td></td><td></td></tr>') == 4
-    assert markup.count('<tr>') == len(statuses) + 1
+    assert markup.count('<td data-field="step_name"></td><td data-field="status"></td>') == 4
+    assert markup.count('<tr data-package-id=') == len(statuses)
     assert 'style=' not in markup
     assert '<col data-field="step_name">' in markup
     assert '<col data-field="status">' in markup
@@ -232,14 +254,14 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
         'median_age_days': [2] * 40,
     })
     dashboard_html._plot_divs(analytics, history)
-    assert len(figures) == 15
+    assert len(figures) == 14
     assert 'plot-overview-backlog' not in figures
     assert 'plot-backlog-trend' in figures
     weekly = figures['plot-overview-completions'].data[0]
     assert len(weekly.x) == 7
     assert pd.Timestamp(weekly.x[-1]).date() < GENERATED_AT.tz_convert('America/New_York').date()
     markup = _kpi_html(analytics)
-    assert 'older than 9.0 days' in markup
+    assert 'older than 9 days' in markup
     assert f'<strong>{analytics.snapshot_metrics["backlog_count"]:,}</strong>' in markup
     assert 'kpi-help-backlog' in markup
     assert len(analytics.kpis) == 7

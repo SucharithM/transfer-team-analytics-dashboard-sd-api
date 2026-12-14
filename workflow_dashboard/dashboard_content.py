@@ -114,10 +114,6 @@ class PageContent:
     save_pdf_hint: str
     preparing_pdf: str
     pdf_error: str
-    save_pdf: str
-    save_pdf_hint: str
-    preparing_pdf: str
-    pdf_error: str
 
 
 @dataclass(frozen=True)
@@ -135,6 +131,7 @@ class CommonContent:
     month_to_date_suffix: str
     view_list: str
     valid_count_template: str
+    insufficient_data: str = "Insufficient Data"
 
 
 @dataclass(frozen=True)
@@ -241,22 +238,22 @@ COMMON = CommonContent(
 
 CHART_LABELS = ChartLabels(
     age_unavailable="Age unavailable",
-    age_since_step_submission="Case Age (Days)",
+    age_since_step_submission="Case age (days)",
     action_group="Action group",
     aging_band="Aging band",
-    backlog="Backlog Cases",
-    cases_closed="Completed Cases",
-    close_date="Estimated Completion Date",
-    closed_cases="Completed Cases",
-    close_month="Estimated Completion Month",
-    completion_coverage="Cases with Usable Dates",
+    backlog="Backlog cases",
+    cases_closed="Completed cases",
+    close_date="Estimated completion date",
+    closed_cases="Completed cases",
+    close_month="Estimated completion month",
+    completion_coverage="Cases with usable dates",
     coverage="Coverage",
-    daily_closures="Daily Completed Cases",
+    daily_closures="Daily completed cases",
     date="Date",
     days="Days",
-    median_age="Median Case-Open Age",
-    median_completion="Median Completion Time",
-    idle_time="Days Since Last Activity",
+    median_age="Median case-open age",
+    median_completion="Median completion time",
+    idle_time="Days since last activity",
     last_activity="Last activity",
     open_cases="Open cases",
     package_id="Package ID",
@@ -267,7 +264,7 @@ CHART_LABELS = ChartLabels(
     status="Status",
     step_total="Step total",
     submissions="Cases",
-    submitted_date="Case Submission Date",
+    submitted_date="Case submission date",
     submitter="Submitter",
     workflow_step="Workflow step",
 )
@@ -327,33 +324,45 @@ KPI_CONTENT: Mapping[KpiKey, KpiContent] = MappingProxyType(
     }
 )
 
+MISSING_SUBMITTER = "Missing Name Data"
+
+
+def status_display_label(value: str) -> str:
+    text = value.strip()
+    key = "".join(text.casefold().split())
+    return {
+        "inprogress": "In Progress",
+        "needsreview": "Needs Review",
+        "completed": "Completed",
+    }.get(key, text)
+
+
 CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
     {
         "in_the_works_by_step": ChartContent(
-            title="Current Open Cases",
+            title="Current open cases",
             help_text=(
-                "Where open cases are in the evaluation process. Larger slices mean more cases at "
-                "that step."
+                "Where open cases are in the evaluation process. Longer bars mean more cases at "
+                "that step; colors group Transcript Evaluator and Faculty Evaluator steps."
             ),
         ),
         "status_mix": ChartContent(
-            title="Cases by Status",
+            title="Cases by status",
             help_text=(
                 "How cases are divided across their current statuses. Cases that have reached End "
                 "appear as Completed. Less common statuses may be grouped as Other."
             ),
         ),
         "aging_by_step": ChartContent(
-            title="Median Open-Case Age by Workflow Step",
+            title="Median open-case age by workflow step",
             help_text=(
-                "The median age since submission of open cases grouped by their current workflow step. Time without "
-                "activity is included. Steps with older cases appear first; a "
-                "dash means there are not enough usable dates. Slices represent individual step medians, "
-                "not shares of total case age. The center shows the overall median."
+                "The bars show the median age since submission of open cases at each workflow step, "
+                "including time without activity. Steps with older cases appear first. The reference "
+                "line shows the overall median when enough cases have usable dates."
             ),
         ),
         "workflow_aging_matrix": ChartContent(
-            title="Progress and Aging of Open Cases",
+            title="Progress and aging of open cases",
             help_text=(
                 "Counts open cases by workflow step and submission age. Cell labels and row totals "
                 "show volume; colors progress from lower-risk recently opened cases to higher-risk "
@@ -364,7 +373,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "age_idle_action_matrix": ChartContent(
-            title="Open Cases Risk and Action Overview",
+            title="Open cases by age and activity",
             help_text=(
                 "See which cases have been open longer since submission and which have had no "
                 "recent activity. Backlog means open for over {backlog_age_days:g} days since submission; idle "
@@ -373,31 +382,32 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "owner_workload": ChartContent(
-            title="Open Cases by Submitter",
+            title="Open cases by submitter",
             help_text=(
-                "Open cases grouped by the person who submitted them. Others combines submitters "
-                "outside the tranfer team; Not recorded means the submitter is missing. This shows who "
-                "submitted each case, not who is working on it now."
+                "Open cases grouped by the person who originally submitted them. "
+                f"{MISSING_SUBMITTER} means the submitter is missing."
             ),
         ),
         "submitted_by_workload": ChartContent(
-            title="Submission Volume by Staff",
+            title="Submission volume by staff",
             help_text=(
-                "Open and completed cases grouped by who submitted them. Others combines submitters "
-                "outside the named team; Not recorded means the submitter is missing. These counts "
-                "cover the cases in this report."
+                "Open and completed cases in this report, grouped by submitter. "
+                "Open cases sit on the left so active workload is easy to compare across staff. "
+                f"{MISSING_SUBMITTER} appears at the bottom when a submitter is missing. "
+                "Select a bar or choose a submitter to inspect open cases."
             ),
         ),
         "submitted_by_date_activity": ChartContent(
-            title="Cases Submitted by Staff and Date",
+            title="Cases submitted by staff and date",
             help_text=(
-                "When the cases in this report were submitted, grouped by submitter. "
-                "Darker cells mean more cases. Others combines submitters outside the named team; Not "
-                "recorded means the submitter is missing. Cases without usable dates are left out."
+                "When cases were submitted, grouped by submitter. Full-year views group submissions "
+                "by month; Last 30 days shows daily counts through the report date. Darker cells mean "
+                f"more cases. {MISSING_SUBMITTER} appears at the bottom when a submitter is missing. "
+                "Cases without usable submission dates are left out."
             ),
         ),
         "closed_by_month": ChartContent(
-            title="Cases Completed by Month",
+            title="Cases completed by month",
             help_text=(
                 "Completed cases by month, using their last update as the estimated completion date. "
                 "The current month shows progress so far. Hover for the median time from case submission "
@@ -405,7 +415,7 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "backlog_trend": ChartContent(
-            title="Backlog Trend — Open Cases Over {backlog_age_days:g} Days Old",
+            title="Backlog trend — open cases over {backlog_age_days:g} days",
             help_text=(
                 "How many cases have been open for more than {backlog_age_days:g} days since "
                 "submission. Each point uses the last report saved that day. Cases at exactly "
@@ -413,21 +423,21 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
             ),
         ),
         "daily_closures": ChartContent(
-            title="Daily Completed Cases",
+            title="Daily completed cases",
             help_text=(
                 "Daily completions through yesterday. The line shows the seven-day average once a "
                 "full week is available. See Cases Completed Today for today's progress."
             ),
         ),
         "age_trend": ChartContent(
-            title="Median Open-Case Age Trend",
+            title="Median open-case age trend",
             help_text=(
                 "The median age of open cases since submission, based on the last report "
                 "saved each day. Median means the middle value; time without activity is included."
             ),
         ),
         "recent_closures": ChartContent(
-            title="Cases Completed — Last 7 Days",
+            title="Cases completed — last 7 days",
             help_text=(
                 "Completions over the seven days ending yesterday. A zero means no completions that "
                 "day; today is shown separately in Cases Completed Today."
@@ -439,38 +449,44 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
 SECTION_CONTENT: Mapping[str, SectionContent] = MappingProxyType(
     {
         "overview": SectionContent(
-            eyebrow="Current snapshot",
+            eyebrow="",
             title="Cases Overview",
         ),
         "operations": SectionContent(
-            eyebrow="Current snapshot",
+            eyebrow="",
             title="Operational Workload",
             description=(
-                "Where open cases are concentrated and how long they have been open since submission."
+                "Where open cases are concentrated and how long they have been open since submission"
+            ),
+        ),
+        "risk": SectionContent(
+            eyebrow="",
+            title="Risk Overview",
+            description=(
+                "Open cases plotted by age since submission and days since last activity"
             ),
         ),
         "evaluation_types": SectionContent(
-            eyebrow="Case Overview",
-            title="Evaluation Cases by Evaluation Type",
+            eyebrow="",
+            title="Evaluation Types",
             description=(
-                "See open and completed cases, backlog, and median age and completion time for each evaluation type."
+                "Open and completed cases, backlog, and median timing across evaluation types"
             ),
         ),
         "staff": SectionContent(
-            eyebrow="Staff activity",
-            title="Submission Activity by Staff",
-            description=(
-                "Submission volume and dates by staff member for the cases in this report."
-            ),
+            eyebrow="",
+            title="Submission Activity",
+            description="Case volume by submitter and submission patterns over time",
         ),
         "trends": SectionContent(
-            eyebrow="Historical view",
+            eyebrow="",
             title="Workflow Trends",
-            description=("How completions, backlog, and open case age are changing."),
+            description="How completions, backlog, and open-case age change over time",
         ),
         "exceptions": SectionContent(
-            eyebrow="Review queue",
+            eyebrow="",
             title=KPI_CONTENT["notable_observations"].label,
+            description="Cases flagged for extended age, inactivity, or incomplete data",
         ),
     }
 )
@@ -533,47 +549,53 @@ WORKFLOW_LEGEND = LegendContent(
 )
 
 EVALUATION_TYPE_TABLE = EvaluationTypeTableContent(
-    title="Evaluation Progress",
+    title="Evaluation progress",
     help_text=(
-        "Compare progress across evaluation types. Completed cases have reached End; backlog "
-        "means open for more than {backlog_age_days:g} days since submission. Median means the "
-        "middle value. Open age runs from case submission to this report. Completion time runs "
-        "from case submission to the last recorded update for completed cases; that update is "
-        "our estimate of completion. Both include waiting and inactivity. A dash means there "
-        "are not enough usable dates."
+        "Compare volume, backlog, and timing across evaluation types. Completed cases have "
+        "reached End; backlog means open for more than {backlog_age_days:g} days since "
+        "submission. Median means the middle value. Open age runs from case submission to "
+        "this report. Completion time runs from case submission to the last recorded update "
+        "for completed cases; that update is our estimate of completion. Both include waiting "
+        "and inactivity. A dash means there are no cases in that group; Insufficient Data "
+        "appears when not enough dates are usable. Click any column header to sort, or select "
+        "an evaluation type to inspect its open cases."
     ),
     empty_message="No evaluation-type cases were identified for this run.",
     header_labels=MappingProxyType(
         {
-            "evaluation_type": "Evaluation Type",
-            "total_count": "Total Cases",
-            "in_progress_count": "Open Cases",
+            "evaluation_type": "Evaluation type",
+            "total_count": "Total cases",
+            "in_progress_count": "Open cases",
             "completed_count": "Completed",
-            "completion_rate": "% Completed",
+            "completion_rate": "% completed",
             "backlog_summary": "Backlog",
-            "median_open_age_summary": "Median Case-Open Age",
-            "median_completion_summary": "Median Completion Time",
+            "median_open_age_summary": "Median open age",
+            "median_completion_summary": "Median completion time",
         }
     ),
 )
 
 OBSERVATION_TABLE = ObservationTableContent(
-    title="Case Observations",
+    title="Case observations",
     help_text=(
         "Cases that may need attention because of long waits, inactivity, "
-        "or missing or inconsistent information. Completed cases may appear if their information needs review."
+        "or missing or inconsistent information. Completed cases may appear if their information needs review. "
+        "Select a reason to filter, or click a column header to sort."
     ),
     empty_message="No case observations were identified for this run.",
-    summary_template="Showing {shown:,} of {total:,} case observations.",
+    summary_template="Showing {shown:,} of {total:,} observations",
     header_labels=MappingProxyType(
         {
             "record_id": "Package ID",
-            "submitted_at": "Case Submitted",
+            "item_label": "Item label",
+            "exception_reasons": "Observation reasons",
+            "age_days": "Case age",
+            "idle_days": "Idle time",
+            "step_name": "Workflow step",
+            "status": "Status",
             "owner": "Submitter",
-            "step_name": "Workflow Step",
-            "age_days": "Case Age (Days)",
-            "idle_days": "Days Since Last Activity",
-            "last_activity_at": "Last Activity",
+            "submitted_at": "Case submitted",
+            "last_activity_at": "Last activity",
         }
     ),
 )
@@ -614,17 +636,13 @@ WORKBOOK = WorkbookContent(
     ),
 )
 
-COMPLETION_DATE_NOTE = "Completion dates are estimated from the last recorded update."
-
-OTHER_SUBMITTERS = "Others"
-MISSING_SUBMITTER = "Not recorded"
-
+COMPLETION_DATE_NOTE = "Completion dates are estimated from the last recorded update"
 
 def action_bucket_labels(backlog_days: float) -> dict[str, str]:
     """Use the actual day boundary rather than an unexplained age threshold."""
     return {
-        "young_active": f"Up to {backlog_days:g} Days · Active",
-        "young_stale": f"Up to {backlog_days:g} Days · Idle",
-        "backlog_active": f"Over {backlog_days:g} Days · Active",
-        "backlog_stale": f"Over {backlog_days:g} Days · Idle",
+        "young_active": f"Up to {backlog_days:g} days · Active",
+        "young_stale": f"Up to {backlog_days:g} days · Idle",
+        "backlog_active": f"Over {backlog_days:g} days · Active",
+        "backlog_stale": f"Over {backlog_days:g} days · Idle",
     }

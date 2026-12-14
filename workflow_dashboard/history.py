@@ -17,6 +17,7 @@ import pandas as pd
 from . import __version__
 from .analytics import AnalyticsBundle
 from .config import DashboardConfig
+from .dashboard_content import MISSING_SUBMITTER
 from .time_utils import (
     DASHBOARD_TIMEZONE,
     dashboard_time_series,
@@ -25,7 +26,7 @@ from .time_utils import (
 
 
 HISTORY_SCHEMA_VERSION = 4
-METRIC_DEFINITION_VERSION = 11
+METRIC_DEFINITION_VERSION = 12
 
 SNAPSHOT_COLUMNS = [
     "run_id",
@@ -157,8 +158,7 @@ def build_metric_definition(
         "metrics": {
             "backlog_age_days": float(config.backlog_age_days),
             "terminal_steps": _sorted_unique(config.terminal_steps),
-            "team_members": _sorted_unique(config.team_members),
-            "submitter_grouping": "roster_plus_others_and_not_recorded",
+            "submitter_grouping": "individual_submitters_and_not_recorded",
             "stale_idle_days": int(config.stale_idle_days),
             "old_age_days": int(config.old_age_days),
             "minimum_wait_completeness": float(
@@ -713,6 +713,7 @@ def load_history(
             snapshots["generated_at"]
         ).dt.date
     if not owners.empty:
+        owners["owner"] = owners["owner"].replace("Not recorded", MISSING_SUBMITTER)
         owners["generated_at"] = pd.to_datetime(
             owners["generated_at"], errors="coerce", utc=True
         )

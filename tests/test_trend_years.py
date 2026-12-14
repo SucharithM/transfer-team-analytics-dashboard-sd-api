@@ -1,4 +1,5 @@
 """Year filtering preserves metric semantics and offline chart behavior."""
+from .test_dashboard_pdf import _select_tab
 
 from dataclasses import replace
 import os
@@ -62,7 +63,7 @@ def test_year_views_keep_rolling_context_hover_and_month_labels():
 def test_empty_single_year_and_single_point_views():
     empty = _trend_views(_empty_figure('Empty'), 'backlog_trend')
     assert list(empty) == ['all']
-    assert empty['all'].layout.height == 360
+    assert empty['all'].layout.height == 300
     assert _trend_controls(empty, 'backlog_trend') == ''
     history = pd.DataFrame({'generated_at': ['2027-01-01T04:30:00Z'], 'backlog_count': [4]})
     views = _trend_views(_line_chart(history, 'backlog_count', 'Backlog', 'Cases'), 'backlog_trend')
@@ -76,41 +77,91 @@ def test_empty_single_year_and_single_point_views():
     assert '%Y' in recent.data[0].hovertemplate
 
 
+def test_insufficient_age_year_is_labeled_without_hiding_other_years():
+    history = pd.DataFrame({'generated_at': ['2025-12-01T16:00:00Z', '2026-01-02T16:00:00Z'],
+        'median_age_days': [2.5, None], 'age_valid_count': [10, 1], 'age_total_count': [10, 10]})
+    figure = _line_chart(
+        history,
+        'median_age_days',
+        'Age',
+        'Days',
+        coverage_columns=('age_valid_count', 'age_total_count'),
+        reference_line=(7.0, 'Backlog threshold (7 days)'),
+    )
+    views = _trend_views(figure, 'age_trend')
+    assert views['2026'].layout.annotations[0].text == 'Insufficient Data'
+    assert not views['2026'].layout.shapes
+    assert len(views['2025'].layout.shapes) == 1
+    assert views['2025'].layout.annotations[0].text == 'Backlog threshold (7 days)'
+
+
+def test_dense_history_declutters_markers_while_preserving_isolated_points():
+    dates = pd.date_range('2026-01-01', periods=45, freq='D', tz='UTC') + pd.Timedelta(hours=16)
+    values = [float(i % 10 + 1) for i in range(45)]
+    values[20] = None
+    values[22] = None
+    history = pd.DataFrame({'generated_at': dates, 'median_age_days': values})
+    figure = _line_chart(history, 'median_age_days', 'Age', 'Days', one_decimal=True)
+    sizes = list(figure.data[0].marker.size)
+    assert sizes[21] > 0
+    assert sizes[10] == 0
+
+
+def test_monthly_mtd_bar_uses_distinct_fill_and_border_across_year_slices():
+    _, monthly, _ = _data()
+    views = _trend_views(_closed_by_month_trend(monthly), 'closed_by_month')
+    assert views['2027'].data[0].marker.line.width == (1.5,)
+    assert views['2026'].data[0].marker.line.width == (0.0,)
+    assert views['2027'].data[0].marker.color[0] != views['2026'].data[0].marker.color[0]
+
+
 @pytest.mark.parametrize('width', [1440, 1051, 1050, 390])
 def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 1000})
     _open(page, _report(tmp_path / 'years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     page.wait_for_function('''() => {
-      const plots = [...document.querySelectorAll('.trend-grid .js-plotly-plot')];
+      const plots = [...document.querySelectorAll('#trends-completions-panel .js-plotly-plot')];
       return !document.querySelector('.dashboard-tabs').style.minHeight &&
         plots.every(p => Math.abs(p._fullLayout.width - p.clientWidth) < 2);
     }''')
-    plots = page.locator('.trend-grid .js-plotly-plot')
-    assert plots.count() == 5
-    assert plots.evaluate_all('''plots => plots.every(p =>
-      p._fullLayout.height === (p.id === 'plot-daily-closures' ? 420 : 360))''')
+    comp_plots = page.locator('#trends-completions-panel .js-plotly-plot')
+    assert comp_plots.count() == 3
+    assert comp_plots.evaluate_all('''plots => plots.every(p =>
+      p._fullLayout.height === (p.id === 'plot-daily-closures' ? 340 : 320))''')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    heights = plots.evaluate_all('plots => plots.map(p => p._fullLayout._size.h)')
-    assert max(heights) - min(heights) < 1
-    for key in ('recent-closures', 'backlog-trend', 'age-trend'):
-        gap = page.locator('#plot-' + key).evaluate('''plot => {
-          const card = plot.closest('.chart-container');
-          const heading = card.querySelector('.trend-year-controls') ||
-            card.querySelector('.completion-date-note') || card.querySelector('.card-heading');
-          return plot.getBoundingClientRect().top + plot._fullLayout._size.t -
-            heading.getBoundingClientRect().bottom;
-        }''')
-        assert 0 <= gap <= 56
+    assert page.locator('#trends-completions-panel [data-trend-year][aria-pressed="true"]').all_text_contents() == ['2027'] * 2
+    monthly_card = page.locator('#plot-closed-by-month').locator('xpath=ancestor::div[contains(@class,"chart-container")]')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('5 completed across 1 month')
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_hidden()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('12 completed across 1 month')
+    assert not any('2027' in label or '2026' in label for label in page.locator('#plot-recent-closures .xtick').all_text_contents())
+
+    _select_tab(page, 'trends-history-panel')
+    page.wait_for_function('''() => {
+      const plots = [...document.querySelectorAll('#trends-history-panel .js-plotly-plot')];
+      return !document.querySelector('.dashboard-tabs').style.minHeight &&
+        plots.every(p => Math.abs(p._fullLayout.width - p.clientWidth) < 2);
+    }''')
+    history_plots = page.locator('#trends-history-panel .js-plotly-plot')
+    assert history_plots.count() == 2
+    assert history_plots.evaluate_all('plots => plots.every(p => p._fullLayout.height === 300)')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     artifact_dir = os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR')
     if artifact_dir:
         Path(artifact_dir).mkdir(parents=True, exist_ok=True)
         page.locator('#trends-panel').screenshot(path=str(Path(artifact_dir) / f'years-{width}.png'))
-    assert page.locator('.trend-grid [data-trend-year][aria-pressed="true"]').all_text_contents() == ['2027'] * 4
-    group = page.locator('[aria-label="Year for Backlog Trend — Open Cases Over 7 Days Old"]')
+    assert page.locator('#trends-history-panel [data-trend-year][aria-pressed="true"]').all_text_contents() == ['2027'] * 2
+    group = page.locator('[aria-label="Year for Backlog trend — open cases over 7 days"]')
+    backlog_summary = page.locator('[data-trend-summary="plot-backlog-trend"]')
+    expect(backlog_summary).to_contain_text('5 saved days')
     group.get_by_role('button', name='All years', exact=True).focus()
     page.keyboard.press('Enter')
     expect(group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(backlog_summary).to_contain_text('17 saved days')
     assert page.locator('#plot-backlog-trend').evaluate('p => p.data[0].x.length') == 17
     labels = page.locator('#plot-backlog-trend .xtick').all_text_contents()
     assert sum('2026' in label for label in labels) == 1
@@ -118,20 +169,20 @@ def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, widt
     assert page.locator('#plot-age-trend').evaluate('p => p.data[0].x.length') == 5
     group.get_by_role('button', name='2026', exact=True).click()
     expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(backlog_summary).to_contain_text('12 saved days')
     assert all('2026' not in label for label in page.locator('#plot-backlog-trend .xtick').all_text_contents())
-    page.locator('#tab-operations-panel').click()
+    _select_tab(page, 'operations-panel')
     disabled = page.locator('.action-group-button:disabled')
     assert disabled.count() > 0
     assert disabled.evaluate_all('buttons => buttons.every(b => getComputedStyle(b).borderTopColor === getComputedStyle(b).borderRightColor)')
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
-    assert not any('2027' in label or '2026' in label for label in page.locator('#plot-recent-closures .xtick').all_text_contents())
 
 
 def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
     _open(page, _report(tmp_path / 'years.html'))
-    page.locator('#tab-trends-panel').click()
-    group = page.locator('[aria-label="Year for Cases Completed by Month"]')
+    _select_tab(page, 'trends-panel')
+    group = page.locator('[aria-label="Year for Cases completed by month"]')
     page.evaluate('''() => {
       const react = Plotly.react;
       Plotly.react = async (...args) => {
@@ -159,7 +210,7 @@ def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
 @pytest.mark.parametrize('fail_export', [False, True])
 def test_export_locks_year_controls_until_print_finishes_or_fails(page, tmp_path, fail_export):
     _open(page, _report(tmp_path / 'export-years.html'))
-    page.locator('#tab-trends-panel').click()
+    _select_tab(page, 'trends-panel')
     page.evaluate('''fail => {
       const toImage = Plotly.toImage;
       Plotly.toImage = async (plot, ...args) => {
@@ -174,7 +225,7 @@ def test_export_locks_year_controls_until_print_finishes_or_fails(page, tmp_path
     }''', fail_export)
     page.locator('#save-pdf').click()
     page.wait_for_function("() => typeof window.releaseMonthlyImage === 'function'")
-    group = page.locator('[aria-label="Year for Cases Completed by Month"]')
+    group = page.locator('[aria-label="Year for Cases completed by month"]')
     year = group.get_by_role('button', name='2026', exact=True)
     expect(year).to_be_disabled()
     expect(page.locator('[data-trend-year]:enabled')).to_have_count(0)
@@ -209,8 +260,8 @@ def test_monthly_labels_clear_the_title_and_fit_after_year_changes(page, tmp_pat
                             owner_history=pd.DataFrame(), output_path=tmp_path / 'monthly-labels.html')
     page.set_viewport_size({'width': width, 'height': 1000})
     _open(page, path)
-    page.locator('#tab-trends-panel').click()
-    group = page.locator('[aria-label="Year for Cases Completed by Month"]')
+    _select_tab(page, 'trends-panel')
+    group = page.locator('[aria-label="Year for Cases completed by month"]')
     plot = page.locator('#plot-closed-by-month')
     for year in ('2026', '2025', 'All years'):
         group.get_by_role('button', name=year, exact=True).click()

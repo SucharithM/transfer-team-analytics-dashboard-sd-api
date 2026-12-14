@@ -72,6 +72,34 @@ def test_invalid_shared_tokens_fail_with_a_useful_error(monkeypatch):
         theme.excel_color("rgb")
 
 
+def test_generate_shades_produces_wcag_bounded_monotonic_ramps():
+    assert theme.generate_shades(theme.value("role-transcript"), 0) == ()
+    assert theme.generate_shades(theme.value("role-transcript"), 1) == (
+        theme.value("role-transcript").lower(),
+    )
+
+    for token in ("role-transcript", "role-faculty"):
+        base = theme.value(token)
+        for count in (2, 4, 6, 12):
+            shades = theme.generate_shades(base, count)
+            assert len(shades) == count
+            assert len(set(shades)) == count
+            contrasts = [theme._contrast_against_white(color) for color in shades]
+            assert all(contrast >= 3.0 - 0.02 for contrast in contrasts)
+            # Darkest (highest white contrast) down to lightest (lowest white contrast).
+            assert contrasts == sorted(contrasts, reverse=True)
+
+    # Neutral greys stay close to achromatic without hue drift.
+    greys = theme.generate_shades("#808080", 4)
+    assert len(greys) == 4
+    for grey in greys:
+        r, g, b = theme._hex_to_rgb(grey)
+        assert abs(r - g) < 0.02 and abs(g - b) < 0.02
+
+    with pytest.raises(ValueError, match="six-digit hex"):
+        theme.generate_shades("rgb(0, 0, 0)", 3)
+
+
 def test_workbook_has_no_implicit_font_for_visible_cells(tmp_path):
     from openpyxl import load_workbook
     from workflow_dashboard.excel_export import export_workbook

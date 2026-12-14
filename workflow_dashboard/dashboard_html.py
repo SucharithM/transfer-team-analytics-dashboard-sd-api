@@ -19,9 +19,20 @@ from . import dashboard_content as content
 from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
+from .dashboard_data import DATA_SCRIPT, chart_data
+from .dashboard_responsive import RESPONSIVE_SCRIPT
+from .dashboard_observations import (
+    OBSERVATION_SCRIPT,
+    format_reason_label,
+    observation_controls,
+    observation_reason_kind,
+    observation_value,
+)
 from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
+    _evaluation_type,
+    _submitter_names,
 )
 from .number_format import format_one_decimal
 from . import theme
@@ -33,8 +44,8 @@ TEXT = theme.value("text")
 MUTED = theme.value("muted")
 SURFACE_MUTED = theme.value("surface-muted")
 FONT_FAMILY = theme.value("font-family")
-CATEGORY_COLORWAY = tuple(theme.value(f"category-{index}") for index in range(1, 11))
-COLORWAY = list(CATEGORY_COLORWAY[:7])
+CATEGORY_TOKENS = tuple(f"category-{index}" for index in range(1, 9))
+CATEGORY_COLORWAY = tuple(theme.value(token) for token in CATEGORY_TOKENS)
 STATUS_COLORS = {
     "completed": theme.value("status-completed"),
     "needs review": theme.value("status-review"),
@@ -42,21 +53,9 @@ STATUS_COLORS = {
     "no status": theme.value("status-missing"),
 }
 STAFF_COLORS = {
-    content.OTHER_SUBMITTERS.casefold(): theme.value("staff-other"),
     content.MISSING_SUBMITTER.casefold(): theme.value("staff-missing"),
 }
 AGING_RISK_COLORS = tuple(theme.value(f"risk-{index}") for index in range(1, 7))
-ACTION_BUCKET_COLORS = {
-    bucket: theme.value(f"bucket-{bucket.replace('_', '-')}")
-    for bucket in ("young_active", "young_stale", "backlog_active", "backlog_stale")
-}
-SWATCH_TOKENS = {
-    theme.value(token): token for token in (
-        *(f"category-{index}" for index in range(1, 11)),
-        "status-completed", "status-review", "status-progress", "status-missing",
-        "status-other", "staff-other", "staff-missing",
-    )
-}
 
 
 def _category_key(value: object) -> str:
@@ -67,7 +66,80 @@ def _category_key(value: object) -> str:
 
 def _stable_fallback_color(value: object) -> str:
     digest = hashlib.sha256(_category_key(value).encode("utf-8")).digest()
-    return CATEGORY_COLORWAY[int.from_bytes(digest[:4], "big") % len(CATEGORY_COLORWAY)]
+    # Use different bytes from _category_index so matching fills can have different patterns.
+    return CATEGORY_COLORWAY[int.from_bytes(digest[-4:], "big") % len(CATEGORY_COLORWAY)]
+
+
+def _workflow_step_role(value: object) -> str:
+    """Group workflow steps into Transfer Credit vs. Faculty ownership."""
+    key = _category_key(value)
+    if key.startswith("transcript evaluator"):
+        return "transcript"
+    if key.startswith("faculty evaluator"):
+        return "faculty"
+    return "other"
+
+
+def _workflow_step_role_color(value: object) -> str:
+    return theme.value(f"role-{_workflow_step_role(value)}")
+
+
+def _status_bar_token(value: object) -> str:
+    key = _category_key(observation_value("status", value))
+    if key == "completed":
+        return "status-bar-completed"
+    if key == "needs review":
+        return "status-bar-review"
+    if key == "in progress":
+        return "status-bar-progress"
+    if key == "no status":
+        return "status-bar-missing"
+    return "status-bar-other"
+
+
+def _role_legend_html(labels: list[object]) -> str:
+    """Render a quiet ownership key above role-colored workflow step charts."""
+    if not labels:
+        return ""
+    roles = {_workflow_step_role(label) for label in labels}
+    items = [
+        ("transcript", "Transcript Evaluator"),
+        ("faculty", "Faculty Evaluator"),
+    ]
+    if "other" in roles:
+        items.append(("other", "Other step"))
+    entries = "".join(
+        f'<li><span class="role-dot" data-role="{role}" aria-hidden="true"></span>'
+        f"{html.escape(label)}</li>"
+        for role, label in items
+    )
+    return f'<ul class="role-legend" aria-label="Workflow step ownership">{entries}</ul>'
+
+
+def _count_pill_text(count: int, singular: str, plural: str) -> str:
+    return f"{count:,} {singular if count == 1 else plural}"
+
+
+def _aging_count_pill(table: pd.DataFrame) -> str:
+    if table.empty or not {"age_valid_count", "age_total_count"}.issubset(table.columns):
+        return _count_pill_text(0, "open case", "open cases")
+    valid = int(pd.to_numeric(table["age_valid_count"], errors="coerce").fillna(0).sum())
+    total = int(pd.to_numeric(table["age_total_count"], errors="coerce").fillna(0).sum())
+    if valid == total:
+        return _count_pill_text(total, "open case", "open cases")
+    return f"{valid:,} of {total:,} open cases"
+
+
+def _matrix_count_pill(table: pd.DataFrame) -> str:
+    if table.empty or not {"step_order", "step_total", "excluded_age_count"}.issubset(table.columns):
+        return _count_pill_text(0, "open case", "open cases")
+    steps = table[["step_order", "step_total", "excluded_age_count"]].drop_duplicates(subset=["step_order"])
+    total = int(pd.to_numeric(steps["step_total"], errors="coerce").fillna(0).sum())
+    excluded = int(pd.to_numeric(steps["excluded_age_count"], errors="coerce").fillna(0).sum())
+    valid = max(0, total - excluded)
+    if excluded == 0:
+        return _count_pill_text(total, "open case", "open cases")
+    return f"{valid:,}/{total:,} open cases aged"
 
 
 def _category_color(
@@ -80,15 +152,22 @@ def _category_color(
 
     key = _category_key(value)
     if dimension == "status":
+        key = _category_key(observation_value("status", value))
         if key.startswith("other (") and key.endswith(" statuses)"):
             return theme.value("status-other")
         return STATUS_COLORS.get(key, _stable_fallback_color(value))
+    if dimension == "workflow_role":
+        return _workflow_step_role_color(value)
     if dimension == "workflow_step":
         step_colors = {
             _category_key(step): CATEGORY_COLORWAY[index % len(CATEGORY_COLORWAY)]
             for index, step in enumerate(content.WORKFLOW_STEP_ORDER)
         }
         return step_colors.get(key, _stable_fallback_color(value))
+    if dimension == "staff_uniform":
+        if key in STAFF_COLORS:
+            return theme.value("workload-staff-missing")
+        return theme.value("workload-staff")
     if dimension == "staff":
         if key in STAFF_COLORS:
             return STAFF_COLORS[key]
@@ -100,12 +179,56 @@ def _category_color(
     return _stable_fallback_color(value)
 
 
+def _category_index(value: object) -> int:
+    key = _category_key(value)
+    known = [_category_key(step) for step in content.WORKFLOW_STEP_ORDER]
+    return known.index(key) if key in known else int.from_bytes(
+        hashlib.sha256(key.encode()).digest()[:4], 'big'
+    )
+
+
+def _shaded_role_colors(
+    values: list[object],
+    *,
+    active_mask: list[bool] | None = None,
+) -> list[str]:
+    """Assign rank-ordered generated shades within each workflow ownership role."""
+    roles = [_workflow_step_role(value) for value in values]
+    mask = active_mask if active_mask is not None else [True] * len(values)
+    counts: dict[str, int] = {}
+    for role, active in zip(roles, mask):
+        if active:
+            counts[role] = counts.get(role, 0) + 1
+    ramps = {
+        role: iter(theme.generate_shades(theme.value(f"role-{role}"), count))
+        for role, count in counts.items()
+    }
+    return [
+        next(ramps[role]) if active else theme.value(f"role-{role}")
+        for role, active in zip(roles, mask)
+    ]
+
+
+def _shaded_staff_colors(values: list[object]) -> list[str]:
+    """Assign rank-ordered generated shades to named staff; keep missing neutral."""
+    is_missing = [_category_key(value) in STAFF_COLORS for value in values]
+    named_count = sum(not missing for missing in is_missing)
+    ramp = iter(theme.generate_shades(theme.value("workload-staff"), named_count))
+    missing_color = theme.value("workload-staff-missing")
+    return [missing_color if missing else next(ramp) for missing in is_missing]
+
+
 def _category_colors(
     values: list[object],
     dimension: str,
     *,
     category_order: tuple[str, ...] = (),
+    active_mask: list[bool] | None = None,
 ) -> list[str]:
+    if dimension == "workflow_role":
+        return _shaded_role_colors(values, active_mask=active_mask)
+    if dimension == "staff_uniform":
+        return _shaded_staff_colors(values)
     return [
         _category_color(
             value,
@@ -131,14 +254,14 @@ def _wrap_label(value: object, width: int = 26) -> str:
     return "<br>".join(textwrap.wrap(text, width=width)) or text
 
 
-def _empty_figure(title: str) -> go.Figure:
+def _empty_figure(title: str, *, message: str | None = None) -> go.Figure:
     fig = go.Figure()
     fig.update_layout(
         title=dict(text=""),
         font=dict(family=FONT_FAMILY, size=theme.number("chart-font-size"), color=TEXT),
         annotations=[
             dict(
-                text=content.COMMON.empty_figure,
+                text=message or content.COMMON.empty_figure,
                 x=0.5,
                 y=0.5,
                 xref="paper",
@@ -181,7 +304,7 @@ def _base_layout(fig: go.Figure, title: str, *, height: float = theme.number("ch
             x=0,
             font=dict(size=theme.number("chart-label-size"), color=MUTED),
         ),
-        colorway=COLORWAY,
+        colorway=CATEGORY_COLORWAY,
     )
     fig.update_xaxes(
         gridcolor=theme.value("chart-grid"),
@@ -249,10 +372,16 @@ def _bar_chart(
                     ordered[label_col].tolist(),
                     color_dimension,
                     category_order=category_order,
-                )
+                ),
+                line=dict(
+                    color=theme.value("chart-bar-border"),
+                    width=0 if color_dimension in {"workflow_role", "staff_uniform"} else theme.number("chart-bar-border-width"),
+                ),
+                cornerradius=4,
             ),
             text=display_values,
             textposition="outside",
+            textfont=dict(color=TEXT, size=theme.number("chart-label-size")),
             cliponaxis=False,
             customdata=customdata,
             hovertemplate=hovertemplate,
@@ -262,133 +391,212 @@ def _bar_chart(
     if dynamic_height:
         height = max(height, theme.number("chart-bar-height-base") + theme.number("chart-bar-row-height") * len(ordered))
     _base_layout(fig, title, height=height)
-    fig.update_xaxes(title=x_title, rangemode="tozero", automargin=True)
+    fig.update_layout(
+        plot_bgcolor=theme.value("chart-paper"),
+        showlegend=False,
+        bargap=(
+            theme.number("chart-workload-bar-gap")
+            if color_dimension in {"workflow_role", "staff_uniform"}
+            else None
+        ),
+    )
+    fig.update_xaxes(
+        title=x_title,
+        rangemode="tozero",
+        automargin=True,
+        showgrid=True,
+        showline=False,
+        ticks="",
+    )
     fig.update_yaxes(
         title="",
         automargin=True,
         autorange="reversed" if largest_first else True,
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
     )
-    fig.update_layout(showlegend=False)
     return fig
 
 
-def _donut_chart(
+def _workload_bar_chart(
     table: pd.DataFrame,
     label_col: str,
     value_col: str,
     title: str,
     *,
     value_label: str = content.CHART_LABELS.records,
-    one_decimal: bool = False,
-    value_suffix: str = "",
-    show_percent: bool = True,
-    center_text: str | None = None,
     color_dimension: str = "generic",
     category_order: tuple[str, ...] = (),
 ) -> go.Figure:
+    """Direct-labeled horizontal bar chart showing counts and shares."""
     if table.empty:
         return _empty_figure(title)
 
     ordered = table.copy()
-    ordered["_donut_sort_label"] = ordered[label_col].astype(str).str.casefold()
+    ordered["_sort_label"] = ordered[label_col].astype(str).str.casefold()
     ordered = (
         ordered.sort_values(
-            [value_col, "_donut_sort_label"],
+            [value_col, "_sort_label"],
             ascending=[False, True],
             kind="stable",
         )
-        .drop(columns="_donut_sort_label")
+        .drop(columns="_sort_label")
         .reset_index(drop=True)
     )
     raw_labels = [str(value) for value in ordered[label_col]]
-    wrapped_labels = [_wrap_label(value, 30) for value in ordered[label_col]]
     values = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
-    displayed_center = (
-        center_text if center_text is not None else f"{int(values.sum()):,}"
-    )
-    value_template = "%{text}" if one_decimal else f"%{{value:,}}{value_suffix}"
-    texttemplate = (
-        value_template + "<br>%{percent:.1%}" if show_percent else value_template
-    )
-    hovertemplate = "%{customdata}<br>" + value_label + ": " + value_template
-    if show_percent:
-        hovertemplate += "<br>" + content.CHART_LABELS.share + ": %{percent:.1%}"
-    hovertemplate += "<extra></extra>"
-    height = theme.number("chart-height-donut")
+    total = float(values.sum())
+    shares = [f"{(float(value) / total if total else 0):.1%}" for value in values]
+    bar_text = [f"{int(value):,} · {share}" for value, share in zip(values, shares)]
     colors = _category_colors(
         raw_labels,
         color_dimension,
         category_order=category_order,
     )
-
+    hovertemplate = (
+        "%{customdata[0]}<br>"
+        + value_label
+        + ": %{x:,}<br>"
+        + content.CHART_LABELS.share
+        + ": %{customdata[1]}<extra></extra>"
+    )
     fig = go.Figure(
-        go.Pie(
-            labels=wrapped_labels,
-            values=values,
-            text=(
-                [
-                    format_one_decimal(value, suffix=value_suffix, missing="—")
-                    for value in ordered[value_col]
-                ]
-                if one_decimal
-                else None
-            ),
-            customdata=raw_labels,
-            hole=theme.number("chart-donut-hole"),
-            sort=False,
-            direction="clockwise",
+        go.Bar(
+            x=values,
+            y=[_wrap_label(value, 24) for value in raw_labels],
+            orientation="h",
             marker=dict(
-                colors=colors,
-                line=dict(color=theme.value("on-accent"), width=theme.number("chart-donut-border-width")),
+                color=colors,
+                line=dict(width=0),
+                cornerradius=4,
             ),
-            textposition="inside",
-            texttemplate=texttemplate,
-            textfont=dict(color=theme.value("on-accent"), size=theme.number("chart-label-size")),
-            insidetextorientation="horizontal",
+            text=bar_text,
+            textposition="outside",
+            textfont=dict(color=TEXT, size=theme.number("chart-label-size")),
+            cliponaxis=False,
+            customdata=list(zip(raw_labels, shares)),
             hovertemplate=hovertemplate,
         )
     )
+    height = max(
+        theme.number("chart-workload-height-min"),
+        theme.number("chart-workload-height-base")
+        + theme.number("chart-workload-row-height") * len(ordered),
+    )
+    max_value = max(1.0, float(values.max())) if len(values) else 1.0
     _base_layout(fig, title, height=height)
     fig.update_layout(
-        margin=theme.margin("chart-margin-donut"),
-        height=height,
+        margin=theme.margin("chart-margin-workload"),
+        plot_bgcolor=theme.value("chart-paper"),
         showlegend=False,
-        meta={
-            "category_values": [
-                (
-                    "—"
-                    if pd.isna(value)
-                    else (
-                        format_one_decimal(value, suffix=value_suffix)
-                        if one_decimal
-                        else f"{int(value):,}"
-                    )
-                )
-                for value in pd.to_numeric(ordered[value_col], errors="coerce")
-            ],
-            "show_percent": show_percent,
-        },
-        uniformtext=dict(minsize=theme.number("chart-small-label-size"), mode="hide"),
-        annotations=[
-            dict(
-                text=f"<b>{displayed_center}</b>",
-                x=0.5,
-                y=0.5,
-                xref="paper",
-                yref="paper",
-                showarrow=False,
-                font=dict(color=TEXT, size=theme.number("chart-center-size")),
-                yshift=theme.number("chart-center-value-offset") if one_decimal else 0,
-            )
-        ],
+        bargap=theme.number("chart-workload-bar-gap"),
     )
-    if one_decimal:
-        fig.add_annotation(
-            text="Overall median", x=0.5, y=0.5, xref="paper", yref="paper",
-            showarrow=False, yshift=theme.number("chart-center-caption-offset"),
-            font=dict(color=TEXT, size=theme.number("chart-font-size")),
-        )
+    fig.update_xaxes(
+        title=value_label,
+        rangemode="tozero",
+        range=[0, max_value * 1.34],
+        automargin=True,
+        showgrid=True,
+        showline=False,
+        ticks="",
+    )
+    fig.update_yaxes(
+        title="",
+        automargin=True,
+        autorange="reversed",
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
+    )
     return fig
+
+
+def _status_mix_visual(table: pd.DataFrame) -> str:
+    """Render inline status KPIs and a native SVG 100% stacked proportion bar."""
+    if table.empty or not {"status", "count"}.issubset(table.columns):
+        return (
+            '<div class="status-mix-visual" id="plot-status-mix">'
+            f'<div class="empty-table">{html.escape(content.COMMON.empty_figure)}</div>'
+            "</div>"
+        )
+
+    ordered = table.copy()
+    ordered["_sort_label"] = ordered["status"].astype(str).str.casefold()
+    ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0)
+    ordered = (
+        ordered.sort_values(
+            ["count", "_sort_label"],
+            ascending=[False, True],
+            kind="stable",
+        )
+        .drop(columns="_sort_label")
+        .reset_index(drop=True)
+    )
+    total = float(ordered["count"].sum())
+    if total <= 0:
+        return (
+            '<div class="status-mix-visual" id="plot-status-mix">'
+            f'<div class="empty-table">{html.escape(content.COMMON.empty_figure)}</div>'
+            "</div>"
+        )
+
+    entries = [
+        (
+            str(row["status"]),
+            int(row["count"]),
+            f"{(float(row['count']) / total):.1%}",
+            _status_bar_token(row["status"]),
+        )
+        for _, row in ordered.iterrows()
+    ]
+    kpi_cards = "".join(
+        f'<div class="status-kpi">'
+        f'<div class="status-kpi-heading">'
+        f'<span class="status-swatch" data-status-color="{token}" aria-hidden="true"></span>'
+        f'<span class="status-kpi-label">{html.escape(label)}</span>'
+        f"</div>"
+        f'<div class="status-kpi-values">'
+        f'<strong class="status-kpi-count">{count:,}</strong>'
+        f'<span class="status-kpi-share">{share}</span>'
+        f"</div></div>"
+        for label, count, share, token in entries
+    )
+
+    nonzero = [(label, count, share, token) for label, count, share, token in entries if count > 0]
+    track_width = 1000.0
+    gap = 2.0 if len(nonzero) > 1 else 0.0
+    usable = track_width - gap * max(0, len(nonzero) - 1)
+    min_segment = 4.0 if len(nonzero) * 4.0 <= usable else 0.0
+    raw_widths = [usable * (count / total) for _, count, _, _ in nonzero]
+    floored = [max(min_segment, width) for width in raw_widths]
+    scale = usable / sum(floored) if floored else 1.0
+    widths = [width * scale for width in floored]
+
+    rects: list[str] = []
+    cursor = 0.0
+    for (label, count, share, token), width in zip(nonzero, widths):
+        tooltip = f"{label}: {count:,} ({share})"
+        rects.append(
+            f'<rect class="status-bar-segment" data-status-color="{token}" '
+            f'x="{cursor:.2f}" y="0" width="{width:.2f}" height="14">'
+            f"<title>{html.escape(tooltip)}</title></rect>"
+        )
+        cursor += width + gap
+
+    aria_summary = ", ".join(
+        f"{label} {count:,} ({share})" for label, count, share, _ in entries
+    )
+    return (
+        '<div class="status-mix-visual" id="plot-status-mix">'
+        f'<div class="status-kpi-grid">{kpi_cards}</div>'
+        '<div class="status-bar-track">'
+        f'<svg class="status-bar-svg" viewBox="0 0 1000 14" preserveAspectRatio="none" '
+        f'role="img" aria-label="{html.escape(f"Cases by status proportion: {aria_summary}", quote=True)}">'
+        f'{"".join(rects)}</svg></div></div>'
+    )
 
 
 def _latest_daily_history(history: pd.DataFrame) -> pd.DataFrame:
@@ -433,6 +641,83 @@ def _latest_daily_history(history: pd.DataFrame) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
+def _line_marker_sizes(values: object) -> float | list[float]:
+    """Show uniform markers on sparse series; keep only isolated points on dense runs."""
+    items = list(values) if values is not None else []
+    valid = [not pd.isna(value) for value in items]
+    point_size = theme.number("chart-line-point-size")
+    if sum(valid) <= 35:
+        return point_size
+    sizes: list[float] = []
+    count = len(valid)
+    for index, is_valid in enumerate(valid):
+        if not is_valid:
+            sizes.append(0.0)
+            continue
+        left_valid = index > 0 and valid[index - 1]
+        right_valid = index + 1 < count and valid[index + 1]
+        sizes.append(0.0 if (left_valid or right_valid) else point_size)
+    return sizes
+
+
+def _has_internal_gaps(values: object) -> bool:
+    """Detect missing values between the first and last valid points."""
+    items = list(values) if values is not None else []
+    valid_indices = [index for index, value in enumerate(items) if not pd.isna(value)]
+    if len(valid_indices) < 2:
+        return False
+    return (valid_indices[-1] - valid_indices[0] + 1) > len(valid_indices)
+
+
+def _apply_age_reference_line(
+    fig: go.Figure,
+    threshold: float,
+    label: str,
+    y_values: object,
+) -> None:
+    """Draw a quiet backlog-threshold line and ensure y-axis headroom."""
+    items = () if y_values is None else y_values
+    valid_y = [float(value) for value in items if not pd.isna(value)]
+    if not valid_y:
+        return
+    max_y = max(valid_y + [float(threshold)])
+    fig.add_shape(
+        type="line",
+        x0=0,
+        x1=1,
+        y0=float(threshold),
+        y1=float(threshold),
+        xref="paper",
+        yref="y",
+        layer="above",
+        line=dict(
+            color=theme.value("action-risk-text"),
+            width=1.5,
+            dash="dot",
+        ),
+    )
+    fig.add_annotation(
+        x=0.99,
+        y=float(threshold),
+        xref="paper",
+        yref="y",
+        text=label,
+        showarrow=False,
+        xanchor="right",
+        yanchor="bottom",
+        yshift=4,
+        bgcolor=theme.value("surface"),
+        opacity=0.92,
+        borderpad=2,
+        font=dict(
+            color=theme.value("action-risk-text"),
+            size=theme.number("chart-small-label-size"),
+        ),
+    )
+    if max_y > 0:
+        fig.update_yaxes(range=[0, max_y * 1.16])
+
+
 def _line_chart(
     history: pd.DataFrame,
     metric: str,
@@ -441,19 +726,25 @@ def _line_chart(
     *,
     one_decimal: bool = False,
     coverage_columns: tuple[str, str] | None = None,
+    line_color: str = PRIMARY,
+    fill_color: str | None = None,
+    reference_line: tuple[float, str] | None = None,
 ) -> go.Figure:
     if history.empty or metric not in history.columns:
         return _empty_figure(title)
     history = _latest_daily_history(history)
-    history = history.dropna(subset=[metric])
     if history.empty:
         return _empty_figure(title)
+    empty_message = None
+    if history[metric].isna().all():
+        total = history.get(coverage_columns[1], pd.Series(dtype=float)).sum() if coverage_columns else 0
+        empty_message = content.COMMON.insufficient_data if total else content.COMMON.empty_figure
     local_run_times = dashboard_time_series(history["generated_at"])
     run_time_labels = local_run_times.dt.strftime("%Y-%m-%d %I:%M %p %Z")
     customdata = run_time_labels
     hovertemplate = "%{customdata}<br>" + y_title + ": %{y}<extra></extra>"
     if one_decimal:
-        display_values = [format_one_decimal(value) for value in history[metric]]
+        display_values = [format_one_decimal(value, missing=content.COMMON.insufficient_data) for value in history[metric]]
         customdata = list(zip(run_time_labels, display_values))
         hovertemplate = (
             "%{customdata[0]}<br>" + y_title + ": %{customdata[1]}<extra></extra>"
@@ -477,23 +768,66 @@ def _line_chart(
                 + content.CHART_LABELS.coverage
                 + ": %{customdata[2]}<extra></extra>"
             )
-    fig = go.Figure(
-        go.Scatter(
-            x=local_run_times.dt.tz_localize(None).dt.normalize(),
-            y=history[metric],
-            mode="lines+markers",
-            line=dict(color=PRIMARY, width=theme.number("chart-line-width")),
-            marker=dict(size=theme.number("chart-line-point-size")),
-            customdata=customdata,
-            hovertemplate=hovertemplate,
-        )
+    y_series = history[metric]
+    use_fill = (
+        fill_color is not None
+        and not y_series.isna().all()
+        and not _has_internal_gaps(y_series)
     )
+    scatter_kwargs: dict[str, object] = dict(
+        x=local_run_times.dt.tz_localize(None).dt.normalize(),
+        y=y_series,
+        mode="lines+markers",
+        connectgaps=False,
+        cliponaxis=False,
+        line=dict(color=line_color, width=theme.number("chart-line-width")),
+        marker=dict(
+            size=_line_marker_sizes(y_series),
+            color=line_color,
+            line=dict(color=theme.value("surface"), width=1.5),
+        ),
+        customdata=customdata,
+        hovertemplate=hovertemplate,
+    )
+    if use_fill:
+        scatter_kwargs["fill"] = "tozeroy"
+        scatter_kwargs["fillcolor"] = fill_color
+    fig = go.Figure(go.Scatter(**scatter_kwargs))
     _base_layout(fig, title, height=theme.number("chart-height-line"))
-    fig.update_layout(margin=theme.margin("chart-margin-line"))
+    meta: dict[str, object] = {}
+    if empty_message:
+        meta["empty_message"] = empty_message
+        fig.add_annotation(
+            text=empty_message,
+            x=0.5,
+            y=0.5,
+            xref="paper",
+            yref="paper",
+            showarrow=False,
+            font=dict(color=MUTED),
+        )
+    if fill_color is not None:
+        meta["fill_color"] = fill_color
+    if reference_line is not None:
+        meta["reference_line"] = {
+            "value": float(reference_line[0]),
+            "label": reference_line[1],
+        }
+    if meta:
+        fig.update_layout(meta=meta)
+    fig.update_layout(
+        margin=theme.margin("chart-margin-line"),
+        plot_bgcolor=theme.value("chart-paper"),
+        showlegend=False,
+    )
     fig.update_xaxes(
         title=content.CHART_LABELS.date,
         tickformat="%b %-d\n%Y" if local_run_times.dt.year.nunique() > 1 else "%b %-d",
         dtick=86400000 if (local_run_times.max() - local_run_times.min()).days <= 7 else None,
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
     )
     if len(history) == 1:
         day = local_run_times.dt.tz_localize(None).dt.normalize().iloc[0]
@@ -502,7 +836,16 @@ def _line_chart(
             tickvals=[day],
             tickformat="%b %-d",
         )
-    fig.update_yaxes(title=y_title, rangemode="tozero")
+    fig.update_yaxes(
+        title=y_title,
+        rangemode="tozero",
+        showgrid=True,
+        zeroline=True,
+        zerolinecolor=theme.value("chart-baseline"),
+        showline=False,
+    )
+    if reference_line is not None and not empty_message:
+        _apply_age_reference_line(fig, reference_line[0], reference_line[1], y_series)
     return fig
 
 
@@ -520,22 +863,110 @@ def _aging_by_step_chart(
     if table.empty:
         return _empty_figure(title)
 
-    return _donut_chart(
-        table,
-        "step_name",
-        "age_days",
-        title,
-        value_label=content.CHART_LABELS.median_age,
-        one_decimal=True,
-        value_suffix=" days",
-        show_percent=False,
-        center_text=format_one_decimal(
-            overall_age_days,
-            suffix=" days",
-            missing="—",
+    table = table.sort_values('age_days', ascending=False, na_position='last', kind='stable')
+    labels = table.step_name.astype(str).tolist()
+    values = [None if pd.isna(v) else float(v) for v in table.age_days]
+    display = [format_one_decimal(v, suffix=' days', missing=content.COMMON.insufficient_data) for v in values]
+    coverage = [content.COMMON.valid_count_template.format(valid=int(row.get('age_valid_count', 0)),
+                 total=int(row.get('age_total_count', 0))) for _, row in table.iterrows()]
+    fig = go.Figure(go.Bar(x=values, y=labels, orientation='h',
+        text=display,
+        textposition='none',
+        marker=dict(
+            color=_category_colors(
+                labels,
+                'workflow_role',
+                active_mask=[v is not None for v in values],
+            ),
+            line=dict(width=0),
+            cornerradius=4,
         ),
-        color_dimension="workflow_step",
+        customdata=list(zip(display, coverage)),
+        hovertemplate='%{y}<br>Median Case-Open Age: %{customdata[0]}<br>%{customdata[1]}<extra></extra>'))
+    _base_layout(fig, title, height=max(theme.number('chart-aging-height-min'),
+        theme.number('chart-aging-height-base') + theme.number('chart-aging-row-height') * len(table)))
+    numeric_values = [v for v in values if v is not None]
+    max_x = max(
+        numeric_values + ([float(overall_age_days)] if overall_age_days is not None and pd.notna(overall_age_days) else []) + [1.0]
     )
+    fig.update_layout(
+        margin=theme.margin('chart-margin-aging'),
+        plot_bgcolor=theme.value('chart-paper'),
+        showlegend=False,
+        bargap=theme.number('chart-workload-bar-gap'),
+    )
+    fig.update_xaxes(
+        title=content.CHART_LABELS.days,
+        rangemode='tozero',
+        range=[0, max_x * 1.08],
+        showgrid=True,
+        showline=False,
+        ticks='',
+    )
+    fig.update_yaxes(
+        autorange='reversed',
+        tickmode='array',
+        tickvals=labels,
+        ticktext=[_wrap_label(label, 28) for label in labels],
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value('chart-baseline'),
+        ticks='',
+    )
+    for label, value, text in zip(labels, values, display):
+        fig.add_annotation(
+            x=1.02,
+            y=label,
+            xref='paper',
+            yref='y',
+            text=text,
+            showarrow=False,
+            xanchor='left',
+            font=dict(
+                color=MUTED if value is None else TEXT,
+                size=theme.number('chart-label-size'),
+            ),
+        )
+    if overall_age_days is not None and pd.notna(overall_age_days):
+        median_x = float(overall_age_days)
+        fig.add_shape(
+            type='line',
+            x0=median_x,
+            x1=median_x,
+            y0=-0.5,
+            y1=len(labels) - 0.5,
+            xref='x',
+            yref='y',
+            layer='above',
+            opacity=0.9,
+            line=dict(color=theme.value('surface'), width=4),
+        )
+        fig.add_shape(
+            type='line',
+            x0=median_x,
+            x1=median_x,
+            y0=-0.5,
+            y1=len(labels) - 0.5,
+            xref='x',
+            yref='y',
+            layer='above',
+            line=dict(color=TEXT, width=2, dash='dot'),
+        )
+        ratio = median_x / (max_x * 1.08)
+        anchor = 'left' if ratio <= 0.18 else ('right' if ratio >= 0.82 else 'center')
+        median_text = f"Overall median: {format_one_decimal(median_x, suffix=' days')}"
+        fig.add_annotation(
+            x=median_x,
+            y=1.03,
+            xref='x',
+            yref='paper',
+            text=median_text,
+            showarrow=False,
+            xanchor=anchor,
+            yanchor='bottom',
+            font=dict(color=TEXT, size=theme.number('chart-font-size')),
+        )
+    return fig
 
 
 def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
@@ -553,24 +984,34 @@ def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
             x=table["closed_date"],
             y=table["closed_count"],
             name=content.CHART_LABELS.daily_closures,
-            marker=dict(color=PRIMARY),
+            marker=dict(
+                color=theme.value("trend-daily-bar"),
+                line=dict(width=0),
+                cornerradius=2,
+            ),
             hovertemplate=(
                 content.CHART_LABELS.close_date
                 + ": %{x|%Y-%m-%d}<br>"
                 + content.CHART_LABELS.cases_closed
-                + ": %{y}<extra></extra>"
+                + ": %{y:,}<extra></extra>"
             ),
         )
     )
     rolling = table.dropna(subset=["rolling_7_day_avg"])
+    rolling_mode = "lines+markers" if len(rolling) <= 14 else "lines"
     fig.add_trace(
         go.Scatter(
             x=rolling["closed_date"],
             y=rolling["rolling_7_day_avg"],
             name=content.CHART_LABELS.seven_day_average,
-            mode="lines+markers",
-            line=dict(color=COLORWAY[1], width=theme.number("chart-line-width")),
-            marker=dict(size=theme.number("chart-completion-point-size")),
+            mode=rolling_mode,
+            cliponaxis=False,
+            line=dict(color=PRIMARY, width=theme.number("chart-line-width")),
+            marker=dict(
+                size=theme.number("chart-completion-point-size"),
+                color=PRIMARY,
+                line=dict(color=theme.value("surface"), width=1.5),
+            ),
             customdata=[
                 format_one_decimal(value) for value in rolling["rolling_7_day_avg"]
             ],
@@ -582,31 +1023,39 @@ def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
             ),
         )
     )
-    _base_layout(fig, title, height=theme.number("chart-height-heatmap"))
+    _base_layout(fig, title, height=theme.number("chart-height-trend-hero"))
     fig.update_layout(
-        margin=theme.margin("chart-margin-completion"),
+        margin=theme.margin("chart-margin-trend-daily"),
+        plot_bgcolor=theme.value("chart-paper"),
         bargap=theme.number("chart-bar-gap"),
-        legend=dict(y=1.08, yanchor="bottom"),
+        showlegend=False,
     )
-    fig.update_xaxes(title=content.CHART_LABELS.close_date)
+    fig.update_xaxes(
+        title=content.CHART_LABELS.close_date,
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
+    )
     fig.update_yaxes(
         title=content.CHART_LABELS.cases_closed,
         rangemode="tozero",
+        showgrid=True,
+        zeroline=True,
+        zerolinecolor=theme.value("chart-baseline"),
+        showline=False,
     )
     return fig
 
 
-def _recent_closures_chart(
+def _recent_closures_series(
     table: pd.DataFrame,
     generated_at: pd.Timestamp,
-) -> go.Figure:
-    """Plot closure counts for the seven most recent completed Eastern days."""
-
-    chart_copy = content.CHART_CONTENT["recent_closures"]
+) -> pd.DataFrame | None:
+    """Return the seven most recent completed Eastern days with zero-filled counts."""
     required_columns = {"closed_date", "closed_count"}
     if not required_columns.issubset(table.columns):
-        return _empty_figure(chart_copy.title)
-
+        return None
     generated_date = dashboard_timestamp(generated_at).tz_localize(None).normalize()
     completed_dates = pd.date_range(
         end=generated_date - pd.Timedelta(days=1),
@@ -614,7 +1063,6 @@ def _recent_closures_chart(
         freq="D",
     )
     recent = pd.DataFrame({"closed_date": completed_dates})
-
     observed = table[["closed_date", "closed_count"]].copy()
     observed["closed_date"] = pd.to_datetime(
         observed["closed_date"], errors="coerce"
@@ -627,6 +1075,30 @@ def _recent_closures_chart(
     )
     recent = recent.merge(observed, on="closed_date", how="left")
     recent["closed_count"] = recent["closed_count"].fillna(0).astype(int)
+    return recent
+
+
+def _recent_closures_count_pill(
+    table: pd.DataFrame,
+    generated_at: pd.Timestamp,
+) -> str:
+    recent = _recent_closures_series(table, generated_at)
+    total = int(recent["closed_count"].sum()) if recent is not None else 0
+    return f"{total:,} completed"
+
+
+def _recent_closures_chart(
+    table: pd.DataFrame,
+    generated_at: pd.Timestamp,
+    *,
+    height: float | None = None,
+) -> go.Figure:
+    """Plot closure counts for the seven most recent completed Eastern days."""
+
+    chart_copy = content.CHART_CONTENT["recent_closures"]
+    recent = _recent_closures_series(table, generated_at)
+    if recent is None:
+        return _empty_figure(chart_copy.title)
     max_count = int(recent["closed_count"].max())
 
     fig = go.Figure(
@@ -635,28 +1107,54 @@ def _recent_closures_chart(
             y=recent["closed_count"],
             name=content.CHART_LABELS.cases_closed,
             mode="lines+markers",
+            fill="tozeroy",
+            fillcolor=theme.value("chart-area-fill"),
+            cliponaxis=False,
             line=dict(color=PRIMARY, width=theme.number("chart-line-width")),
-            marker=dict(size=theme.number("chart-line-point-size")),
+            marker=dict(
+                size=theme.number("chart-line-point-size"),
+                color=PRIMARY,
+                line=dict(color=theme.value("surface"), width=1.5),
+            ),
             hovertemplate=(
                 content.CHART_LABELS.date
                 + ": %{x|%Y-%m-%d}<br>"
                 + content.CHART_LABELS.cases_closed
-                + ": %{y}<extra></extra>"
+                + ": %{y:,}<extra></extra>"
             ),
         )
     )
-    _base_layout(fig, chart_copy.title, height=theme.number("chart-height-daily"))
+    _base_layout(
+        fig,
+        chart_copy.title,
+        height=theme.number("chart-height-daily") if height is None else height,
+    )
     fig.update_layout(
         margin=theme.margin("chart-margin-line"),
+        plot_bgcolor=theme.value("chart-paper"),
         showlegend=False,
     )
-    fig.update_xaxes(title=content.CHART_LABELS.date, tickformat="%b %-d")
-    fig.update_yaxes(
+    fig.update_xaxes(
+        title=content.CHART_LABELS.date,
+        tickformat="%b %-d",
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
+    )
+    yaxis_kwargs: dict[str, object] = dict(
         title=content.CHART_LABELS.cases_closed,
         rangemode="tozero",
         nticks=8,
         dtick=1 if max_count < 8 else None,
+        showgrid=True,
+        zeroline=True,
+        zerolinecolor=theme.value("chart-baseline"),
+        showline=False,
     )
+    if max_count > 0:
+        yaxis_kwargs["range"] = [0, max_count * 1.14]
+    fig.update_yaxes(**yaxis_kwargs)
     return fig
 
 
@@ -684,7 +1182,7 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
         return _empty_figure(title)
 
     median_days = [
-        (format_one_decimal(value, suffix=" days") if pd.notna(value) else "—")
+        (format_one_decimal(value, suffix=" days") if pd.notna(value) else content.COMMON.insufficient_data)
         for value in table["median_completion_days"]
     ]
     coverage_labels = [
@@ -697,11 +1195,23 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
             table["completion_total_count"],
         )
     ]
+    is_mtd = [
+        str(label).endswith(content.COMMON.month_to_date_suffix)
+        for label in table["closed_month_label"]
+    ]
+    regular_color = theme.value("trend-monthly-bar")
+    mtd_fill = theme.value("trend-monthly-mtd-fill")
+    mtd_border = theme.value("trend-monthly-mtd-border")
+    bar_colors = [mtd_fill if mtd else regular_color for mtd in is_mtd]
+    bar_line_colors = [mtd_border if mtd else regular_color for mtd in is_mtd]
+    bar_line_widths = [1.5 if mtd else 0.0 for mtd in is_mtd]
+    counts = pd.to_numeric(table["closed_count"], errors="coerce").fillna(0).astype(int)
+    max_count = int(counts.max()) if len(counts) else 0
     hovertemplate = (
         content.CHART_LABELS.close_month
         + ": %{x|%b %Y}<br>"
         + content.CHART_LABELS.closed_cases
-        + ": %{y}<br>"
+        + ": %{y:,}<br>"
         + content.CHART_LABELS.median_completion
         + ": %{customdata[0]}<br>"
         + content.CHART_LABELS.completion_coverage
@@ -711,19 +1221,25 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
     fig.add_trace(
         go.Bar(
             x=table["closed_month_start"],
-            y=table["closed_count"],
+            y=counts,
             name=content.CHART_LABELS.closed_cases,
-            marker=dict(color=PRIMARY),
-            text=table["closed_count"].astype(str),
+            marker=dict(
+                color=bar_colors,
+                line=dict(color=bar_line_colors, width=bar_line_widths),
+                cornerradius=4,
+            ),
+            text=[f"{int(value):,}" for value in counts],
             textposition="outside",
+            textfont=dict(color=TEXT, size=theme.number("chart-small-label-size")),
             cliponaxis=False,
             customdata=list(zip(median_days, coverage_labels)),
             hovertemplate=hovertemplate,
         )
     )
-    _base_layout(fig, title, height=theme.number("chart-height-daily"))
+    _base_layout(fig, title, height=theme.number("chart-height-trend"))
     fig.update_layout(
-        margin=theme.margin("chart-margin-monthly"),
+        margin=theme.margin("chart-margin-trend-monthly"),
+        plot_bgcolor=theme.value("chart-paper"),
         showlegend=False,
     )
     fig.update_xaxes(
@@ -738,52 +1254,569 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
             for date, label in zip(table["closed_month_start"], table["closed_month_label"])
         ],
         automargin=True,
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
     )
-    fig.update_yaxes(
+    yaxis_kwargs: dict[str, object] = dict(
         title=content.CHART_LABELS.closed_cases,
         rangemode="tozero",
+        showgrid=True,
+        zeroline=True,
+        zerolinecolor=theme.value("chart-baseline"),
+        showline=False,
     )
+    if max_count > 0:
+        yaxis_kwargs["range"] = [0, max_count * 1.18]
+    fig.update_yaxes(**yaxis_kwargs)
     return fig
 
 
-def _submitted_by_date_heatmap(table: pd.DataFrame) -> go.Figure:
-    title = content.CHART_CONTENT["submitted_by_date_activity"].title
-    if table.empty:
-        return _empty_figure(title)
-    pivot = table.pivot_table(
-        index="owner",
-        columns="submitted_date",
-        values="count",
-        aggfunc="sum",
-        fill_value=0,
+def _ordered_submitters(table: pd.DataFrame) -> list[str]:
+    """Return submitters sorted by volume descending with Missing Name Data pinned last."""
+    if table.empty or not {"owner", "count"}.issubset(table.columns):
+        return []
+    ordered = table[["owner", "count"]].copy()
+    ordered["owner"] = ordered["owner"].astype(str)
+    ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0)
+    ordered["_is_missing"] = ordered["owner"].str.casefold().eq(
+        content.MISSING_SUBMITTER.casefold()
     )
-    if pivot.empty:
+    ordered["_sort_label"] = ordered["owner"].str.casefold()
+    ordered = ordered.sort_values(
+        ["_is_missing", "count", "_sort_label"],
+        ascending=[True, False, True],
+        kind="stable",
+    )
+    return ordered["owner"].tolist()
+
+
+def _submitted_by_workload_chart(
+    table: pd.DataFrame,
+    *,
+    open_table: pd.DataFrame | None = None,
+    backlog_counts: dict[str, int] | None = None,
+) -> go.Figure:
+    """Stacked horizontal bar chart: Open anchored left, Completed stacked right."""
+    title = content.CHART_CONTENT["submitted_by_workload"].title
+    if table.empty or not {"owner", "count"}.issubset(table.columns):
         return _empty_figure(title)
-    pivot = pivot.loc[pivot.sum(axis=1).sort_values(ascending=False).index]
-    fig = go.Figure(
-        go.Heatmap(
-            z=pivot.values,
-            x=[str(value) for value in pivot.columns],
-            y=[_wrap_label(value, 22) for value in pivot.index],
-            colorscale=[[0, theme.value("primary-soft")], [1, PRIMARY]],
-            hovertemplate=(
-                content.CHART_LABELS.date
-                + ": %{x}<br>"
-                + content.CHART_LABELS.staff
-                + ": %{y}<br>"
-                + content.CHART_LABELS.submissions
-                + ": %{z}<extra></extra>"
-            ),
-            colorbar=dict(title=content.CHART_LABELS.submissions),
+
+    order = _ordered_submitters(table)
+    if not order:
+        return _empty_figure(title)
+
+    totals_map = dict(
+        zip(
+            table["owner"].astype(str),
+            pd.to_numeric(table["count"], errors="coerce").fillna(0).astype(int),
         )
     )
-    _base_layout(fig, title, height=theme.number("chart-height-heatmap"))
-    fig.update_xaxes(title=content.CHART_LABELS.submitted_date)
-    fig.update_yaxes(title=content.CHART_LABELS.staff, automargin=True)
+    open_map = (
+        dict(
+            zip(
+                open_table["owner"].astype(str),
+                pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
+            )
+        )
+        if open_table is not None
+        and not open_table.empty
+        and {"owner", "count"}.issubset(open_table.columns)
+        else {}
+    )
+    backlog_map = backlog_counts or {}
+
+    totals = [int(totals_map.get(owner, 0)) for owner in order]
+    open_counts = [min(total, int(open_map.get(owner, 0))) for owner, total in zip(order, totals)]
+    completed_counts = [max(0, total - open_count) for total, open_count in zip(totals, open_counts)]
+    backlogs = [int(backlog_map.get(owner, 0)) for owner in order]
+    grand_total = sum(totals)
+    shares = [f"{(total / grand_total if grand_total else 0):.1%}" for total in totals]
+    y_labels = [_wrap_label(owner, 24) for owner in order]
+
+    customdata = [
+        [owner, f"{total:,}", f"{open_c:,}", f"{comp_c:,}", f"{backlog_c:,}", share]
+        for owner, total, open_c, comp_c, backlog_c, share in zip(
+            order, totals, open_counts, completed_counts, backlogs, shares
+        )
+    ]
+    hovertemplate = (
+        "%{customdata[0]}<br>"
+        + "Total cases: %{customdata[1]}<br>"
+        + "Open: %{customdata[2]}<br>"
+        + "Completed: %{customdata[3]}<br>"
+        + "Backlog: %{customdata[4]}<br>"
+        + content.CHART_LABELS.share
+        + ": %{customdata[5]}<extra></extra>"
+    )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=open_counts,
+            y=y_labels,
+            name="Open",
+            orientation="h",
+            marker=dict(
+                color=theme.value("status-bar-progress"),
+                line=dict(width=0),
+            ),
+            customdata=customdata,
+            hovertemplate=hovertemplate,
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            x=completed_counts,
+            y=y_labels,
+            name="Completed",
+            orientation="h",
+            marker=dict(
+                color=theme.value("status-bar-completed"),
+                line=dict(width=0),
+            ),
+            customdata=customdata,
+            hovertemplate=hovertemplate,
+        )
+    )
+
+    height = max(
+        theme.number("chart-workload-height-min"),
+        theme.number("chart-workload-height-base")
+        + theme.number("chart-workload-row-height") * len(order),
+    )
+    max_total = max(1.0, float(max(totals))) if totals else 1.0
+    _base_layout(fig, title, height=height)
+    fig.update_layout(
+        barmode="stack",
+        barcornerradius=4,
+        margin=theme.margin("chart-margin-staff-volume"),
+        plot_bgcolor=theme.value("chart-paper"),
+        showlegend=False,
+        bargap=theme.number("chart-workload-bar-gap"),
+    )
+    fig.update_xaxes(
+        title=content.CHART_LABELS.records,
+        rangemode="tozero",
+        range=[0, max_total * 1.34],
+        automargin=True,
+        showgrid=True,
+        showline=False,
+        ticks="",
+    )
+    fig.update_yaxes(
+        title="",
+        categoryorder="array",
+        categoryarray=y_labels,
+        automargin=True,
+        autorange="reversed",
+        showgrid=False,
+        showline=True,
+        linecolor=theme.value("chart-baseline"),
+        ticks="",
+    )
+    for y_label, total, share in zip(y_labels, totals, shares):
+        fig.add_annotation(
+            x=total,
+            y=y_label,
+            xref="x",
+            yref="y",
+            text=f"{total:,} · {share}",
+            showarrow=False,
+            xanchor="left",
+            xshift=8,
+            font=dict(color=TEXT, size=theme.number("chart-label-size")),
+        )
+
+    missing_indices = [
+        idx
+        for idx, owner in enumerate(order)
+        if owner.casefold() == content.MISSING_SUBMITTER.casefold()
+    ]
+    if missing_indices and missing_indices[0] > 0:
+        divider_y = missing_indices[0] - 0.5
+        fig.add_shape(
+            type="line",
+            x0=0,
+            x1=1,
+            y0=divider_y,
+            y1=divider_y,
+            xref="paper",
+            yref="y",
+            layer="above",
+            line=dict(color=theme.value("border-strong"), width=1, dash="dot"),
+        )
     return fig
 
 
-def _workflow_aging_matrix_chart(table: pd.DataFrame) -> go.Figure:
+def _staff_heatmap_colorscale() -> list[list[float | str]]:
+    """Return the five-stop monotonic blue scale starting at --matrix-empty."""
+    return [
+        [0.0, theme.value("matrix-empty")],
+        [0.22, theme.value("heatmap-step-1")],
+        [0.50, theme.value("heatmap-step-2")],
+        [0.78, theme.value("heatmap-step-3")],
+        [1.0, theme.value("heatmap-step-4")],
+    ]
+
+
+def _staff_heatmap_scale_html() -> str:
+    """Quiet five-step intensity key replacing Plotly's overlapping colorbar."""
+    swatches = "".join(
+        f'<span class="staff-scale-swatch" data-scale-step="{step}" aria-hidden="true"></span>'
+        for step in range(5)
+    )
+    return (
+        '<div class="staff-heatmap-scale" aria-label="Color intensity scale from fewer to more cases">'
+        f"<span>Less</span>{swatches}<span>More</span></div>"
+    )
+
+
+def _build_staff_heatmap_figure(
+    count_rows: list[list[int]],
+    col_labels: list[str],
+    col_hover_labels: list[str],
+    staff_order: list[str],
+    *,
+    period_label: str,
+    granularity: str,
+    x_title: str,
+    tick_indices: list[int] | None = None,
+) -> go.Figure:
+    title = content.CHART_CONTENT["submitted_by_date_activity"].title
+    if not staff_order or not col_labels:
+        return _empty_figure(title)
+
+    flat_counts = [count for row in count_rows for count in row]
+    max_count = max(flat_counts) if flat_counts else 0
+    row_totals = [sum(row) for row in count_rows]
+
+    z_rows: list[list[float]] = []
+    for row in count_rows:
+        z_row: list[float] = []
+        for count in row:
+            if count <= 0 or max_count <= 0:
+                z_row.append(0.0)
+            else:
+                z_row.append(0.22 + 0.78 * math.sqrt(count / max_count))
+        z_rows.append(z_row)
+
+    y_labels = [_wrap_label(owner, 22) for owner in staff_order]
+    customdata = [
+        [
+            [owner, hover_period, int(count), int(row_total)]
+            for hover_period, count in zip(col_hover_labels, counts)
+        ]
+        for owner, counts, row_total in zip(staff_order, count_rows, row_totals)
+    ]
+
+    dense = len(col_labels) > 18
+    xgap = 1.5 if dense else theme.number("chart-cell-gap")
+    ygap = theme.number("chart-cell-gap")
+    period_heading = "Month" if granularity == "monthly" else content.CHART_LABELS.date
+
+    fig = go.Figure(
+        go.Heatmap(
+            z=z_rows,
+            x=col_labels,
+            y=y_labels,
+            customdata=customdata,
+            colorscale=_staff_heatmap_colorscale(),
+            zmin=0.0,
+            zmax=1.0,
+            showscale=False,
+            xgap=xgap,
+            ygap=ygap,
+            hoverongaps=False,
+            hovertemplate=(
+                period_heading
+                + ": %{customdata[1]}<br>"
+                + content.CHART_LABELS.submitter
+                + ": %{customdata[0]}<br>"
+                + content.CHART_LABELS.submissions
+                + ": %{customdata[2]:,}<br>"
+                + "Period total: %{customdata[3]:,}<extra></extra>"
+            ),
+            meta={
+                "granularity": granularity,
+                "period_label": period_label,
+                "max_count": int(max_count),
+            },
+            name=title,
+        )
+    )
+
+    height = max(
+        theme.number("chart-staff-heatmap-height-min"),
+        theme.number("chart-staff-heatmap-height-base")
+        + theme.number("chart-staff-heatmap-row-height") * len(staff_order),
+    )
+    _base_layout(fig, title, height=height)
+    fig.update_layout(
+        height=height,
+        margin=theme.margin("chart-margin-staff-heatmap"),
+        plot_bgcolor=theme.value("chart-paper"),
+        showlegend=False,
+    )
+    xaxis_kwargs: dict[str, object] = dict(
+        title=x_title,
+        categoryorder="array",
+        categoryarray=col_labels,
+        showgrid=False,
+        showline=False,
+        ticks="",
+        automargin=True,
+    )
+    if tick_indices is not None:
+        xaxis_kwargs["tickmode"] = "array"
+        xaxis_kwargs["tickvals"] = [col_labels[idx] for idx in tick_indices]
+        xaxis_kwargs["ticktext"] = [col_labels[idx] for idx in tick_indices]
+    fig.update_xaxes(**xaxis_kwargs)
+    fig.update_yaxes(
+        title="",
+        categoryorder="array",
+        categoryarray=y_labels,
+        autorange="reversed",
+        showgrid=False,
+        showline=False,
+        ticks="",
+        automargin=True,
+    )
+
+    show_cell_labels = (not dense) and (len(staff_order) * len(col_labels) <= 240)
+    if show_cell_labels:
+        on_accent = theme.value("on-accent")
+        cell_font_size = theme.number("chart-small-label-size")
+        for y_label, counts, intensities in zip(y_labels, count_rows, z_rows):
+            for col_label, count, intensity in zip(col_labels, counts, intensities):
+                if count <= 0:
+                    continue
+                fig.add_annotation(
+                    x=col_label,
+                    y=y_label,
+                    xref="x",
+                    yref="y",
+                    text=f"{count:,}",
+                    showarrow=False,
+                    font=dict(
+                        color=on_accent if intensity >= 0.62 else TEXT,
+                        size=cell_font_size,
+                    ),
+                )
+
+    fig.add_annotation(
+        x=1.02,
+        y=1.02,
+        xref="paper",
+        yref="paper",
+        text="<b>Total</b>",
+        showarrow=False,
+        xanchor="left",
+        yanchor="bottom",
+        font=dict(color=MUTED, size=theme.number("chart-label-size")),
+    )
+    for y_label, row_total in zip(y_labels, row_totals):
+        fig.add_annotation(
+            x=1.02,
+            y=y_label,
+            xref="paper",
+            yref="y",
+            text=f"<b>{row_total:,}</b>" if row_total > 0 else "0",
+            showarrow=False,
+            xanchor="left",
+            font=dict(
+                color=TEXT if row_total > 0 else MUTED,
+                size=theme.number("chart-label-size"),
+            ),
+        )
+
+    missing_indices = [
+        idx
+        for idx, owner in enumerate(staff_order)
+        if owner.casefold() == content.MISSING_SUBMITTER.casefold()
+    ]
+    if missing_indices and missing_indices[0] > 0:
+        divider_y = missing_indices[0] - 0.5
+        fig.add_shape(
+            type="line",
+            x0=0,
+            x1=1,
+            y0=divider_y,
+            y1=divider_y,
+            xref="paper",
+            yref="y",
+            layer="above",
+            line=dict(color=theme.value("border-strong"), width=1, dash="dot"),
+        )
+    return fig
+
+
+def _staff_activity_summary(
+    count_rows: list[list[int]],
+    col_hover_labels: list[str],
+    *,
+    period_key: str,
+) -> str:
+    total = sum(sum(row) for row in count_rows)
+    if total <= 0:
+        if period_key == "recent_30d":
+            return "0 submissions in the last 30 days"
+        return "No dated submissions in this period"
+    active_staff = sum(1 for row in count_rows if sum(row) > 0)
+    staff_label = "active submitter" if active_staff == 1 else "active submitters"
+    sub_label = "submission" if total == 1 else "submissions"
+    col_totals = [
+        sum(row[col_idx] for row in count_rows) for col_idx in range(len(col_hover_labels))
+    ]
+    parts = [f"{total:,} {sub_label}", f"{active_staff:,} {staff_label}"]
+    if col_totals:
+        peak_idx = max(range(len(col_totals)), key=lambda idx: col_totals[idx])
+        peak_val = col_totals[peak_idx]
+        if peak_val > 0:
+            parts.append(f"Peak {col_hover_labels[peak_idx]} ({peak_val:,})")
+    return " · ".join(parts)
+
+
+def _submitted_by_date_activity_views(
+    table: pd.DataFrame,
+    *,
+    staff_order: list[str] | None = None,
+    generated_at: pd.Timestamp | None = None,
+) -> tuple[dict[str, go.Figure], dict[str, str], str]:
+    """Build period-sliced staff × date heatmap views, summaries, and default key."""
+    title = content.CHART_CONTENT["submitted_by_date_activity"].title
+    if table.empty or not {"owner", "submitted_date", "count"}.issubset(table.columns):
+        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
+
+    frame = table[["owner", "submitted_date", "count"]].copy()
+    frame["owner"] = frame["owner"].astype(str)
+    frame["count"] = pd.to_numeric(frame["count"], errors="coerce").fillna(0).astype(int)
+    frame["_date"] = pd.to_datetime(frame["submitted_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["_date"])
+    if frame.empty or frame["count"].sum() <= 0:
+        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
+
+    if staff_order:
+        observed = set(frame["owner"].unique())
+        rows = list(staff_order) + sorted(
+            observed - set(staff_order), key=lambda name: name.casefold()
+        )
+    else:
+        totals = frame.groupby("owner", as_index=False)["count"].sum()
+        rows = _ordered_submitters(totals)
+
+    nonzero = frame.loc[frame["count"].gt(0)].copy()
+    years = sorted({int(year) for year in nonzero["_date"].dt.year.unique()}, reverse=True)
+    if not years:
+        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
+
+    end_date = (
+        dashboard_timestamp(generated_at).tz_localize(None).normalize()
+        if generated_at is not None
+        else pd.Timestamp(nonzero["_date"].max()).normalize()
+    )
+
+    def _monthly_view(slice_df: pd.DataFrame, *, key: str, multi_year: bool) -> tuple[go.Figure, str]:
+        slice_months = slice_df.copy()
+        slice_months["_month"] = slice_months["_date"].dt.to_period("M")
+        first_month = slice_months["_month"].min().to_timestamp()
+        last_month = slice_months["_month"].max().to_timestamp()
+        months = pd.date_range(first_month, last_month, freq="MS")
+        grouped = (
+            slice_months.groupby(["owner", "_month"])["count"].sum().to_dict()
+        )
+        col_labels = [
+            month.strftime("%b %y") if multi_year else month.strftime("%b")
+            for month in months
+        ]
+        col_hover = [month.strftime("%b %Y") for month in months]
+        count_rows = [
+            [int(grouped.get((owner, month.to_period("M")), 0)) for month in months]
+            for owner in rows
+        ]
+        tick_indices = None
+        if len(col_labels) > 18:
+            step = max(2, math.ceil(len(col_labels) / 12))
+            tick_indices = list(range(0, len(col_labels), step))
+            if tick_indices[-1] != len(col_labels) - 1:
+                tick_indices.append(len(col_labels) - 1)
+        fig = _build_staff_heatmap_figure(
+            count_rows,
+            col_labels,
+            col_hover,
+            rows,
+            period_label="All years" if key == "all" else key,
+            granularity="monthly",
+            x_title="Submission month",
+            tick_indices=tick_indices,
+        )
+        summary = _staff_activity_summary(count_rows, col_hover, period_key=key)
+        return fig, summary
+
+    def _recent_30d_view() -> tuple[go.Figure, str]:
+        days = pd.date_range(end=end_date, periods=30, freq="D")
+        start_date = days[0]
+        recent_df = nonzero.loc[
+            nonzero["_date"].ge(start_date) & nonzero["_date"].le(end_date)
+        ]
+        grouped = recent_df.groupby(["owner", "_date"])["count"].sum().to_dict()
+        col_labels = [day.strftime("%b %-d") for day in days]
+        col_hover = [day.strftime("%Y-%m-%d") for day in days]
+        count_rows = [
+            [int(grouped.get((owner, day), 0)) for day in days]
+            for owner in rows
+        ]
+        tick_indices = [0, 5, 10, 15, 20, 25, 29]
+        fig = _build_staff_heatmap_figure(
+            count_rows,
+            col_labels,
+            col_hover,
+            rows,
+            period_label="Last 30 days",
+            granularity="daily",
+            x_title=content.CHART_LABELS.submitted_date,
+            tick_indices=tick_indices,
+        )
+        summary = _staff_activity_summary(count_rows, col_hover, period_key="recent_30d")
+        return fig, summary
+
+    views: dict[str, go.Figure] = {}
+    summaries: dict[str, str] = {}
+    if len(years) > 1:
+        views["all"], summaries["all"] = _monthly_view(nonzero, key="all", multi_year=True)
+    for year in years:
+        year_key = str(year)
+        year_df = nonzero.loc[nonzero["_date"].dt.year.eq(year)]
+        views[year_key], summaries[year_key] = _monthly_view(
+            year_df, key=year_key, multi_year=False
+        )
+    views["recent_30d"], summaries["recent_30d"] = _recent_30d_view()
+    default_key = str(years[0])
+    return views, summaries, default_key
+
+
+def _submitted_by_date_heatmap(
+    table: pd.DataFrame,
+    *,
+    staff_order: list[str] | None = None,
+    generated_at: pd.Timestamp | None = None,
+    period_key: str | None = None,
+) -> go.Figure:
+    views, _, default_key = _submitted_by_date_activity_views(
+        table,
+        staff_order=staff_order,
+        generated_at=generated_at,
+    )
+    selected = period_key if period_key in views else default_key
+    return views[selected]
+
+
+def _workflow_aging_matrix_chart(
+    table: pd.DataFrame,
+    *,
+    backlog_age_days: float = 7.0,
+) -> go.Figure:
     title = content.CHART_CONTENT["workflow_aging_matrix"].title
     required_columns = {
         "step_name",
@@ -834,19 +1867,24 @@ def _workflow_aging_matrix_chart(table: pd.DataFrame) -> go.Figure:
             .tolist()
         )
 
-    band_span = global_max + 1
+    matrix_empty = theme.value("matrix-empty")
+    band_span = 2.0
     composite_z = [
-        [band_order * band_span + count for band_order, count in enumerate(counts)]
+        [
+            band_order * band_span
+            + (0.32 + 0.68 * math.sqrt(count / global_max) if count > 0 else 0.0)
+            for band_order, count in enumerate(counts)
+        ]
         for counts in count_rows
     ]
-    zmax = (len(AGING_BAND_LABELS) - 1) * band_span + global_max
+    zmax = (len(AGING_BAND_LABELS) - 1) * band_span + 1.0
     colorscale: list[list[float | str]] = []
     for band_order, risk_color in enumerate(AGING_RISK_COLORS):
         band_start = band_order * band_span / zmax
-        band_end = (band_order * band_span + global_max) / zmax
+        band_end = (band_order * band_span + 1.0) / zmax
         colorscale.extend(
             [
-                [band_start, SURFACE_MUTED],
+                [band_start, matrix_empty],
                 [band_end, risk_color],
             ]
         )
@@ -908,7 +1946,8 @@ def _workflow_aging_matrix_chart(table: pd.DataFrame) -> go.Figure:
     height = max(theme.number("chart-aging-height-min"), theme.number("chart-aging-height-base") + theme.number("chart-aging-row-height") * len(steps))
     _base_layout(fig, title, height=height)
     fig.update_layout(
-        margin=theme.margin("chart-margin-aging"),
+        margin=theme.margin("chart-margin-matrix"),
+        plot_bgcolor=theme.value("chart-paper"),
         showlegend=False,
     )
     fig.update_xaxes(
@@ -926,24 +1965,61 @@ def _workflow_aging_matrix_chart(table: pd.DataFrame) -> go.Figure:
         categoryarray=step_names,
         tickmode="array",
         tickvals=step_names,
-        ticktext=[_wrap_label(value, 30) for value in step_names],
+        ticktext=[_wrap_label(value, 28) for value in step_names],
         autorange="reversed",
         showgrid=False,
         automargin=True,
     )
+    band_boundaries = {3.0: 0.5, 7.0: 1.5, 14.0: 2.5, 30.0: 3.5, 60.0: 4.5}
+    divider_x = band_boundaries.get(float(backlog_age_days))
+    if divider_x is not None:
+        fig.add_shape(
+            type="line",
+            x0=divider_x,
+            x1=divider_x,
+            y0=-0.5,
+            y1=len(steps) - 0.5,
+            xref="x",
+            yref="y",
+            layer="above",
+            line=dict(color=PRIMARY_DARK, width=1.5, dash="dash"),
+        )
+        fig.add_annotation(
+            x=(divider_x - 0.5) / 2,
+            y=1.16,
+            xref="x",
+            yref="paper",
+            text=f"Within {backlog_age_days:g} days",
+            showarrow=False,
+            xanchor="center",
+            yanchor="bottom",
+            font=dict(color=MUTED, size=theme.number("chart-small-label-size")),
+        )
+        fig.add_annotation(
+            x=(divider_x + len(AGING_BAND_LABELS) - 0.5) / 2,
+            y=1.16,
+            xref="x",
+            yref="paper",
+            text=f"Backlog (>{backlog_age_days:g} days)",
+            showarrow=False,
+            xanchor="center",
+            yanchor="bottom",
+            font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
+        )
     fig.add_annotation(
-        x=1.015,
-        y=1.08,
+        x=1.02,
+        y=1.02,
         xref="paper",
         yref="paper",
         text=f"<b>{content.CHART_LABELS.step_total}</b>",
         showarrow=False,
         xanchor="left",
+        yanchor="bottom",
         font=dict(color=MUTED, size=theme.number("chart-label-size")),
     )
     for step_name, step_total in zip(step_names, steps["step_total"]):
         fig.add_annotation(
-            x=1.015,
+            x=1.02,
             y=step_name,
             xref="paper",
             yref="y",
@@ -1027,9 +2103,19 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
     stale_y = math.sqrt(stale_days)
 
     fig = go.Figure()
-    for trace_index, step_name in enumerate(
-        table["step_name"].drop_duplicates().tolist()
-    ):
+    known_order = {
+        _category_key(step): index
+        for index, step in enumerate(content.WORKFLOW_STEP_ORDER)
+    }
+    step_names = sorted(
+        table["step_name"].drop_duplicates().tolist(),
+        key=lambda name: (
+            known_order.get(_category_key(name), len(known_order)),
+            str(name).casefold(),
+        ),
+    )
+    step_colors = _shaded_role_colors(step_names)
+    for step_name, step_color in zip(step_names, step_colors):
         step_rows = table.loc[table["step_name"].eq(step_name)].copy()
         last_activity_labels = (
             dashboard_time_series(step_rows["last_activity_at"])
@@ -1059,10 +2145,14 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
                 name=str(step_name),
                 legendgroup=str(step_name),
                 marker=dict(
-                    color=COLORWAY[trace_index % len(COLORWAY)],
+                    color=step_color,
+                    symbol=["circle", "square", "diamond", "cross", "triangle-up", "star"][_category_index(step_name) % 6],
                     size=theme.number("chart-point-size"),
                     opacity=theme.number("chart-point-opacity"),
-                    line=dict(color=theme.value("on-accent"), width=theme.number("chart-point-border-width")),
+                    line=dict(
+                        color=theme.value("surface"),
+                        width=theme.number("chart-point-border-width"),
+                    ),
                 ),
                 customdata=customdata,
                 hovertemplate=(
@@ -1080,23 +2170,16 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
             )
         )
 
-    quadrant_shapes = (
-        ("young_active", 0, backlog_x, 0, stale_y),
-        ("young_stale", 0, backlog_x, stale_y, y_max),
-        ("backlog_active", backlog_x, x_max, 0, stale_y),
-        ("backlog_stale", backlog_x, x_max, stale_y, y_max),
+    fig.add_shape(
+        type="rect",
+        x0=backlog_x,
+        x1=x_max,
+        y0=stale_y,
+        y1=y_max,
+        fillcolor=theme.value("bucket-backlog-stale"),
+        line=dict(width=0),
+        layer="below",
     )
-    for bucket, x0, x1, y0, y1 in quadrant_shapes:
-        fig.add_shape(
-            type="rect",
-            x0=x0,
-            x1=x1,
-            y0=y0,
-            y1=y1,
-            fillcolor=ACTION_BUCKET_COLORS[bucket],
-            line=dict(width=0),
-            layer="below",
-        )
 
     threshold_lines = (
         dict(type="line", x0=backlog_x, x1=backlog_x, y0=0, y1=y_max),
@@ -1107,7 +2190,7 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
         fig.add_shape(
             **line,
             line=dict(
-                color=PRIMARY_DARK if index != 1 else theme.value("chart-warning"),
+                color=PRIMARY_DARK if index != 1 else MUTED,
                 width=theme.number("chart-threshold-width" if index != 1 else "chart-aged-threshold-width"),
                 dash=theme.value("chart-threshold-dash" if index != 1 else "chart-aged-threshold-dash"),
             ),
@@ -1116,39 +2199,52 @@ def _age_idle_action_matrix_chart(table: pd.DataFrame) -> go.Figure:
 
     fig.add_annotation(
         x=backlog_x,
-        y=1.07,
+        y=1,
         xref="x",
         yref="paper",
-        text=f"<b>{backlog_days:g} days backlog</b>",
+        text=f"Backlog >{backlog_days:g} days",
         showarrow=False,
         xanchor="right",
+        yanchor="bottom",
+        xshift=-6,
+        yshift=4,
         font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
     )
     fig.add_annotation(
         x=old_x,
-        y=1.07,
+        y=1,
         xref="x",
         yref="paper",
-        text=f"<b>{old_days:g} days aged</b>",
+        text=f"{old_days:g}-day age reference",
         showarrow=False,
         xanchor="left",
-        font=dict(color=theme.value("chart-warning"), size=theme.number("chart-small-label-size")),
+        yanchor="bottom",
+        xshift=6,
+        yshift=4,
+        font=dict(color=MUTED, size=theme.number("chart-small-label-size")),
     )
     fig.add_annotation(
         x=0.985,
         y=stale_y,
         xref="paper",
         yref="y",
-        text=f"<b>{stale_days:g} days without activity</b>",
+        text=f"Idle ≥{stale_days:g} days",
         showarrow=False,
         xanchor="right",
         yanchor="bottom",
+        yshift=4,
         font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
     )
 
     _base_layout(fig, title, height=theme.number("chart-height-risk"))
     fig.update_layout(
         height=theme.number("chart-height-risk"),
+        plot_bgcolor=theme.value("surface"),
+        modebar=dict(
+            bgcolor=theme.value("chart-paper"),
+            color=MUTED,
+            activecolor=PRIMARY_DARK,
+        ),
         showlegend=False,
         margin=theme.margin("chart-margin-risk"),
         legend=dict(
@@ -1195,13 +2291,151 @@ TREND_KEYS = {
 }
 
 
+def _trend_dimensions(key: str) -> tuple[float, dict[str, int]]:
+    if key == "daily_closures":
+        return theme.number("chart-height-trend-hero"), theme.margin("chart-margin-trend-daily")
+    if key == "closed_by_month":
+        return theme.number("chart-height-trend"), theme.margin("chart-margin-trend-monthly")
+    if key == "recent_closures":
+        return theme.number("chart-height-trend"), theme.margin("chart-margin-line")
+    if key in {"backlog_trend", "age_trend"}:
+        return theme.number("chart-height-trend-history"), theme.margin("chart-margin-trend-history")
+    return theme.number("chart-height-trend"), theme.margin("chart-margin-trend")
+
+
+def _view_has_mtd(view: go.Figure, key: str) -> bool:
+    if key != "closed_by_month" or not view.data:
+        return False
+    ticktext = getattr(view.layout.xaxis, "ticktext", None)
+    if ticktext is None:
+        return False
+    return any(str(label).endswith(content.COMMON.month_to_date_suffix) for label in ticktext)
+
+
+def _trend_view_summary(view: go.Figure, key: str) -> str:
+    """Format a concise tabular summary line for one trend chart view."""
+    if not view.data:
+        if key in {"backlog_trend", "age_trend"}:
+            return "No saved history in this period"
+        return "No completed cases in this period"
+
+    if key == "daily_closures":
+        bars = view.data[0]
+        raw_y = () if bars.y is None else bars.y
+        raw_x = () if bars.x is None else bars.x
+        counts = [int(value) for value in raw_y if not pd.isna(value)]
+        dates = [pd.Timestamp(value) for value in raw_x]
+        if not counts:
+            return "No completed cases in this period"
+        total = sum(counts)
+        peak_index = max(range(len(counts)), key=lambda idx: counts[idx])
+        peak_count = counts[peak_index]
+        peak_date = dates[peak_index].strftime("%b %-d") if peak_index < len(dates) else ""
+        parts = [f"{total:,} completed"]
+        if len(view.data) > 1:
+            rolling_raw = () if view.data[1].y is None else view.data[1].y
+            rolling_y = [float(value) for value in rolling_raw if not pd.isna(value)]
+            if rolling_y:
+                parts.append(f"{format_one_decimal(rolling_y[-1])}/day latest 7-day avg")
+        if len(parts) == 1:
+            day_label = "day" if len(counts) == 1 else "days"
+            parts.append(f"across {len(counts):,} {day_label}")
+        if peak_count > 0 and peak_date:
+            parts.append(f"Peak {peak_count:,} ({peak_date})")
+        return " · ".join(parts)
+
+    if key == "closed_by_month":
+        bars = view.data[0]
+        raw_y = () if bars.y is None else bars.y
+        counts = [int(value) for value in raw_y if not pd.isna(value)]
+        raw_ticks = getattr(view.layout.xaxis, "ticktext", None)
+        ticktext = [] if raw_ticks is None else list(raw_ticks)
+        if not counts:
+            return "No completed cases in this period"
+        total = sum(counts)
+        month_label = "month" if len(counts) == 1 else "months"
+        parts = [f"{total:,} completed across {len(counts):,} {month_label}"]
+        peak_index = max(range(len(counts)), key=lambda idx: counts[idx])
+        peak_count = counts[peak_index]
+        if peak_count > 0 and peak_index < len(ticktext):
+            peak_label = str(ticktext[peak_index]).removesuffix(content.COMMON.month_to_date_suffix)
+            parts.append(f"Peak {peak_label} ({peak_count:,})")
+        return " · ".join(parts)
+
+    if key == "backlog_trend":
+        trace = view.data[0]
+        raw_y = () if trace.y is None else trace.y
+        values = [int(value) for value in raw_y if not pd.isna(value)]
+        if not values:
+            return "No saved history in this period"
+        day_count = len(values)
+        day_label = "saved day" if day_count == 1 else "saved days"
+        if day_count == 1:
+            return f"Latest {values[-1]:,} · 1 saved day"
+        return f"Latest {values[-1]:,} · Peak {max(values):,} · {day_count:,} {day_label}"
+
+    if key == "age_trend":
+        trace = view.data[0]
+        raw_values = [] if trace.y is None else list(trace.y)
+        valid = [float(value) for value in raw_values if not pd.isna(value)]
+        if not valid:
+            return f"{content.COMMON.insufficient_data} for this period"
+        latest_raw = raw_values[-1]
+        latest_text = (
+            format_one_decimal(latest_raw, suffix=" days")
+            if not pd.isna(latest_raw)
+            else content.COMMON.insufficient_data
+        )
+        if len(valid) == 1:
+            return f"Latest {latest_text}"
+        low_text = format_one_decimal(min(valid))
+        high_text = format_one_decimal(max(valid), suffix=" days")
+        return f"Latest {latest_text} · Range {low_text}–{high_text}"
+
+    return ""
+
+
+def _daily_closures_legend() -> str:
+    return (
+        '<ul class="trend-legend" aria-label="Chart series">'
+        '<li><span class="trend-swatch" data-trend-series="daily" aria-hidden="true"></span>'
+        f"{html.escape(content.CHART_LABELS.daily_closures)}</li>"
+        '<li><span class="trend-swatch" data-trend-series="average" aria-hidden="true"></span>'
+        f"{html.escape(content.CHART_LABELS.seven_day_average)}</li>"
+        "</ul>"
+    )
+
+
+def _monthly_closures_legend(has_mtd: bool) -> str:
+    hidden = "" if has_mtd else " hidden"
+    return (
+        '<ul class="trend-legend" aria-label="Monthly bar types">'
+        '<li><span class="trend-swatch" data-trend-series="completed" aria-hidden="true"></span>'
+        "Completed month</li>"
+        f'<li data-trend-mtd-legend="true"{hidden}>'
+        '<span class="trend-swatch" data-trend-series="mtd" aria-hidden="true"></span>'
+        "Month to date (in progress)</li>"
+        "</ul>"
+    )
+
+
+def _trend_meta_html(plot_id: str, summary: str, legend: str = "") -> str:
+    if not summary and not legend:
+        return ""
+    summary_html = (
+        f'<p class="trend-summary" data-trend-summary="{html.escape(plot_id, quote=True)}">'
+        f"{html.escape(summary)}</p>"
+        if summary
+        else ""
+    )
+    return f'<div class="trend-meta-row">{summary_html}{legend}</div>'
+
+
 def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
     """Slice already calculated series, keeping rolling averages and hover data intact."""
-    legend_space = theme.number("chart-trend-legend-space") if key == "daily_closures" and fig.data else 0
-    margin = theme.margin("chart-margin-trend")
-    margin["t"] += legend_space
+    height, margin = _trend_dimensions(key)
     fig.update_layout(
-        height=theme.number("chart-height-trend") + legend_space,
+        height=height,
         margin={**margin, "autoexpand": key == "closed_by_month"},
     )
     views = {"all": fig}
@@ -1210,6 +2444,9 @@ def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
     years = sorted(
         {pd.Timestamp(date).year for trace in fig.data for date in trace.x}, reverse=True
     )
+    meta = dict(fig.layout.meta or {})
+    fill_color = meta.get("fill_color")
+    ref_line = meta.get("reference_line")
     for year in years:
         view = go.Figure(fig)
         for original, trace in zip(fig.data, view.data):
@@ -1221,7 +2458,42 @@ def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
                 if (values is not None and not isinstance(values, str)
                         and len(values) == len(original.x)):
                     setattr(trace, field, [values[i] for i in indices])
+            if key == "closed_by_month":
+                marker_colors = getattr(original.marker, "color", None)
+                if isinstance(marker_colors, (list, tuple)) and len(marker_colors) == len(original.x):
+                    trace.marker.color = [marker_colors[i] for i in indices]
+                line_colors = getattr(original.marker.line, "color", None)
+                if isinstance(line_colors, (list, tuple)) and len(line_colors) == len(original.x):
+                    trace.marker.line.color = [line_colors[i] for i in indices]
+                line_widths = getattr(original.marker.line, "width", None)
+                if isinstance(line_widths, (list, tuple)) and len(line_widths) == len(original.x):
+                    trace.marker.line.width = [line_widths[i] for i in indices]
         view.update_xaxes(autorange=True, range=None)
+        if key == "daily_closures" and len(view.data) > 1:
+            rolling_trace = view.data[1]
+            rolling_trace.mode = "lines+markers" if len(rolling_trace.x) <= 14 else "lines"
+        if key == "age_trend":
+            view.layout.annotations = ()
+            view.layout.shapes = ()
+            view.update_yaxes(autorange=True, range=None)
+            if all(pd.isna(value) for value in view.data[0].y):
+                view.data[0].fill = "none"
+                view.add_annotation(
+                    text=meta.get("empty_message", content.COMMON.insufficient_data),
+                    x=0.5,
+                    y=0.5,
+                    xref="paper",
+                    yref="paper",
+                    showarrow=False,
+                    font=dict(color=MUTED),
+                )
+            elif ref_line:
+                _apply_age_reference_line(
+                    view,
+                    float(ref_line["value"]),
+                    str(ref_line["label"]),
+                    view.data[0].y,
+                )
         if key == "closed_by_month":
             pairs = [
                 (date, label)
@@ -1229,9 +2501,25 @@ def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
                 if pd.Timestamp(date).year == year
             ]
             view.update_xaxes(tickvals=[p[0] for p in pairs], ticktext=[p[1] for p in pairs])
+            raw_y = () if view.data[0].y is None else view.data[0].y
+            counts = [int(value) for value in raw_y if not pd.isna(value)]
+            if counts and max(counts) > 0:
+                view.update_yaxes(range=[0, max(counts) * 1.18])
+            else:
+                view.update_yaxes(autorange=True, range=None)
         elif key in {"backlog_trend", "age_trend"}:
+            trace = view.data[0]
+            trace.marker.size = _line_marker_sizes(trace.y)
+            if fill_color is not None:
+                raw_y = () if trace.y is None else trace.y
+                has_valid = any(not pd.isna(value) for value in raw_y)
+                if has_valid and not _has_internal_gaps(trace.y):
+                    trace.fill = "tozeroy"
+                    trace.fillcolor = fill_color
+                else:
+                    trace.fill = "none"
             view.update_xaxes(tickformat="%b %-d")
-            dates = pd.DatetimeIndex(view.data[0].x)
+            dates = pd.DatetimeIndex(trace.x)
             view.update_xaxes(
                 dtick=86400000 if (dates.max() - dates.min()).days <= 7 else None
             )
@@ -1245,18 +2533,21 @@ def _trend_views(fig: go.Figure, key: str) -> dict[str, go.Figure]:
     return views
 
 
-def _trend_controls(
-    views: dict[str, go.Figure], key: str,
+def _trend_controls_parts(
+    views: dict[str, go.Figure],
+    key: str,
     context: content.PresentationContext = content.PresentationContext(),
-) -> str:
+) -> tuple[str, str]:
+    """Return (header_controls_html, json_payload_script_html)."""
     years = [year for year in views if year != "all"]
     if not years:
-        return ""
+        return "", ""
     title = html.escape(content.CHART_CONTENT[key].formatted(context).title)
     if len(years) == 1:
         return (
-            '<div class="trend-year-controls"><span>Year</span>'
-            f'<span class="trend-year-chip">{years[0]}</span></div>'
+            '<div class="trend-year-controls">'
+            f'<span class="trend-year-chip">{years[0]}</span></div>',
+            "",
         )
     plot_id = f"plot-{key.replace('_', '-')}"
     buttons = "".join(
@@ -1266,13 +2557,30 @@ def _trend_controls(
         for year in views
     )
     payload = _json_for_script(
-        {year: json.loads(view.to_json()) for year, view in views.items()}
+        {
+            year: {
+                **json.loads(view.to_json()),
+                "summary": _trend_view_summary(view, key),
+                "hasMtd": _view_has_mtd(view, key),
+            }
+            for year, view in views.items()
+        }
     )
-    return (
+    controls = (
         f'<div class="trend-year-controls" role="group" aria-label="Year for {title}">'
-        f'<span>Year</span>{buttons}<span class="trend-year-status" role="status"></span></div>'
-        f'<script type="application/json" id="{plot_id}-years">{payload}</script>'
+        f'<div class="trend-year-group">{buttons}</div>'
+        '<span class="trend-year-status" role="status"></span></div>'
     )
+    script = f'<script type="application/json" id="{plot_id}-years">{payload}</script>'
+    return controls, script
+
+
+def _trend_controls(
+    views: dict[str, go.Figure], key: str,
+    context: content.PresentationContext = content.PresentationContext(),
+) -> str:
+    controls, script = _trend_controls_parts(views, key, context)
+    return controls + script
 
 
 TREND_SCRIPT = """
@@ -1285,6 +2593,7 @@ TREND_SCRIPT = """
     const group = button.closest('.trend-year-controls');
     if (group.getAttribute('aria-busy') === 'true') return;
     const plot = document.getElementById(button.getAttribute('aria-controls'));
+    const card = plot.closest('.chart-container');
     const views = JSON.parse(document.getElementById(plot.id + '-years').textContent);
     const view = views[button.dataset.trendYear];
     group.setAttribute('aria-busy', 'true');
@@ -1293,6 +2602,16 @@ TREND_SCRIPT = """
       group.querySelectorAll('button').forEach(item =>
         item.setAttribute('aria-pressed', String(item === button)));
       group.querySelector('[role="status"]').textContent = '';
+      if (card) {
+        const summary = card.querySelector('[data-trend-summary]');
+        if (summary && typeof view.summary === 'string') {
+          summary.textContent = view.summary;
+        }
+        const mtdLegend = card.querySelector('[data-trend-mtd-legend]');
+        if (mtdLegend) {
+          mtdLegend.hidden = !view.hasMtd;
+        }
+      }
     }).catch(() => {
       group.querySelector('[role="status"]').textContent = 'Unable to change year. Try again.';
     }).finally(() => {
@@ -1300,6 +2619,7 @@ TREND_SCRIPT = """
       plot.dataset.pdfReady = 'true';
       document.dispatchEvent(new Event('dashboard-chart-ready'));
       pending.delete(update);
+      document.dispatchEvent(new CustomEvent('dashboard-chart-data-change', {detail: plot.id}));
     });
     pending.add(update);
   });
@@ -1311,68 +2631,116 @@ TREND_SCRIPT = """
 """
 
 
-def _plot_divs(
+def _staff_activity_controls_parts(
+    views: dict[str, go.Figure],
+    summaries: dict[str, str],
+    default_key: str,
+    context: content.PresentationContext = content.PresentationContext(),
+) -> tuple[str, str]:
+    """Return (header_controls_html, json_payload_script_html) for staff activity."""
+    if len(views) <= 1:
+        return "", ""
+    title = html.escape(
+        content.CHART_CONTENT["submitted_by_date_activity"].formatted(context).title
+    )
+    plot_id = "plot-submitted-by-date-activity"
+
+    def _period_label(key: str) -> str:
+        if key == "all":
+            return "All years"
+        if key == "recent_30d":
+            return "Last 30 days"
+        return key
+
+    buttons = "".join(
+        f'<button type="button" class="trend-year-chip" data-trend-year="{key}" '
+        f'aria-controls="{plot_id}" aria-pressed="{str(key == default_key).lower()}">'
+        f"{html.escape(_period_label(key))}</button>"
+        for key in views
+    )
+    payload = _json_for_script(
+        {
+            key: {
+                **json.loads(view.to_json()),
+                "summary": summaries.get(key, ""),
+            }
+            for key, view in views.items()
+        }
+    )
+    controls = (
+        f'<div class="trend-year-controls" role="group" aria-label="Period for {title}">'
+        f'<div class="trend-year-group">{buttons}</div>'
+        '<span class="trend-year-status" role="status"></span></div>'
+    )
+    script = f'<script type="application/json" id="{plot_id}-years">{payload}</script>'
+    return controls, script
+
+
+def _plot_components(
     analytics: AnalyticsBundle,
     history: pd.DataFrame,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
         for key, value in content.CHART_CONTENT.items()
     }
+    backlog_days = analytics.presentation.backlog_age_days
+    staff_order = _ordered_submitters(analytics.chart_tables["submitted_by_workload"])
+    canonical_owners = {owner.casefold(): owner for owner in staff_order}
+    backlog_counts: dict[str, int] = {}
+    if not analytics.backlog.empty:
+        for raw_owner in _submitter_names(analytics.backlog):
+            canonical = canonical_owners.get(str(raw_owner).casefold(), str(raw_owner))
+            backlog_counts[canonical] = backlog_counts.get(canonical, 0) + 1
+    staff_activity_views, staff_activity_summaries, staff_activity_default = (
+        _submitted_by_date_activity_views(
+            analytics.chart_tables["submitted_by_date_activity"],
+            staff_order=staff_order,
+            generated_at=analytics.generated_at,
+        )
+    )
     figures = {
-        "in_the_works_by_step": _donut_chart(
+        "in_the_works_by_step": _workload_bar_chart(
             analytics.chart_tables["in_the_works_by_step"],
             "step_name",
             "count",
             chart_content["in_the_works_by_step"].title,
-            color_dimension="workflow_step",
-        ),
-        "status_mix": _bar_chart(
-            analytics.chart_tables["status_mix"],
-            "status",
-            "count",
-            chart_content["status_mix"].title,
-            content.CHART_LABELS.records,
-            dynamic_height=True,
-            color_dimension="status",
-            largest_first=True,
+            value_label=content.CHART_LABELS.open_cases,
+            color_dimension="workflow_role",
         ),
         "aging_by_step": _aging_by_step_chart(
             analytics.chart_tables["aging_by_step"],
             overall_age_days=analytics.snapshot_metrics["median_age_days"],
         ),
         "workflow_aging_matrix": _workflow_aging_matrix_chart(
-            analytics.chart_tables["workflow_aging_matrix"]
+            analytics.chart_tables["workflow_aging_matrix"],
+            backlog_age_days=backlog_days,
         ),
         "age_idle_action_matrix": _age_idle_action_matrix_chart(
             analytics.chart_tables["age_idle_action_matrix"]
         ),
-        "owner_workload": _donut_chart(
+        "owner_workload": _workload_bar_chart(
             analytics.chart_tables["owner_workload"],
             "owner",
             "count",
             chart_content["owner_workload"].title,
             value_label=content.CHART_LABELS.open_cases,
-            color_dimension="staff",
+            color_dimension="staff_uniform",
             category_order=analytics.team_members,
         ),
-        "submitted_by_workload": _bar_chart(
+        "submitted_by_workload": _submitted_by_workload_chart(
             analytics.chart_tables["submitted_by_workload"],
-            "owner",
-            "count",
-            chart_content["submitted_by_workload"].title,
-            content.CHART_LABELS.records,
-            color_dimension="staff",
-            category_order=analytics.team_members,
+            open_table=analytics.chart_tables["owner_workload"],
+            backlog_counts=backlog_counts,
         ),
-        "submitted_by_date_activity": _submitted_by_date_heatmap(
-            analytics.chart_tables["submitted_by_date_activity"]
-        ),
+        "submitted_by_date_activity": staff_activity_views[staff_activity_default],
         "backlog_trend": _line_chart(
             history,
             "backlog_count",
             chart_content["backlog_trend"].title,
             content.CHART_LABELS.backlog,
+            line_color=theme.value("trend-backlog-line"),
+            fill_color=theme.value("trend-backlog-fill"),
         ),
         "daily_closures": _daily_closures_chart(
             analytics.chart_tables["daily_closures"]
@@ -1387,6 +2755,12 @@ def _plot_divs(
             content.CHART_LABELS.age_since_step_submission,
             one_decimal=True,
             coverage_columns=("age_valid_count", "age_total_count"),
+            line_color=theme.value("trend-age-line"),
+            fill_color=theme.value("trend-age-fill"),
+            reference_line=(
+                backlog_days,
+                f"Backlog threshold ({backlog_days:g} days)",
+            ),
         ),
         "recent_closures": _recent_closures_chart(
             analytics.chart_tables["daily_closures"],
@@ -1397,26 +2771,59 @@ def _plot_divs(
         "overview_steps": _bar_chart(
             analytics.chart_tables["in_the_works_by_step"], "step_name", "count",
             "Open cases by workflow step", content.CHART_LABELS.open_cases,
-            dynamic_height=True, color_dimension="workflow_step", largest_first=True,
+            dynamic_height=True, color_dimension="workflow_role", largest_first=True,
         ),
         "overview_completions": _recent_closures_chart(
-            analytics.chart_tables["daily_closures"], analytics.generated_at,
+            analytics.chart_tables["daily_closures"],
+            analytics.generated_at,
+            height=theme.number("chart-height-overview-completions"),
         ),
         **figures,
     }
     divs: dict[str, str] = {}
+    header_controls: dict[str, str] = {}
+    data_history = _latest_daily_history(history)
     include_plotlyjs: bool | str = True
     for key, fig in figures.items():
-        controls = ""
+        controls_script = ""
+        meta_html = ""
+        plot_id = f"plot-{key.replace('_', '-')}"
         if key in TREND_KEYS:
             views = _trend_views(fig, key)
-            controls = _trend_controls(views, key, analytics.presentation)
+            controls_html, controls_script = _trend_controls_parts(
+                views, key, analytics.presentation
+            )
+            if controls_html:
+                header_controls[key] = controls_html
             fig = list(views.values())[1] if len(views) > 1 else fig
+            if key != "recent_closures":
+                summary_text = _trend_view_summary(fig, key)
+                legend_html = ""
+                if key == "daily_closures" and fig.data:
+                    legend_html = _daily_closures_legend()
+                elif key == "closed_by_month" and fig.data:
+                    legend_html = _monthly_closures_legend(_view_has_mtd(fig, key))
+                meta_html = _trend_meta_html(plot_id, summary_text, legend_html)
+        elif key == "submitted_by_date_activity":
+            controls_html, controls_script = _staff_activity_controls_parts(
+                staff_activity_views,
+                staff_activity_summaries,
+                staff_activity_default,
+                analytics.presentation,
+            )
+            if controls_html:
+                header_controls[key] = controls_html
+            if fig.data:
+                meta_html = _trend_meta_html(
+                    plot_id,
+                    staff_activity_summaries.get(staff_activity_default, ""),
+                    _staff_heatmap_scale_html(),
+                )
         divs[key] = to_html(
             fig,
             include_plotlyjs=include_plotlyjs,
             full_html=False,
-            div_id=f"plot-{key.replace('_', '-')}",
+            div_id=plot_id,
             post_script=(
                 "document.getElementById('{plot_id}').dataset.pdfReady = 'true';"
                 "document.dispatchEvent(new Event('dashboard-chart-ready'));"
@@ -1428,29 +2835,43 @@ def _plot_divs(
                 "modeBarButtonsToRemove": ["lasso2d", "select2d", "sendChartToCloud"],
             },
         )
-        if (
-            key in {"in_the_works_by_step", "owner_workload", "aging_by_step"}
-            and fig.data
-        ):
-            divs[key] = (
-                '<div class="donut-layout"><div class="donut-plot">'
-                + divs[key]
-                + "</div>"
-                + _chart_category_list(fig, key)
-                + "</div>"
-            )
-        elif key == "age_idle_action_matrix" and fig.data:
+        if key in TREND_KEYS or key in {
+            "overview_steps",
+            "overview_completions",
+            "in_the_works_by_step",
+            "owner_workload",
+            "submitted_by_workload",
+            "submitted_by_date_activity",
+            "aging_by_step",
+        }:
+            divs[key] = '<div class="scrollable-chart" tabindex="0" role="region" aria-label="Chart; scroll horizontally on narrow screens">' + divs[key] + '</div>'
+        if key == "age_idle_action_matrix" and fig.data:
             divs[key] = (
                 '<div class="risk-chart-frame"><div class="risk-plot-scroll" tabindex="0" '
                 'role="region" aria-label="Risk plot; scroll horizontally on narrow screens">'
                 + divs[key]
                 + "</div>"
+                + '<p class="action-matrix-scale">Square-root scale on both axes to separate recent cases</p>'
                 + _chart_category_list(fig, key)
                 + "</div>"
             )
-        if key in TREND_KEYS:
-            divs[key] = controls + '<div class="trend-plot">' + divs[key] + '</div>'
+        if key in TREND_KEYS or key == "submitted_by_date_activity":
+            divs[key] = meta_html + '<div class="trend-plot">' + divs[key] + '</div>' + controls_script
+        title = 'Open cases by workflow step' if key == 'overview_steps' else chart_content.get(key, chart_content['recent_closures']).title
+        divs[key] += chart_data(key, title, analytics, data_history, fig)
         include_plotlyjs = False
+    divs["status_mix"] = (
+        _status_mix_visual(analytics.chart_tables["status_mix"])
+        + chart_data("status_mix", chart_content["status_mix"].title, analytics, data_history)
+    )
+    return divs, header_controls
+
+
+def _plot_divs(
+    analytics: AnalyticsBundle,
+    history: pd.DataFrame,
+) -> dict[str, str]:
+    divs, _ = _plot_components(analytics, history)
     return divs
 
 
@@ -1462,59 +2883,73 @@ document.addEventListener('click', async event => {
   const plot = document.getElementById(button.getAttribute('aria-controls'));
   const visible = button.getAttribute('aria-pressed') === 'true';
   button.setAttribute('aria-pressed', String(!visible));
-  if (button.dataset.categoryKind === 'pie') {
-    const hidden = new Set(plot.layout.hiddenlabels || []);
-    if (visible) hidden.add(button.dataset.categoryLabel);
-    else hidden.delete(button.dataset.categoryLabel);
-    await Plotly.relayout(plot, {hiddenlabels: Array.from(hidden)});
-  } else {
-    await Plotly.restyle(plot, {visible: visible ? 'legendonly' : true}, [Number(button.dataset.categoryIndex)]);
-  }
+  await Plotly.restyle(plot, {visible: visible ? 'legendonly' : true}, [Number(button.dataset.categoryIndex)]);
+  document.dispatchEvent(new CustomEvent('dashboard-chart-data-change', {detail: plot.id}));
 });
 </script>
 """
 
 
+def _risk_swatch_svg(symbol: str, color: str) -> str:
+    """Render a crisp vector swatch matching Plotly's marker shape and color."""
+    escaped_color = html.escape(color, quote=True)
+    escaped_symbol = html.escape(symbol, quote=True)
+    shapes = {
+        "circle": f'<circle cx="8" cy="8" r="5" fill="{escaped_color}"/>',
+        "square": f'<rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="{escaped_color}"/>',
+        "diamond": f'<polygon points="8,2 14,8 8,14 2,8" fill="{escaped_color}"/>',
+        "cross": (
+            f'<path d="M6,2.5 H10 V6 H13.5 V10 H10 V13.5 H6 V10 H2.5 V6 H6 Z" '
+            f'fill="{escaped_color}"/>'
+        ),
+        "triangle-up": f'<polygon points="8,2.5 14,13 2,13" fill="{escaped_color}"/>',
+        "star": (
+            f'<polygon points="8,1.8 9.8,5.8 14.2,6.2 10.9,9.1 11.9,13.4 '
+            f'8,11.1 4.1,13.4 5.1,9.1 1.8,6.2 6.2,5.8" fill="{escaped_color}"/>'
+        ),
+    }
+    shape = shapes.get(symbol, shapes["circle"])
+    return (
+        f'<svg class="category-swatch" viewBox="0 0 16 16" data-symbol="{escaped_symbol}" '
+        f'aria-hidden="true" focusable="false">{shape}</svg>'
+    )
+
+
 def _chart_category_list(fig: go.Figure, key: str) -> str:
     """Accessible, printable legends derived from the rendered traces."""
     plot_id = f"plot-{key.replace('_', '-')}"
-    pie = fig.data[0].type == "pie"
-    rows = []
-    if pie:
-        trace = fig.data[0]
-        total = sum(trace.values)
-        categories = zip(
-            trace.customdata, trace.marker.colors, fig.layout.meta["category_values"]
+    rows = [
+        (
+            index,
+            trace.name,
+            str(trace.marker.color),
+            str(trace.marker.symbol or "circle"),
+            f"{len(trace.x):,}" if trace.x is not None else "",
         )
-        for index, (label, color, value) in enumerate(categories):
-            share = ""
-            if fig.layout.meta["show_percent"]:
-                percentage = trace.values[index] / total if total else 0
-                share = f" · {percentage:.1%}"
-            rows.append((index, label, color, value + share))
-    else:
-        rows = [
-            (index, trace.name, trace.marker.color, "")
-            for index, trace in enumerate(fig.data)
-        ]
+        for index, trace in enumerate(fig.data)
+    ]
     items = "".join(
         f'<li><button type="button" class="category-toggle" aria-pressed="true" '
         f'aria-controls="{plot_id}" data-category-index="{index}" '
-        f'data-category-label="{html.escape(str(fig.data[0].labels[index]) if pie else str(label), quote=True)}" '
-        f'data-category-kind="{"pie" if pie else "trace"}">'
-        f'<span class="category-swatch" data-color="{SWATCH_TOKENS[str(color)]}" aria-hidden="true"></span>'
+        f'data-category-label="{html.escape(str(label), quote=True)}" '
+        f'data-category-kind="trace">'
+        f"{_risk_swatch_svg(symbol, color)}"
         f'<span class="category-name">{html.escape(str(label))}</span>'
-        f"<strong>{html.escape(value)}</strong></button></li>"
-        for index, label, color, value in rows
+        f'<span class="category-count">{html.escape(count)}</span></button></li>'
+        for index, label, color, symbol, count in rows
     )
     return f'<ul class="chart-category-list" aria-label="Chart categories">{items}</ul>'
+
+
+def _eyebrow_html(text: str) -> str:
+    return f'<span class="eyebrow">{html.escape(text)}</span>' if text.strip() else ""
 
 
 def _help_control(label: str, help_text: str, *, help_id: str) -> str:
     about_label = content.COMMON.about_label_template.format(label=label)
     return f"""
       <span class="help-control">
-        <button type="button" class="info-button" aria-label="{html.escape(about_label)}" aria-describedby="{html.escape(help_id)}">i</button>
+        <button type="button" class="info-button" aria-label="{html.escape(about_label)}" aria-describedby="{html.escape(help_id)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/></svg></button>
         <span class="info-tooltip" id="{html.escape(help_id)}" role="tooltip">{html.escape(help_text)}</span>
       </span>
     """
@@ -1527,7 +2962,7 @@ def _kpi_html(analytics: AnalyticsBundle) -> str:
         if kpi.key == "notable_observations":
             view_list = (
                 '<a class="kpi-link" href="#problem-rows-table">'
-                f"{html.escape(content.COMMON.view_list)}</a>"
+                f"{html.escape(content.COMMON.view_list)} →</a>"
             )
         warning_caption = (
             f'<span class="kpi-warning">{html.escape(kpi.warning_caption)}</span>'
@@ -1540,24 +2975,28 @@ def _kpi_html(analytics: AnalyticsBundle) -> str:
             <span class="kpi-label">{html.escape(kpi.label)}</span>
             {_help_control(kpi.label, kpi.help_text, help_id=f"kpi-help-{index}")}
           </div>
-          <strong>{html.escape(kpi.value)}</strong>
+          <div class="kpi-value-row">
+            <strong{' data-unavailable="true"' if kpi.value == content.COMMON.insufficient_data else ''}>{html.escape(kpi.value)}</strong>
+            {view_list}
+          </div>
           {warning_caption}
-          {view_list}
         </div>
         """
-    threshold = format_one_decimal(analytics.presentation.backlog_age_days)
+    threshold = f"{analytics.presentation.backlog_age_days:g}"
     backlog_label = f"Backlog · older than {threshold} days"
     cards["backlog"] = f'''
       <div class="kpi" data-kpi="backlog">
         <div class="kpi-heading"><span class="kpi-label">{html.escape(backlog_label)}</span>
           {_help_control(backlog_label, "Open cases older than the configured backlog threshold. Cases without a valid age are excluded.", help_id="kpi-help-backlog")}
-        </div><strong>{analytics.snapshot_metrics["backlog_count"]:,}</strong>
+        </div><div class="kpi-value-row"><strong>{analytics.snapshot_metrics["backlog_count"]:,}</strong></div>
       </div>'''
     primary = "".join(cards[key] for key in (
         "in_the_works", "backlog", "cases_closed_today", "notable_observations"))
     supporting = "".join(cards[key] for key in (
         "total_records", "total_cases_closed", "typical_wait_time", "typical_idle_time"))
-    return f'<div class="kpi-grid">{primary}{supporting}</div>'
+    return (f'<div class="kpi-grid">{primary}'
+            '<button type="button" id="toggle-supporting-metrics" class="guide-button" aria-controls="supporting-metrics" aria-expanded="true" hidden>More metrics</button>'
+            f'<div id="supporting-metrics" class="supporting-metrics">{supporting}</div></div>')
 
 
 def _overview_actions_html(analytics: AnalyticsBundle) -> str:
@@ -1569,21 +3008,25 @@ def _overview_actions_html(analytics: AnalyticsBundle) -> str:
     risk_action = "Open case list →" if risk_count else "No matching cases"
     return f"""
       <article class="chart-container overview-actions" aria-labelledby="overview-actions-title">
-        <div class="card-heading"><h2 id="overview-actions-title">Where to look next</h2></div>
-        <{risk_tag} class="overview-action overview-action-risk">
-          <strong class="action-count">{risk_count:,}</strong>
-          <span class="action-description">Backlog cases without activity for {idle_days}+ days
-            <span class="action-link">{risk_action}</span>
-          </span>
-          <span class="action-key" aria-hidden="true">Enter ↵</span>
-        </{risk_close}>
-        <a class="overview-action" href="#problem-rows-table">
-          <strong class="action-count">{len(analytics.exceptions):,}</strong>
-          <span class="action-description">Cases with timing or data-quality observations
-            <span class="action-link">Review all observations →</span>
-          </span>
-        </a>
-        <p class="action-note">Groups can overlap. Waiting does not imply inaction.</p>
+        <div class="card-heading">
+          <h2 id="overview-actions-title">Where to look next</h2>
+          <p class="action-note">Groups can overlap. Waiting does not imply inaction.</p>
+        </div>
+        <div class="overview-actions-grid">
+          <{risk_tag} class="overview-action overview-action-risk">
+            <strong class="action-count">{risk_count:,}</strong>
+            <span class="action-description">Backlog cases without activity for {idle_days}+ days
+              <span class="action-link">{risk_action}</span>
+            </span>
+            <span class="action-key" aria-hidden="true">Enter ↵</span>
+          </{risk_close}>
+          <a class="overview-action" href="#problem-rows-table">
+            <strong class="action-count">{len(analytics.exceptions):,}</strong>
+            <span class="action-description">Cases with timing or data-quality observations
+              <span class="action-link">Review all observations →</span>
+            </span>
+          </a>
+        </div>
       </article>
     """
 
@@ -1623,15 +3066,25 @@ def _chart_card(
     *,
     help_id: str,
     extra_class: str = "",
+    header_link: str = "",
+    header_controls: str = "",
+    count_pill: str = "",
+    lead_html: str = "",
+    show_completion_note: bool = False,
     context: content.PresentationContext = content.PresentationContext(),
 ) -> str:
     chart_copy = content.CHART_CONTENT[chart_key].formatted(context)
     note = ""
-    if chart_key in {"closed_by_month", "daily_closures", "recent_closures"}:
+    if show_completion_note:
         note = (
             '<p class="section-copy completion-date-note">'
             f"{html.escape(content.COMPLETION_DATE_NOTE)}</p>"
         )
+    pill_html = (
+        f'<span class="card-count-pill">{html.escape(count_pill)}</span>'
+        if count_pill
+        else ""
+    )
     classes = "chart-container"
     if extra_class:
         classes = f"{classes} {extra_class}"
@@ -1640,7 +3093,11 @@ def _chart_card(
         <div class="card-heading">
           <h2>{html.escape(chart_copy.title)}</h2>
           {_help_control(chart_copy.title, chart_copy.help_text, help_id=help_id)}
+          {pill_html}
+          {header_controls}
+          {header_link}
         </div>
+        {lead_html}
         {note}
         {div}
       </div>
@@ -1662,7 +3119,7 @@ def _age_idle_action_matrix_card(
     div: str,
     table: pd.DataFrame,
 ) -> str:
-    """Render action controls and an initially hidden ID-only drilldown."""
+    """Render action controls and an initially hidden case drilldown."""
 
     chart_copy = content.CHART_CONTENT["age_idle_action_matrix"].formatted(
         content.PresentationContext(
@@ -1674,10 +3131,17 @@ def _age_idle_action_matrix_card(
     total_open = int(table.attrs.get("total_open_count", len(table)))
     valid_count = int(len(table))
     excluded_count = max(0, total_open - valid_count)
-    coverage = f"{valid_count:,}/{total_open:,} open cases shown" + (
-        f" · {excluded_count:,} excluded for missing or invalid timing"
+    count_pill = (
+        _count_pill_text(valid_count, "open case", "open cases")
+        if excluded_count == 0
+        else f"{valid_count:,} of {total_open:,} open cases"
+    )
+    exclusion_html = (
+        '<p class="action-matrix-coverage">'
+        f"{excluded_count:,} open {'case' if excluded_count == 1 else 'cases'} "
+        "excluded for missing or invalid timing</p>"
         if excluded_count
-        else " · complete timing coverage"
+        else ""
     )
     counts = table["action_bucket"].value_counts().to_dict()
     bucket_labels = content.action_bucket_labels(
@@ -1686,14 +3150,21 @@ def _age_idle_action_matrix_card(
     buttons = []
     for bucket in bucket_labels:
         count = int(counts.get(bucket, 0))
+        share = f"{(count / valid_count if valid_count else 0):.1%}"
         disabled = " disabled" if count == 0 else ""
         buttons.append(f"""
             <button type="button" id="action-group-{html.escape(bucket)}" class="action-group-button action-group-{html.escape(bucket)}"
                     data-action-bucket="{html.escape(bucket)}"
                     aria-controls="age-idle-action-drilldown"
                     aria-pressed="false"{disabled}>
-              <span>{html.escape(bucket_labels[bucket])}</span>
-              <strong>{count:,}</strong>
+              <span class="action-group-heading">
+                <span class="action-group-dot" aria-hidden="true"></span>
+                <span class="action-group-label">{html.escape(bucket_labels[bucket])}</span>
+              </span>
+              <span class="action-group-values">
+                <strong class="action-group-count">{count:,}</strong>
+                <span class="action-group-share">{share}</span>
+              </span>
             </button>
             """)
 
@@ -1706,6 +3177,7 @@ def _age_idle_action_matrix_card(
     rows = [
         {
             "record_id": str(row["record_id"]),
+            "item_label": observation_value("item_label", row.get("item_label")),
             "step_name": str(row["step_name"]),
             "age_days": float(row["age_days"]),
             "idle_days": float(row["idle_days"]),
@@ -1718,13 +3190,14 @@ def _age_idle_action_matrix_card(
     ]
     matrix_data = _json_for_script(rows)
     return f"""
-      <div class="chart-container chart-container-wide action-matrix-card"
+      <div class="chart-container action-matrix-card"
            role="region" aria-label="{html.escape(chart_copy.title)}">
         <div class="card-heading">
           <h2>{html.escape(chart_copy.title)}</h2>
           {_help_control(chart_copy.title, chart_copy.help_text, help_id="age-idle-action-matrix-help")}
+          <span class="card-count-pill">{html.escape(count_pill)}</span>
         </div>
-        <p class="action-matrix-coverage">{html.escape(coverage)}</p>
+        {exclusion_html}
         <div class="action-matrix-controls" id="age-idle-action-controls"
              role="group" aria-label="Choose an action group to reveal cases by Package ID">
           {"".join(buttons)}
@@ -1734,14 +3207,14 @@ def _age_idle_action_matrix_card(
                  aria-labelledby="age-idle-action-drilldown-title" hidden>
           <div class="action-drilldown-heading">
             <div>
-              <h3 id="age-idle-action-drilldown-title">Selected Cases</h3>
+              <h3 id="age-idle-action-drilldown-title">Selected cases</h3>
               <p id="age-idle-action-drilldown-summary" aria-live="polite"></p>
             </div>
             <button type="button" class="action-drilldown-clear" id="age-idle-action-clear">
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="m6 6 12 12M6 18 18 6"/>
               </svg>
-              <span>Close List</span>
+              <span>Close</span>
             </button>
           </div>
           <div class="action-drilldown-scroll">
@@ -1749,6 +3222,7 @@ def _age_idle_action_matrix_card(
               <thead>
                 <tr>
                   <th>{html.escape(content.CHART_LABELS.package_id)}</th>
+                  <th>Item label</th>
                   <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
                   <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
                   <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
@@ -1813,6 +3287,7 @@ def _age_idle_action_matrix_card(
               selected.forEach((record) => {{
                 const row = document.createElement("tr");
                 appendCell(row, record.record_id);
+                appendCell(row, record.item_label);
                 appendCell(row, record.step_name);
                 appendCell(row, `${{record.age_label}} days`);
                 appendCell(row, `${{record.idle_label}} days`);
@@ -1853,7 +3328,7 @@ def _age_idle_action_matrix_card(
                   (record) => record.record_id === String(packageId)
                 );
                 if (selected) {{
-                  renderRows([selected], "Selected Case", selected.action_bucket);
+                  renderRows([selected], "Selected case", selected.action_bucket);
                 }}
               }});
             }}
@@ -1876,6 +3351,77 @@ def _age_idle_action_matrix_card(
     """
 
 
+def _evaluation_type_count_pill(summary: pd.DataFrame) -> str:
+    if summary.empty or "total_count" not in summary.columns:
+        return _count_pill_text(0, "case", "cases")
+    type_count = int(len(summary))
+    total_cases = int(
+        pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum()
+    )
+    type_label = "type" if type_count == 1 else "types"
+    case_label = "case" if total_cases == 1 else "cases"
+    return f"{type_count:,} {type_label} · {total_cases:,} {case_label}"
+
+
+def _evaluation_pct_cell(rate: object) -> str:
+    """Render a right-aligned completion percentage with a quiet 48x6 inline bar."""
+    if rate is None or pd.isna(rate):
+        return '<td class="numeric-cell"><span class="metric-empty">—</span></td>'
+    clamped = max(0.0, min(1.0, float(rate)))
+    pct_text = format_one_decimal(clamped * 100.0, suffix="%", missing="—")
+    fill_width = round(48.0 * clamped, 2)
+    bar_svg = (
+        '<svg class="eval-pct-bar" width="48" height="6" viewBox="0 0 48 6" aria-hidden="true" focusable="false">'
+        '<rect class="eval-pct-track" x="0" y="0" width="48" height="6" rx="3"/>'
+        f'<rect class="eval-pct-fill" x="0" y="0" width="{fill_width:.2f}" height="6" rx="3"/>'
+        "</svg>"
+    )
+    return (
+        '<td class="numeric-cell eval-pct-cell">'
+        f'<span class="eval-pct-wrap">{bar_svg}<span class="eval-pct-value">{html.escape(pct_text)}</span></span>'
+        "</td>"
+    )
+
+
+def _evaluation_timing_cell(
+    median_days: object,
+    valid_count: int | None,
+    total_count: int,
+) -> str:
+    """Format one timing cell with conditional coverage notes and zero-case dashes."""
+    if total_count <= 0:
+        return (
+            '<td class="metric-cell numeric-cell is-empty">'
+            '<span class="metric-empty" aria-label="No cases">—</span></td>'
+        )
+    if pd.notna(median_days):
+        formatted = format_one_decimal(
+            median_days,
+            suffix=" days",
+            missing=content.COMMON.insufficient_data,
+        )
+        coverage_html = (
+            f'<small class="metric-coverage">{int(valid_count):,}/{total_count:,} valid</small>'
+            if valid_count is not None and int(valid_count) < total_count
+            else ""
+        )
+        return (
+            '<td class="metric-cell numeric-cell">'
+            f'<span class="metric-value">{html.escape(formatted)}</span>'
+            f"{coverage_html}</td>"
+        )
+    if valid_count is None:
+        return (
+            '<td class="metric-cell numeric-cell is-empty">'
+            '<span class="metric-empty" aria-label="Unavailable">—</span></td>'
+        )
+    return (
+        '<td class="metric-cell numeric-cell is-unavailable">'
+        f'<span class="metric-value">{html.escape(content.COMMON.insufficient_data)}</span>'
+        f'<small class="metric-coverage">{int(valid_count):,}/{total_count:,} valid</small></td>'
+    )
+
+
 def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
     table_copy = content.EVALUATION_TYPE_TABLE
     required_columns = {
@@ -1895,109 +3441,853 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
             '<div class="empty-table">' f"{html.escape(table_copy.empty_message)}</div>"
         )
 
-    display_columns = [
-        "evaluation_type",
-        "total_count",
-        "in_progress_count",
-        "completed_count",
-        "completion_rate",
-        "backlog_summary",
-        "median_open_age_summary",
-        "median_completion_summary",
-    ]
+    column_specs = (
+        ("evaluation_type", "type", "text", "eval-col-type"),
+        ("total_count", "total", "number", "numeric-col"),
+        ("in_progress_count", "open", "number", "numeric-col"),
+        ("completed_count", "completed", "number", "numeric-col"),
+        ("completion_rate", "rate", "number", "numeric-col"),
+        ("backlog_summary", "backlog", "number", "numeric-col"),
+        ("median_open_age_summary", "open-age", "number", "numeric-col"),
+        ("median_completion_summary", "completion", "number", "numeric-col"),
+    )
+    sort_icon = (
+        '<svg class="table-sort-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+        '<path class="sort-up" d="M5 6.5 8 3.5 11 6.5"/>'
+        '<path class="sort-down" d="M5 9.5 8 12.5 11 9.5"/>'
+        "</svg>"
+    )
     headers = "".join(
-        ('<th scope="col">' f"{html.escape(table_copy.header_labels[column])}</th>")
-        for column in display_columns
+        (
+            f'<th scope="col" class="{col_class}" '
+            f'aria-sort="{"descending" if column == "total_count" else "none"}">'
+            f'<button type="button" class="table-sort-button" '
+            f'data-sort-key="{sort_key}" data-sort-type="{sort_type}">'
+            f"<span>{html.escape(table_copy.header_labels[column])}</span>"
+            f"{sort_icon}</button></th>"
+        )
+        for column, sort_key, sort_type, col_class in column_specs
+    )
+    chevron_svg = (
+        '<svg class="eval-type-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+        '<path d="m6 3.5 4.5 4.5L6 12.5"/>'
+        "</svg>"
     )
     rows: list[str] = []
     for _, row in summary.iterrows():
+        eval_type = str(row["evaluation_type"])
         total_count = int(row["total_count"])
         in_progress_count = int(row["in_progress_count"])
         completed_count = int(row["completed_count"])
         backlog_count = int(row["backlog_count"])
-        completion_rate = format_one_decimal(
-            (
-                float(row["completion_rate"]) * 100
-                if pd.notna(row["completion_rate"])
-                else None
-            ),
-            suffix="%",
-            missing="—",
+        backlog_class = (
+            "numeric-cell backlog-cell is-backlog"
+            if backlog_count > 0
+            else "numeric-cell backlog-cell is-zero"
         )
-        median_open_age = format_one_decimal(
-            row["median_open_age_days"],
-            suffix=" days",
-            missing="—",
+        if in_progress_count > 0:
+            name_inner = (
+                f'<button type="button" class="eval-type-trigger" '
+                f'data-eval-type="{html.escape(eval_type, quote=True)}" '
+                'aria-controls="evaluation-type-drilldown" aria-expanded="false">'
+                f'<span class="eval-type-label">{html.escape(eval_type)}</span>'
+                f"{chevron_svg}</button>"
+            )
+            clickable_attr = ' data-clickable="true"'
+        else:
+            name_inner = f'<span class="eval-type-static">{html.escape(eval_type)}</span>'
+            clickable_attr = ""
+
+        sort_rate = (
+            f"{float(row['completion_rate']):.6f}"
+            if pd.notna(row["completion_rate"])
+            else ""
         )
-        median_completion = format_one_decimal(
-            row["median_completion_days"],
-            suffix=" days",
-            missing="—",
+        sort_open_age = (
+            f"{float(row['median_open_age_days']):.6f}"
+            if pd.notna(row["median_open_age_days"]) and in_progress_count > 0
+            else ""
+        )
+        sort_completion = (
+            f"{float(row['median_completion_days']):.6f}"
+            if pd.notna(row["median_completion_days"]) and completed_count > 0
+            else ""
+        )
+        row_attrs = (
+            f'data-eval-type="{html.escape(eval_type, quote=True)}"'
+            f'{clickable_attr}'
+            f' data-sort-type="{html.escape(eval_type.casefold(), quote=True)}"'
+            f' data-sort-total="{total_count}"'
+            f' data-sort-open="{in_progress_count}"'
+            f' data-sort-completed="{completed_count}"'
+            f' data-sort-rate="{sort_rate}"'
+            f' data-sort-backlog="{backlog_count}"'
+            f' data-sort-open-age="{sort_open_age}"'
+            f' data-sort-completion="{sort_completion}"'
         )
         cells = [
-            (
-                '<th scope="row" class="evaluation-type-name">'
-                f"{html.escape(str(row['evaluation_type']))}</th>"
-            ),
+            f'<th scope="row" class="evaluation-type-name">{name_inner}</th>',
             f'<td class="numeric-cell">{total_count:,}</td>',
             f'<td class="numeric-cell">{in_progress_count:,}</td>',
             f'<td class="numeric-cell">{completed_count:,}</td>',
-            f'<td class="numeric-cell">{completion_rate}</td>',
-            f'<td class="numeric-cell">{backlog_count:,}</td>',
-            ('<td class="metric-cell">' f"<strong>{median_open_age}</strong></td>"),
-            ('<td class="metric-cell">' f"<strong>{median_completion}</strong></td>"),
+            _evaluation_pct_cell(row["completion_rate"]),
+            f'<td class="{backlog_class}">{backlog_count:,}</td>',
+            _evaluation_timing_cell(
+                row["median_open_age_days"],
+                int(row["open_age_valid_count"]),
+                in_progress_count,
+            ),
+            _evaluation_timing_cell(
+                row["median_completion_days"],
+                int(row["completion_valid_count"]),
+                completed_count,
+            ),
         ]
-        rows.append(f"<tr>{''.join(cells)}</tr>")
+        rows.append(f"<tr {row_attrs}>{''.join(cells)}</tr>")
+
+    footer_html = ""
+    if len(summary) > 1:
+        overall_total = int(
+            pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum()
+        )
+        overall_open = int(
+            pd.to_numeric(summary["in_progress_count"], errors="coerce").fillna(0).sum()
+        )
+        overall_completed = int(
+            pd.to_numeric(summary["completed_count"], errors="coerce").fillna(0).sum()
+        )
+        overall_backlog = int(
+            pd.to_numeric(summary["backlog_count"], errors="coerce").fillna(0).sum()
+        )
+        overall_rate = (overall_completed / overall_total) if overall_total else None
+        overall_backlog_class = (
+            "numeric-cell backlog-cell is-backlog"
+            if overall_backlog > 0
+            else "numeric-cell backlog-cell is-zero"
+        )
+        overall_open_valid = summary.attrs.get("overall_open_age_valid_count")
+        overall_open_median = summary.attrs.get("overall_median_open_age_days")
+        overall_comp_valid = summary.attrs.get("overall_completion_valid_count")
+        overall_comp_median = summary.attrs.get("overall_median_completion_days")
+        footer_cells = [
+            '<th scope="row" class="evaluation-type-name">All types</th>',
+            f'<td class="numeric-cell">{overall_total:,}</td>',
+            f'<td class="numeric-cell">{overall_open:,}</td>',
+            f'<td class="numeric-cell">{overall_completed:,}</td>',
+            _evaluation_pct_cell(overall_rate),
+            f'<td class="{overall_backlog_class}">{overall_backlog:,}</td>',
+            _evaluation_timing_cell(
+                overall_open_median,
+                overall_open_valid,
+                overall_open,
+            ),
+            _evaluation_timing_cell(
+                overall_comp_median,
+                overall_comp_valid,
+                overall_completed,
+            ),
+        ]
+        footer_html = f"<tfoot><tr>{''.join(footer_cells)}</tr></tfoot>"
+
     return (
         '<table class="data-table evaluation-type-table">'
         f"<thead><tr>{headers}</tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody></table>"
+        f"<tbody>{''.join(rows)}</tbody>{footer_html}</table>"
     )
+
+
+def _evaluation_type_card(analytics: AnalyticsBundle) -> str:
+    """Render the Evaluation progress card with sorting and open-case drilldown."""
+    table_copy = content.EVALUATION_TYPE_TABLE
+    summary = analytics.chart_tables["evaluation_type_summary"]
+    count_pill = _evaluation_type_count_pill(summary)
+    backlog_days = f"{analytics.presentation.backlog_age_days:g}"
+    table_markup = _evaluation_type_summary_html(summary)
+
+    if summary.empty:
+        return f"""
+      <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(table_copy.title)}">
+        <div class="table-card-header">
+          <div class="card-heading">
+            <h2>{html.escape(table_copy.title)}</h2>
+            {_help_control(table_copy.title, analytics.presentation.format(table_copy.help_text), help_id="evaluation-type-summary-table-help")}
+            <span class="card-count-pill">{html.escape(count_pill)}</span>
+          </div>
+        </div>
+        <div class="table-scroll">{table_markup}</div>
+      </div>
+    """
+
+    open_cases = analytics.in_the_works
+    backlog_index = set(analytics.backlog.index) if not analytics.backlog.empty else set()
+    drilldown_rows: list[dict[str, object]] = []
+    if not open_cases.empty:
+        last_activity_labels = (
+            dashboard_time_series(open_cases["last_activity_at"])
+            .dt.strftime("%Y-%m-%d %I:%M %p %Z")
+            .fillna("")
+            .tolist()
+            if "last_activity_at" in open_cases.columns
+            else [""] * len(open_cases)
+        )
+        for (idx, row), last_activity_label in zip(open_cases.iterrows(), last_activity_labels):
+            age_val = pd.to_numeric(row.get("age_days"), errors="coerce")
+            idle_val = pd.to_numeric(row.get("idle_days"), errors="coerce")
+            record_id = row.get("record_id")
+            record_text = (
+                content.COMMON.missing_value
+                if record_id is None or pd.isna(record_id) or not str(record_id).strip()
+                else str(record_id).strip()
+            )
+            drilldown_rows.append(
+                {
+                    "evaluation_type": _evaluation_type(row.get("item_label")),
+                    "record_id": record_text,
+                    "item_label": observation_value("item_label", row.get("item_label")),
+                    "step_name": observation_value("step_name", row.get("step_name")),
+                    "age_days": None if pd.isna(age_val) else float(age_val),
+                    "idle_days": None if pd.isna(idle_val) else float(idle_val),
+                    "age_label": format_one_decimal(age_val, suffix=" days", missing="—"),
+                    "idle_label": format_one_decimal(idle_val, suffix=" days", missing="—"),
+                    "last_activity_at": last_activity_label,
+                    "is_backlog": idx in backlog_index,
+                }
+            )
+    drilldown_json = _json_for_script(drilldown_rows)
+    return f"""
+      <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(table_copy.title)}">
+        <div class="table-card-header">
+          <div class="card-heading">
+            <h2>{html.escape(table_copy.title)}</h2>
+            {_help_control(table_copy.title, analytics.presentation.format(table_copy.help_text), help_id="evaluation-type-summary-table-help")}
+            <span class="card-count-pill">{html.escape(count_pill)}</span>
+          </div>
+        </div>
+        <p class="eval-table-hint">Click any column to sort or select an evaluation type to inspect open cases</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Evaluation progress table">
+          {table_markup}
+        </div>
+        <section class="action-matrix-drilldown eval-type-drilldown" id="evaluation-type-drilldown"
+                 aria-labelledby="evaluation-type-drilldown-title" hidden>
+          <div class="action-drilldown-heading">
+            <div>
+              <h3 id="evaluation-type-drilldown-title">Selected evaluation type</h3>
+              <p id="evaluation-type-drilldown-summary" aria-live="polite"></p>
+            </div>
+            <div class="eval-drilldown-actions">
+              <div class="eval-drilldown-filters" role="group" aria-label="Filter open cases">
+                <button type="button" class="eval-filter-button" data-eval-filter="all" aria-pressed="true">All open</button>
+                <button type="button" class="eval-filter-button" data-eval-filter="backlog" aria-pressed="false">Backlog (&gt;{html.escape(backlog_days)} days)</button>
+              </div>
+              <button type="button" class="action-drilldown-clear" id="evaluation-type-drilldown-clear">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="m6 6 12 12M6 18 18 6"/>
+                </svg>
+                <span>Close</span>
+              </button>
+            </div>
+          </div>
+          <div class="action-drilldown-scroll">
+            <table class="data-table action-drilldown-table">
+              <thead>
+                <tr>
+                  <th>{html.escape(content.CHART_LABELS.package_id)}</th>
+                  <th>Item label</th>
+                  <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
+                  <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
+                  <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
+                  <th>{html.escape(content.CHART_LABELS.last_activity)}</th>
+                </tr>
+              </thead>
+              <tbody id="evaluation-type-drilldown-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <script type="application/json" id="evaluation-type-drilldown-data">{drilldown_json}</script>
+        <script>
+          (() => {{
+            const card = document.getElementById("evaluation-type-summary-table");
+            if (!card) return;
+            const table = card.querySelector(".evaluation-type-table");
+            const tbody = table && table.querySelector("tbody");
+            const sortButtons = Array.from(card.querySelectorAll(".table-sort-button"));
+            const source = document.getElementById("evaluation-type-drilldown-data");
+            const drilldown = document.getElementById("evaluation-type-drilldown");
+            const title = document.getElementById("evaluation-type-drilldown-title");
+            const summary = document.getElementById("evaluation-type-drilldown-summary");
+            const rowsBody = document.getElementById("evaluation-type-drilldown-rows");
+            const clearButton = document.getElementById("evaluation-type-drilldown-clear");
+            const filterButtons = Array.from(card.querySelectorAll("[data-eval-filter]"));
+            const openCases = source ? JSON.parse(source.textContent) : [];
+            const backlogDays = {_json_for_script(backlog_days)};
+            let selectedType = null;
+            let activeFilter = "all";
+
+            const scrollBehavior = () =>
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                ? "auto"
+                : "smooth";
+
+            const scrollToElement = (element, afterScroll) => {{
+              window.requestAnimationFrame(() => {{
+                element.scrollIntoView({{
+                  behavior: scrollBehavior(),
+                  block: "nearest",
+                }});
+                if (afterScroll) afterScroll();
+              }});
+            }};
+
+            const attrName = (key) => "data-sort-" + key;
+
+            const sortTable = (key, type, direction) => {{
+              if (!tbody) return;
+              const rows = Array.from(tbody.querySelectorAll("tr"));
+              rows.sort((left, right) => {{
+                const rawLeft = left.getAttribute(attrName(key)) || "";
+                const rawRight = right.getAttribute(attrName(key)) || "";
+                if (type === "number") {{
+                  const leftMissing = rawLeft === "";
+                  const rightMissing = rawRight === "";
+                  if (leftMissing && rightMissing) {{
+                    return (left.getAttribute("data-sort-type") || "").localeCompare(
+                      right.getAttribute("data-sort-type") || ""
+                    );
+                  }}
+                  if (leftMissing) return 1;
+                  if (rightMissing) return -1;
+                  const diff = Number(rawLeft) - Number(rawRight);
+                  if (diff !== 0) return direction === "ascending" ? diff : -diff;
+                }} else {{
+                  const diff = rawLeft.localeCompare(rawRight);
+                  if (diff !== 0) return direction === "ascending" ? diff : -diff;
+                }}
+                return (left.getAttribute("data-sort-type") || "").localeCompare(
+                  right.getAttribute("data-sort-type") || ""
+                );
+              }});
+              rows.forEach((row) => tbody.appendChild(row));
+              sortButtons.forEach((button) => {{
+                const header = button.closest("th");
+                if (!header) return;
+                header.setAttribute(
+                  "aria-sort",
+                  button.dataset.sortKey === key ? direction : "none"
+                );
+              }});
+            }};
+
+            sortButtons.forEach((button) => {{
+              button.addEventListener("click", () => {{
+                const header = button.closest("th");
+                const current = header ? header.getAttribute("aria-sort") : "none";
+                const key = button.dataset.sortKey;
+                const type = button.dataset.sortType;
+                let next;
+                if (current === "none") {{
+                  next = type === "text" ? "ascending" : "descending";
+                }} else {{
+                  next = current === "descending" ? "ascending" : "descending";
+                }}
+                sortTable(key, type, next);
+              }});
+            }});
+
+            const sortCases = (values) => values.slice().sort((left, right) => {{
+              const leftAge = left.age_days === null ? -Infinity : left.age_days;
+              const rightAge = right.age_days === null ? -Infinity : right.age_days;
+              if (rightAge !== leftAge) return rightAge - leftAge;
+              const leftIdle = left.idle_days === null ? -Infinity : left.idle_days;
+              const rightIdle = right.idle_days === null ? -Infinity : right.idle_days;
+              if (rightIdle !== leftIdle) return rightIdle - leftIdle;
+              return left.record_id.localeCompare(right.record_id);
+            }});
+
+            const appendCell = (row, value) => {{
+              const cell = document.createElement("td");
+              cell.textContent = value;
+              row.appendChild(cell);
+            }};
+
+            const syncRowSelection = (activeType) => {{
+              if (!tbody) return;
+              tbody.querySelectorAll("tr").forEach((row) => {{
+                const isSelected = activeType !== null && row.dataset.evalType === activeType;
+                row.classList.toggle("is-selected", isSelected);
+                const trigger = row.querySelector(".eval-type-trigger");
+                if (trigger) trigger.setAttribute("aria-expanded", String(isSelected));
+              }});
+            }};
+
+            const renderDrilldown = (evalType, filter, shouldScroll) => {{
+              const allTypeCases = openCases.filter((item) => item.evaluation_type === evalType);
+              const backlogCases = allTypeCases.filter((item) => item.is_backlog);
+              const chosenFilter = filter === "backlog" && backlogCases.length > 0 ? "backlog" : "all";
+              const visible = sortCases(chosenFilter === "backlog" ? backlogCases : allTypeCases);
+              selectedType = evalType;
+              activeFilter = chosenFilter;
+
+              rowsBody.replaceChildren();
+              visible.forEach((record) => {{
+                const row = document.createElement("tr");
+                appendCell(row, record.record_id);
+                appendCell(row, record.item_label);
+                appendCell(row, record.step_name);
+                appendCell(row, record.age_label);
+                appendCell(row, record.idle_label);
+                appendCell(row, record.last_activity_at);
+                rowsBody.appendChild(row);
+              }});
+
+              filterButtons.forEach((button) => {{
+                const mode = button.dataset.evalFilter;
+                if (mode === "all") {{
+                  button.textContent = `All open (${{allTypeCases.length.toLocaleString()}})`;
+                  button.disabled = allTypeCases.length === 0;
+                }} else {{
+                  button.textContent = `Backlog (>${{backlogDays}} days) (${{backlogCases.length.toLocaleString()}})`;
+                  button.disabled = backlogCases.length === 0;
+                }}
+                button.setAttribute("aria-pressed", String(mode === chosenFilter));
+              }});
+
+              title.textContent = evalType;
+              summary.textContent =
+                chosenFilter === "backlog"
+                  ? `Showing ${{visible.length.toLocaleString()}} backlog case${{visible.length === 1 ? "" : "s"}} of ${{allTypeCases.length.toLocaleString()}} open`
+                  : `${{visible.length.toLocaleString()}} open case${{visible.length === 1 ? "" : "s"}} · ${{backlogCases.length.toLocaleString()}} in backlog`;
+              drilldown.hidden = false;
+              syncRowSelection(evalType);
+              if (shouldScroll) scrollToElement(drilldown);
+            }};
+
+            const closeDrilldown = (restoreFocus) => {{
+              const prevType = selectedType;
+              selectedType = null;
+              drilldown.hidden = true;
+              rowsBody.replaceChildren();
+              syncRowSelection(null);
+              if (restoreFocus && prevType && tbody) {{
+                const trigger = Array.from(tbody.querySelectorAll(".eval-type-trigger")).find(
+                  (button) => button.dataset.evalType === prevType
+                );
+                if (trigger) trigger.focus({{ preventScroll: true }});
+              }}
+            }};
+
+            if (tbody) {{
+              tbody.addEventListener("click", (event) => {{
+                const trigger = event.target.closest(".eval-type-trigger");
+                if (trigger) {{
+                  const type = trigger.dataset.evalType;
+                  if (selectedType === type) closeDrilldown(false);
+                  else renderDrilldown(type, "all", true);
+                  return;
+                }}
+                if (window.getSelection && String(window.getSelection()).trim()) return;
+                const row = event.target.closest('tr[data-clickable="true"]');
+                if (!row) return;
+                const type = row.dataset.evalType;
+                if (selectedType === type) closeDrilldown(false);
+                else renderDrilldown(type, "all", true);
+              }});
+            }}
+
+            filterButtons.forEach((button) => {{
+              button.addEventListener("click", () => {{
+                if (!selectedType || button.disabled) return;
+                renderDrilldown(selectedType, button.dataset.evalFilter, false);
+              }});
+            }});
+
+            if (clearButton) {{
+              clearButton.addEventListener("click", () => closeDrilldown(true));
+            }}
+          }})();
+        </script>
+      </div>
+    """
+
+
+def _staff_volume_count_pill(table: pd.DataFrame) -> str:
+    if table.empty or not {"owner", "count"}.issubset(table.columns):
+        return _count_pill_text(0, "case", "cases")
+    staff_count = int(len(table))
+    total_cases = int(pd.to_numeric(table["count"], errors="coerce").fillna(0).sum())
+    staff_label = "submitter" if staff_count == 1 else "submitters"
+    case_label = "case" if total_cases == 1 else "cases"
+    return f"{staff_count:,} {staff_label} · {total_cases:,} {case_label}"
+
+
+def _staff_volume_card(
+    div: str,
+    analytics: AnalyticsBundle,
+    df: pd.DataFrame,
+) -> str:
+    """Render the stacked Submission volume by staff card with inline open-case drilldown."""
+    chart_copy = content.CHART_CONTENT["submitted_by_workload"].formatted(
+        analytics.presentation
+    )
+    workload = analytics.chart_tables["submitted_by_workload"]
+    open_table = analytics.chart_tables["owner_workload"]
+    count_pill = _staff_volume_count_pill(workload)
+    backlog_days = f"{analytics.presentation.backlog_age_days:g}"
+
+    staff_order = _ordered_submitters(workload)
+    canonical_owners = {owner.casefold(): owner for owner in staff_order}
+    total_cases = (
+        int(pd.to_numeric(workload["count"], errors="coerce").fillna(0).sum())
+        if not workload.empty and "count" in workload.columns
+        else 0
+    )
+    open_map = (
+        dict(
+            zip(
+                open_table["owner"].astype(str),
+                pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
+            )
+        )
+        if not open_table.empty and {"owner", "count"}.issubset(open_table.columns)
+        else {}
+    )
+    open_total = sum(int(open_map.get(owner, 0)) for owner in staff_order)
+    completed_total = max(0, total_cases - open_total)
+
+    inspect_options = "".join(
+        f'<option value="{html.escape(owner, quote=True)}">'
+        f"{html.escape(owner)} ({int(open_map[owner]):,} open)</option>"
+        for owner in staff_order
+        if int(open_map.get(owner, 0)) > 0
+    )
+    inspect_html = (
+        '<div class="staff-inspect-control">'
+        '<select class="staff-inspect-select" id="staff-volume-inspect" '
+        'aria-label="Inspect open cases by submitter">'
+        '<option value="">Inspect open cases…</option>'
+        f"{inspect_options}</select></div>"
+        if inspect_options
+        else ""
+    )
+    legend_html = (
+        '<ul class="staff-legend" aria-label="Case status series">'
+        '<li><span class="staff-swatch" data-staff-series="open" aria-hidden="true"></span>Open</li>'
+        '<li><span class="staff-swatch" data-staff-series="completed" aria-hidden="true"></span>Completed</li>'
+        "</ul>"
+    )
+    meta_html = (
+        '<div class="staff-volume-meta">'
+        '<div class="staff-volume-summary-group">'
+        f'<p class="trend-summary">{open_total:,} open · {completed_total:,} completed</p>'
+        f"{legend_html}</div>"
+        f"{inspect_html}</div>"
+        if total_cases > 0
+        else ""
+    )
+
+    open_cases = analytics.in_the_works
+    backlog_index = set(analytics.backlog.index) if not analytics.backlog.empty else set()
+    drilldown_rows: list[dict[str, object]] = []
+    if not open_cases.empty:
+        if not df.empty and open_cases.index.isin(df.index).all():
+            normalized_owners = _submitter_names(df).loc[open_cases.index]
+        else:
+            normalized_owners = _submitter_names(open_cases)
+        last_activity_labels = (
+            dashboard_time_series(open_cases["last_activity_at"])
+            .dt.strftime("%Y-%m-%d %I:%M %p %Z")
+            .fillna("")
+            .tolist()
+            if "last_activity_at" in open_cases.columns
+            else [""] * len(open_cases)
+        )
+        for (idx, row), owner_name, last_activity_label in zip(
+            open_cases.iterrows(), normalized_owners.tolist(), last_activity_labels
+        ):
+            canonical_owner = canonical_owners.get(
+                str(owner_name).casefold(), str(owner_name)
+            )
+            age_val = pd.to_numeric(row.get("age_days"), errors="coerce")
+            idle_val = pd.to_numeric(row.get("idle_days"), errors="coerce")
+            record_id = row.get("record_id")
+            record_text = (
+                content.COMMON.missing_value
+                if record_id is None or pd.isna(record_id) or not str(record_id).strip()
+                else str(record_id).strip()
+            )
+            drilldown_rows.append(
+                {
+                    "owner": canonical_owner,
+                    "record_id": record_text,
+                    "item_label": observation_value("item_label", row.get("item_label")),
+                    "step_name": observation_value("step_name", row.get("step_name")),
+                    "age_days": None if pd.isna(age_val) else float(age_val),
+                    "idle_days": None if pd.isna(idle_val) else float(idle_val),
+                    "age_label": format_one_decimal(age_val, suffix=" days", missing="—"),
+                    "idle_label": format_one_decimal(idle_val, suffix=" days", missing="—"),
+                    "last_activity_at": last_activity_label,
+                    "is_backlog": idx in backlog_index,
+                }
+            )
+    drilldown_json = _json_for_script(drilldown_rows)
+
+    return f"""
+      <div class="chart-container staff-volume-card" id="staff-volume-card"
+           role="region" aria-label="{html.escape(chart_copy.title)}">
+        <div class="card-heading">
+          <h2>{html.escape(chart_copy.title)}</h2>
+          {_help_control(chart_copy.title, chart_copy.help_text, help_id="submitted-by-workload-help")}
+          <span class="card-count-pill">{html.escape(count_pill)}</span>
+        </div>
+        {meta_html}
+        <p class="staff-inspect-status" id="staff-volume-status" role="status" aria-live="polite"></p>
+        {div}
+        <section class="action-matrix-drilldown staff-volume-drilldown" id="staff-volume-drilldown"
+                 aria-labelledby="staff-volume-drilldown-title" hidden>
+          <div class="action-drilldown-heading">
+            <div>
+              <h3 id="staff-volume-drilldown-title">Selected submitter</h3>
+              <p id="staff-volume-drilldown-summary" aria-live="polite"></p>
+            </div>
+            <div class="eval-drilldown-actions">
+              <div class="eval-drilldown-filters" role="group" aria-label="Filter open cases">
+                <button type="button" class="eval-filter-button" data-staff-filter="all" aria-pressed="true">All open</button>
+                <button type="button" class="eval-filter-button" data-staff-filter="backlog" aria-pressed="false">Backlog (&gt;{html.escape(backlog_days)} days)</button>
+              </div>
+              <button type="button" class="action-drilldown-clear" id="staff-volume-drilldown-clear">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="m6 6 12 12M6 18 18 6"/>
+                </svg>
+                <span>Close</span>
+              </button>
+            </div>
+          </div>
+          <div class="action-drilldown-scroll">
+            <table class="data-table action-drilldown-table">
+              <thead>
+                <tr>
+                  <th>{html.escape(content.CHART_LABELS.package_id)}</th>
+                  <th>Item label</th>
+                  <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
+                  <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
+                  <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
+                  <th>{html.escape(content.CHART_LABELS.last_activity)}</th>
+                </tr>
+              </thead>
+              <tbody id="staff-volume-drilldown-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <script type="application/json" id="staff-volume-drilldown-data">{drilldown_json}</script>
+        <script>
+          (() => {{
+            const card = document.getElementById("staff-volume-card");
+            if (!card) return;
+            const plot = document.getElementById("plot-submitted-by-workload");
+            const select = document.getElementById("staff-volume-inspect");
+            const status = document.getElementById("staff-volume-status");
+            const source = document.getElementById("staff-volume-drilldown-data");
+            const drilldown = document.getElementById("staff-volume-drilldown");
+            const title = document.getElementById("staff-volume-drilldown-title");
+            const summary = document.getElementById("staff-volume-drilldown-summary");
+            const rowsBody = document.getElementById("staff-volume-drilldown-rows");
+            const clearButton = document.getElementById("staff-volume-drilldown-clear");
+            const filterButtons = Array.from(card.querySelectorAll("[data-staff-filter]"));
+            const openCases = source ? JSON.parse(source.textContent) : [];
+            const backlogDays = {_json_for_script(backlog_days)};
+            let selectedOwner = null;
+
+            const scrollBehavior = () =>
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                ? "auto"
+                : "smooth";
+
+            const scrollToElement = (element, afterScroll) => {{
+              window.requestAnimationFrame(() => {{
+                element.scrollIntoView({{
+                  behavior: scrollBehavior(),
+                  block: "nearest",
+                }});
+                if (afterScroll) afterScroll();
+              }});
+            }};
+
+            const sortCases = (values) => values.slice().sort((left, right) => {{
+              const leftAge = left.age_days === null ? -Infinity : left.age_days;
+              const rightAge = right.age_days === null ? -Infinity : right.age_days;
+              if (rightAge !== leftAge) return rightAge - leftAge;
+              const leftIdle = left.idle_days === null ? -Infinity : left.idle_days;
+              const rightIdle = right.idle_days === null ? -Infinity : right.idle_days;
+              if (rightIdle !== leftIdle) return rightIdle - leftIdle;
+              return left.record_id.localeCompare(right.record_id);
+            }});
+
+            const appendCell = (row, value) => {{
+              const cell = document.createElement("td");
+              cell.textContent = value;
+              row.appendChild(cell);
+            }};
+
+            const closeDrilldown = (restoreFocus) => {{
+              selectedOwner = null;
+              drilldown.hidden = true;
+              rowsBody.replaceChildren();
+              if (select) select.value = "";
+              if (status) status.textContent = "";
+              if (restoreFocus && select) select.focus({{ preventScroll: true }});
+            }};
+
+            const renderDrilldown = (owner, filter, shouldScroll) => {{
+              const allOwnerCases = openCases.filter((item) => item.owner === owner);
+              if (!allOwnerCases.length) {{
+                selectedOwner = null;
+                drilldown.hidden = true;
+                rowsBody.replaceChildren();
+                if (select) select.value = "";
+                if (status) status.textContent = `All cases for ${{owner}} are completed`;
+                return;
+              }}
+              if (status) status.textContent = "";
+              const backlogCases = allOwnerCases.filter((item) => item.is_backlog);
+              const chosenFilter = filter === "backlog" && backlogCases.length > 0 ? "backlog" : "all";
+              const visible = sortCases(chosenFilter === "backlog" ? backlogCases : allOwnerCases);
+              selectedOwner = owner;
+              if (select) select.value = owner;
+
+              rowsBody.replaceChildren();
+              visible.forEach((record) => {{
+                const row = document.createElement("tr");
+                appendCell(row, record.record_id);
+                appendCell(row, record.item_label);
+                appendCell(row, record.step_name);
+                appendCell(row, record.age_label);
+                appendCell(row, record.idle_label);
+                appendCell(row, record.last_activity_at);
+                rowsBody.appendChild(row);
+              }});
+
+              filterButtons.forEach((button) => {{
+                const mode = button.dataset.staffFilter;
+                if (mode === "all") {{
+                  button.textContent = `All open (${{allOwnerCases.length.toLocaleString()}})`;
+                  button.disabled = allOwnerCases.length === 0;
+                }} else {{
+                  button.textContent = `Backlog (>${{backlogDays}} days) (${{backlogCases.length.toLocaleString()}})`;
+                  button.disabled = backlogCases.length === 0;
+                }}
+                button.setAttribute("aria-pressed", String(mode === chosenFilter));
+              }});
+
+              title.textContent = owner;
+              summary.textContent =
+                chosenFilter === "backlog"
+                  ? `Showing ${{visible.length.toLocaleString()}} backlog case${{visible.length === 1 ? "" : "s"}} of ${{allOwnerCases.length.toLocaleString()}} open`
+                  : `${{visible.length.toLocaleString()}} open case${{visible.length === 1 ? "" : "s"}} · ${{backlogCases.length.toLocaleString()}} in backlog`;
+              drilldown.hidden = false;
+              if (shouldScroll) scrollToElement(drilldown);
+            }};
+
+            if (select) {{
+              select.addEventListener("change", () => {{
+                if (!select.value) closeDrilldown(false);
+                else renderDrilldown(select.value, "all", true);
+              }});
+            }}
+
+            if (plot && typeof plot.on === "function") {{
+              plot.on("plotly_click", (event) => {{
+                const point = event.points && event.points[0];
+                const owner = point && point.customdata && point.customdata[0];
+                if (!owner) return;
+                if (selectedOwner === String(owner)) closeDrilldown(false);
+                else renderDrilldown(String(owner), "all", true);
+              }});
+            }}
+
+            filterButtons.forEach((button) => {{
+              button.addEventListener("click", () => {{
+                if (!selectedOwner || button.disabled) return;
+                renderDrilldown(selectedOwner, button.dataset.staffFilter, false);
+              }});
+            }});
+
+            if (clearButton) {{
+              clearButton.addEventListener("click", () => closeDrilldown(true));
+            }}
+          }})();
+        </script>
+      </div>
+    """
+
+
+_OBSERVATION_SORT_SPECS: dict[str, tuple[str, str, str]] = {
+    "record_id": ("record-id", "text", ""),
+    "item_label": ("item-label", "text", ""),
+    "age_days": ("age-days", "number", "numeric-col"),
+    "idle_days": ("idle-days", "number", "numeric-col"),
+    "step_name": ("step-name", "text", ""),
+    "status": ("status", "text", ""),
+    "owner": ("owner", "text", ""),
+    "submitted_at": ("submitted-at", "number", ""),
+    "last_activity_at": ("last-activity-at", "number", ""),
+}
 
 
 def _observation_cell(column: str, value: object) -> str:
+    if column == "owner":
+        return html.escape(observation_value(column, value))
     if pd.isna(value) or str(value) == "":
         return ""
-    label = html.escape(str(value))
+    if column == "exception_reasons":
+        parts = [part.strip() for part in str(value).split("; ") if part.strip()]
+        if not parts:
+            return ""
+        tags = "".join(
+            f'<span class="observation-reason-tag" data-reason-kind="{observation_reason_kind(part)}">'
+            f"{html.escape(format_reason_label(part))}</span>"
+            for part in parts
+        )
+        return f'<div class="observation-reason-list">{tags}</div>'
+    label = html.escape(observation_value(column, value))
     if column == "step_name":
+        role = _workflow_step_role(value)
         return (
-            f'<span class="observation-chip workflow-chip"><span>{label}</span></span>'
+            f'<span class="observation-step">'
+            f'<span class="role-dot" data-role="{role}" aria-hidden="true"></span>'
+            f"<span>{label}</span></span>"
         )
     if column != "status":
         return label
-    status = {
-        "inprogress": (
-            "progress",
-            '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-        ),
-        "needsreview": (
-            "review",
-            '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>',
-        ),
-        "completed": (
-            "completed",
-            '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
-        ),
-    }.get("".join(str(value).casefold().split()))
-    kind, drawing = status if status else ("unknown", "")
-    icon = (
-        f'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">{drawing}</svg>'
-        if drawing
-        else ""
+    kind = {
+        "inprogress": "progress",
+        "needsreview": "review",
+        "completed": "completed",
+    }.get("".join(str(value).casefold().split()), "unknown")
+    return (
+        f'<span class="observation-status status-{kind}">'
+        f'<span class="observation-status-dot" aria-hidden="true"></span>'
+        f"<span>{label}</span></span>"
     )
-    return f'<span class="observation-chip status-{kind}">{icon}<span>{label}</span></span>'
 
 
-def _table_html(exceptions: pd.DataFrame) -> str:
+def _table_html(
+    exceptions: pd.DataFrame,
+    *,
+    context: content.PresentationContext | None = None,
+) -> str:
+    presentation = (
+        context
+        or exceptions.attrs.get("presentation")
+        or content.PresentationContext()
+    )
     columns = (
-        "exception_reasons",
         "record_id",
         "item_label",
+        "exception_reasons",
+        "age_days",
+        "idle_days",
         "step_name",
         "status",
         "owner",
-        "age_days",
-        "idle_days",
         "submitted_at",
         "last_activity_at",
     )
@@ -2017,29 +4307,128 @@ def _table_html(exceptions: pd.DataFrame) -> str:
             na_position="last",
             kind="stable",
         ).drop(columns="_age_sort")
-    for date_col in ("submitted_at", "last_activity_at"):
-        if date_col in table.columns:
-            table[date_col] = (
-                dashboard_time_series(table[date_col])
-                .dt.strftime("%Y-%m-%d %I:%M %p %Z")
-                .fillna("")
-            )
+
+    raw_numeric: dict[str, list[float | None]] = {}
     for duration_col in ("age_days", "idle_days"):
         if duration_col in table.columns:
-            table[duration_col] = table[duration_col].map(
-                lambda value: format_one_decimal(value, missing="")
-            )
-    headers = "".join(
-        f'<th scope="col" data-field="{column}">{html.escape(content.OBSERVATION_TABLE.header_labels.get(column, column.replace("_", " ").title()))}</th>'
-        for column in table.columns
+            numeric_series = pd.to_numeric(table[duration_col], errors="coerce")
+            raw_numeric[duration_col] = [
+                None if pd.isna(v) else float(v) for v in numeric_series.tolist()
+            ]
+            table[duration_col] = [
+                format_one_decimal(v, suffix=" days", missing="—")
+                for v in raw_numeric[duration_col]
+            ]
+
+    raw_timestamps: dict[str, list[str]] = {}
+    for date_col in ("submitted_at", "last_activity_at"):
+        if date_col in table.columns:
+            ts_series = dashboard_time_series(table[date_col])
+            raw_timestamps[date_col] = [
+                "" if pd.isna(ts) else str(int(ts.value // 1_000_000))
+                for ts in ts_series.tolist()
+            ]
+            table[date_col] = ts_series.dt.strftime("%Y-%m-%d %I:%M %p %Z").fillna("")
+
+    sort_icon = (
+        '<svg class="table-sort-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+        '<path class="sort-up" d="M5 6.5 8 3.5 11 6.5"/>'
+        '<path class="sort-down" d="M5 9.5 8 12.5 11 9.5"/>'
+        "</svg>"
     )
-    rows = []
-    for _, row in table.iterrows():
-        cells = "".join(
-            f"<td>{_observation_cell(column, value)}</td>"
-            for column, value in row.items()
+    header_parts = []
+    for column in table.columns:
+        label = html.escape(
+            content.OBSERVATION_TABLE.header_labels.get(
+                column, column.replace("_", " ").title()
+            )
         )
-        rows.append(f"<tr>{cells}</tr>")
+        spec = _OBSERVATION_SORT_SPECS.get(column)
+        if spec:
+            sort_key, sort_type, col_class = spec
+            class_attr = f' class="{col_class}"' if col_class else ""
+            aria_sort = "descending" if column == "age_days" else "none"
+            header_parts.append(
+                f'<th scope="col" data-field="{column}"{class_attr} aria-sort="{aria_sort}">'
+                f'<button type="button" class="table-sort-button" '
+                f'data-sort-key="{sort_key}" data-sort-type="{sort_type}">'
+                f"<span>{label}</span>{sort_icon}</button></th>"
+            )
+        else:
+            header_parts.append(f'<th scope="col" data-field="{column}">{label}</th>')
+    headers = "".join(header_parts)
+
+    thresholds = {
+        "age_days": float(presentation.old_age_days),
+        "idle_days": float(presentation.stale_idle_days),
+    }
+
+    rows = []
+    for row_idx, (_, row) in enumerate(table.iterrows()):
+        cell_parts = []
+        for column, value in row.items():
+            classes: list[str] = []
+            if column in ("age_days", "idle_days"):
+                classes.append("numeric-cell")
+                num_val = raw_numeric[column][row_idx]
+                if num_val is None:
+                    classes.append("is-missing")
+                elif num_val >= thresholds[column] or num_val < 0:
+                    classes.append("is-flagged")
+                cell_html = html.escape(str(value))
+            elif column in ("submitted_at", "last_activity_at"):
+                if str(value) == "":
+                    classes.append("is-missing")
+                    cell_html = "—"
+                else:
+                    cell_html = html.escape(str(value))
+            elif column == "owner":
+                display_owner = observation_value(column, value)
+                if display_owner == content.MISSING_SUBMITTER:
+                    classes.append("is-missing")
+                cell_html = html.escape(display_owner)
+            else:
+                cell_html = _observation_cell(column, value)
+            class_attr = f' class="{" ".join(classes)}"' if classes else ""
+            cell_parts.append(f'<td data-field="{column}"{class_attr}>{cell_html}</td>')
+
+        package_raw = row.get("record_id", "")
+        package_text = "" if pd.isna(package_raw) else str(package_raw)
+        package_id = html.escape(package_text, quote=True)
+        raw_reasons = row.get("exception_reasons", "")
+        reason_list = (
+            []
+            if pd.isna(raw_reasons) or not str(raw_reasons).strip()
+            else [part.strip() for part in str(raw_reasons).split("; ") if part.strip()]
+        )
+        reasons = html.escape(json.dumps(reason_list), quote=True)
+        filter_attrs = " ".join(
+            f'data-{field}="{html.escape(observation_value(field, row.get(field)), quote=True)}"'
+            for field in ("step_name", "status", "owner")
+        )
+        item_label_text = observation_value("item_label", row.get("item_label"))
+        item_label = html.escape(item_label_text, quote=True)
+
+        age_num = raw_numeric.get("age_days", [None] * (row_idx + 1))[row_idx] if "age_days" in raw_numeric else None
+        idle_num = raw_numeric.get("idle_days", [None] * (row_idx + 1))[row_idx] if "idle_days" in raw_numeric else None
+        sort_attrs = " ".join(
+            (
+                f'data-sort-record-id="{package_id}"',
+                f'data-sort-item-label="{item_label}"',
+                f'data-sort-age-days="{"" if age_num is None else f"{age_num:.6f}"}"',
+                f'data-sort-idle-days="{"" if idle_num is None else f"{idle_num:.6f}"}"',
+                f'data-sort-step-name="{html.escape(observation_value("step_name", row.get("step_name")), quote=True)}"',
+                f'data-sort-status="{html.escape(observation_value("status", row.get("status")), quote=True)}"',
+                f'data-sort-owner="{html.escape(observation_value("owner", row.get("owner")), quote=True)}"',
+                f'data-sort-submitted-at="{raw_timestamps["submitted_at"][row_idx] if "submitted_at" in raw_timestamps else ""}"',
+                f'data-sort-last-activity-at="{raw_timestamps["last_activity_at"][row_idx] if "last_activity_at" in raw_timestamps else ""}"',
+            )
+        )
+        rows.append(
+            f'<tr data-package-id="{package_id}" data-item-label="{item_label}" '
+            f'data-reasons="{reasons}" {filter_attrs} {sort_attrs}>'
+            f'{"".join(cell_parts)}</tr>'
+        )
     colgroup = "".join(f'<col data-field="{column}">' for column in table.columns)
     return (
         '<table class="data-table observation-table">'
@@ -2085,9 +4474,13 @@ def render_dashboard(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generated = _format_generated_at(analytics.generated_at)
-    divs = _plot_divs(analytics, history)
+    divs, trend_controls = _plot_components(analytics, history)
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
+    )
+    evaluation_type_card = _evaluation_type_card(analytics)
+    staff_volume_card = _staff_volume_card(
+        divs["submitted_by_workload"], analytics, df
     )
     print_script = export_script(_json_for_script)
     # Hash known script fragments before any report tables are rendered.
@@ -2095,27 +4488,15 @@ def render_dashboard(
         _content_security_policy(
             "".join(divs.values())
             + matrix_card
+            + evaluation_type_card
+            + staff_volume_card
             + TOOLTIP_SCRIPT
             + NAVIGATION_SCRIPT
             + CATEGORY_SCRIPT
             + TREND_SCRIPT
-            + print_script
-        ),
-        quote=True,
-    )
-    matrix_card = _age_idle_action_matrix_card(
-        divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
-    )
-    print_script = export_script(_json_for_script)
-    # Hash known script fragments before any report tables are rendered.
-    policy = html.escape(
-        _content_security_policy(
-            "".join(divs.values())
-            + matrix_card
-            + TOOLTIP_SCRIPT
-            + NAVIGATION_SCRIPT
-            + CATEGORY_SCRIPT
-            + TREND_SCRIPT
+            + DATA_SCRIPT
+            + RESPONSIVE_SCRIPT
+            + OBSERVATION_SCRIPT
             + print_script
         ),
         quote=True,
@@ -2125,7 +4506,7 @@ def render_dashboard(
     sections = content.SECTION_CONTENT
     evaluation_table_copy = content.EVALUATION_TYPE_TABLE
     observation_copy = content.OBSERVATION_TABLE
-    intro_html = "<p>A clear snapshot of transfer credit workload, progress, and cases to review.</p>"
+    intro_html = '<p class="header-intro">A clear snapshot of transfer credit workload, progress, and cases to review.</p>'
     table_summary = observation_copy.summary_template.format(
         shown=shown_exceptions,
         total=len(analytics.exceptions),
@@ -2136,7 +4517,7 @@ def render_dashboard(
         (
             ("overview-panel", "Dashboard Overview"),
             ("operations-panel", sections["operations"].title),
-            ("risk-panel", "Risk Overview"),
+            ("risk-panel", sections["risk"].title),
             ("evaluation-types-panel", "Evaluation Types"),
             ("trends-panel", "Trends"),
             ("staff-panel", "Submission Activity"),
@@ -2147,29 +4528,99 @@ def render_dashboard(
         "operations",
         sections["operations"].title,
         (
-            ("case-metrics-panel", "Case Metrics"),
-            ("aging-panel", content.CHART_CONTENT["workflow_aging_matrix"].title),
+            ("case-metrics-panel", "Case breakdown"),
+            ("aging-panel", "Case aging"),
         ),
     )
-    staff_tabs = tab_bar(
-        "staff",
-        sections["staff"].title,
+    trends_tabs = tab_bar(
+        "trends",
+        sections["trends"].title,
         (
-            (
-                "staff-volume-panel",
-                content.CHART_CONTENT["submitted_by_workload"].title,
-            ),
-            (
-                "staff-date-panel",
-                content.CHART_CONTENT["submitted_by_date_activity"].title,
-            ),
+            ("trends-completions-panel", "Completions"),
+            ("trends-history-panel", "Backlog & aging"),
         ),
     )
+    recent_closures_pill = _recent_closures_count_pill(
+        analytics.chart_tables["daily_closures"],
+        analytics.generated_at,
+    )
+    open_step_labels = (
+        analytics.chart_tables["in_the_works_by_step"]["step_name"].tolist()
+        if "step_name" in analytics.chart_tables["in_the_works_by_step"].columns
+        else []
+    )
+    aging_step_labels = (
+        analytics.chart_tables["aging_by_step"]["step_name"].tolist()
+        if "step_name" in analytics.chart_tables["aging_by_step"].columns
+        else []
+    )
+    status_total_count = int(
+        pd.to_numeric(
+            analytics.chart_tables["status_mix"].get("count", pd.Series(dtype=float)),
+            errors="coerce",
+        )
+        .fillna(0)
+        .sum()
+    )
+    open_step_total = int(
+        pd.to_numeric(
+            analytics.chart_tables["in_the_works_by_step"].get(
+                "count", pd.Series(dtype=float)
+            ),
+            errors="coerce",
+        )
+        .fillna(0)
+        .sum()
+    )
+    submitter_open_total = int(
+        pd.to_numeric(
+            analytics.chart_tables["owner_workload"].get(
+                "count", pd.Series(dtype=float)
+            ),
+            errors="coerce",
+        )
+        .fillna(0)
+        .sum()
+    )
+    open_role_legend = _role_legend_html(open_step_labels)
+    aging_role_legend = _role_legend_html(aging_step_labels)
+    total_report_cases = int(analytics.snapshot_metrics.get("total_records", 0))
+    dated_submissions = int(
+        pd.to_numeric(
+            analytics.chart_tables["submitted_by_date_activity"].get(
+                "count", pd.Series(dtype=float)
+            ),
+            errors="coerce",
+        )
+        .fillna(0)
+        .sum()
+    )
+    excluded_dated = max(0, total_report_cases - dated_submissions)
+    staff_date_exclusion_html = (
+        '<p class="action-matrix-coverage">'
+        f"{excluded_dated:,} {'case' if excluded_dated == 1 else 'cases'} "
+        "excluded for missing or invalid submission dates</p>"
+        if excluded_dated
+        else ""
+    )
+    staff_date_card = _chart_card(
+        divs["submitted_by_date_activity"],
+        "submitted_by_date_activity",
+        help_id="submitted-by-date-help",
+        extra_class="chart-container-wide",
+        header_controls=trend_controls.get("submitted_by_date_activity", ""),
+        lead_html=staff_date_exclusion_html,
+        context=analytics.presentation,
+    )
+    exceptions_table_df = analytics.exceptions.copy(deep=False)
+    exceptions_table_df.attrs = {
+        **analytics.exceptions.attrs,
+        "presentation": analytics.presentation,
+    }
     html_text = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="{policy}">
   <meta http-equiv="Content-Security-Policy" content="{policy}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(analytics.dashboard_title)}</title>
@@ -2179,14 +4630,15 @@ def render_dashboard(
 </head>
 <body id="dashboard-top">
   <header class="university-masthead">
-    <span class="university-name">UMASS LOWELL</span>
-    <span class="university-team">OFFICE OF THE REGISTRAR - TRANSFER CREDIT TEAM</span>
+    <span class="university-name">UMass Lowell</span>
+    <span class="university-team">Office of the Registrar · Transfer Credit Team</span>
   </header>
   <main class="dashboard-shell">
     <div class="dashboard-tabs" id="dashboard-tabs">
     <aside class="dashboard-sidebar" aria-label="Report navigation">
+      <button type="button" id="toggle-report-navigation" class="guide-button" aria-controls="sections-tabs report-utilities" aria-expanded="true" hidden>Sections: <span id="current-report-section">Dashboard Overview</span></button>
       {main_tabs}
-      <div class="sidebar-utilities">
+      <div class="sidebar-utilities" id="report-utilities">
         <div class="pdf-export">
           <p class="pdf-export-status" id="pdf-export-status" role="status" aria-live="polite"></p>
           <div class="pdf-export-control">
@@ -2214,21 +4666,18 @@ def render_dashboard(
         <p class="authorship-credit print-credit"><span>{html.escape(page_copy.authorship_prefix)} </span><strong>{html.escape(page_copy.author_name)}</strong></p>
       </div>
       <h1>{html.escape(analytics.dashboard_title)}</h1>
-      <div class="header-utility-row">
-        <p class="generated-at">{html.escape(page_copy.generated_prefix)} {html.escape(generated)}</p>
-      </div>
-{intro_html}
+      {intro_html}
     </header>
 
     <section class="dashboard-section" aria-labelledby="overview-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["overview"].eyebrow)}</span>
+        {_eyebrow_html(sections["overview"].eyebrow)}
         <h2 class="section-title" id="overview-title">{html.escape(sections["overview"].title)}</h2>
       </div>
       {_kpi_html(analytics)}
       <div class="overview-charts">
-        <article class="chart-container" aria-label="Open cases by workflow step"><div class="card-heading"><h2>Open cases by workflow step</h2></div>{divs["overview_steps"]}<a class="overview-link" href="#case-metrics-panel">Explore workload</a></article>
-        {_chart_card(divs["overview_completions"], "recent_closures", help_id="overview-completions-help", context=analytics.presentation)}
+        <article class="chart-container" aria-label="Open cases by workflow step"><div class="card-heading"><h2>Open cases by workflow step</h2><a class="overview-link" href="#case-metrics-panel">Explore workload →</a></div>{open_role_legend}{divs["overview_steps"]}</article>
+        {_chart_card(divs["overview_completions"], "recent_closures", help_id="overview-completions-help", header_link='<a class="overview-link" href="#trends-panel">Explore trends →</a>', show_completion_note=True, context=analytics.presentation)}
         {_overview_actions_html(analytics)}
       </div>
     </section>
@@ -2236,100 +4685,100 @@ def render_dashboard(
 
     <section class="dashboard-section" id="operations-panel" data-tab-panel="sections" aria-labelledby="operations-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["operations"].eyebrow)}</span>
+        {_eyebrow_html(sections["operations"].eyebrow)}
         <h2 class="section-title" id="operations-title">{html.escape(sections["operations"].title)}</h2>
         <p class="section-copy">{html.escape(sections["operations"].description or "")}</p>
       </div>
       {workload_tabs}
       <div id="case-metrics-panel" data-tab-panel="operations">
       <div class="case-metrics-grid">
-        {_chart_card(divs["in_the_works_by_step"], "in_the_works_by_step", help_id="in-the-works-by-step-help", context=analytics.presentation)}
-        {_chart_card(divs["status_mix"], "status_mix", help_id="status-mix-help", context=analytics.presentation)}
-        {_chart_card(divs["owner_workload"], "owner_workload", help_id="owner-workload-help", context=analytics.presentation)}
+        {_chart_card(divs["status_mix"], "status_mix", help_id="status-mix-help", extra_class="status-mix-card", count_pill=_count_pill_text(status_total_count, "total case", "total cases"), context=analytics.presentation)}
+        {_chart_card(divs["in_the_works_by_step"], "in_the_works_by_step", help_id="in-the-works-by-step-help", count_pill=_count_pill_text(open_step_total, "open case", "open cases"), lead_html=open_role_legend, context=analytics.presentation)}
+        {_chart_card(divs["owner_workload"], "owner_workload", help_id="owner-workload-help", count_pill=_count_pill_text(submitter_open_total, "open case", "open cases"), context=analytics.presentation)}
       </div>
       </div>
       <div id="aging-panel" data-tab-panel="operations">
       <div class="aging-grid">
-        {_chart_card(divs["aging_by_step"], "aging_by_step", help_id="aging-by-step-help", context=analytics.presentation)}
-        {_chart_card(divs["workflow_aging_matrix"], "workflow_aging_matrix", help_id="workflow-aging-matrix-help", extra_class="chart-container-wide", context=analytics.presentation)}
+        {_chart_card(divs["aging_by_step"], "aging_by_step", help_id="aging-by-step-help", count_pill=_aging_count_pill(analytics.chart_tables["aging_by_step"]), lead_html=aging_role_legend, context=analytics.presentation)}
+        {_chart_card(divs["workflow_aging_matrix"], "workflow_aging_matrix", help_id="workflow-aging-matrix-help", extra_class="chart-container-wide", count_pill=_matrix_count_pill(analytics.chart_tables["workflow_aging_matrix"]), context=analytics.presentation)}
       </div>
       </div>
     </section>
 
     <section class="dashboard-section" id="risk-panel" data-tab-panel="sections" aria-labelledby="risk-title">
       <div class="section-heading">
-        <span class="eyebrow">Current snapshot</span>
-        <h2 class="section-title" id="risk-title">Risk Overview</h2>
+        {_eyebrow_html(sections["risk"].eyebrow)}
+        <h2 class="section-title" id="risk-title">{html.escape(sections["risk"].title)}</h2>
+        <p class="section-copy">{html.escape(sections["risk"].description or "")}</p>
       </div>
-      <div class="current-open-grid">
+      <div class="risk-grid">
         {matrix_card}
       </div>
     </section>
 
     <section class="dashboard-section" id="evaluation-types-panel" data-tab-panel="sections" aria-labelledby="evaluation-types-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["evaluation_types"].eyebrow)}</span>
+        {_eyebrow_html(sections["evaluation_types"].eyebrow)}
         <h2 class="section-title" id="evaluation-types-title">{html.escape(sections["evaluation_types"].title)}</h2>
         <p class="section-copy">{html.escape(sections["evaluation_types"].description or "")}</p>
       </div>
-      <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(evaluation_table_copy.title)}">
-        <div class="table-card-header">
-          <div class="card-heading">
-            <h2>{html.escape(evaluation_table_copy.title)}</h2>
-            {_help_control(evaluation_table_copy.title, analytics.presentation.format(evaluation_table_copy.help_text), help_id="evaluation-type-summary-table-help")}
-          </div>
-        </div>
-        <div class="table-scroll">
-          {_evaluation_type_summary_html(analytics.chart_tables["evaluation_type_summary"])}
-        </div>
-      </div>
+      {evaluation_type_card}
     </section>
 
     <section class="dashboard-section" id="trends-panel" data-tab-panel="sections" aria-labelledby="trends-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["trends"].eyebrow)}</span>
+        {_eyebrow_html(sections["trends"].eyebrow)}
         <h2 class="section-title" id="trends-title">{html.escape(sections["trends"].title)}</h2>
         <p class="section-copy">{html.escape(sections["trends"].description or "")}</p>
       </div>
-      <div class="trend-grid">
-        {_chart_card(divs["closed_by_month"], "closed_by_month", help_id="closed-by-month-help", context=analytics.presentation)}
-        {_chart_card(divs["daily_closures"], "daily_closures", help_id="daily-closures-help", context=analytics.presentation)}
-        {_chart_card(divs["recent_closures"], "recent_closures", help_id="recent-closures-help", context=analytics.presentation)}
-        {_chart_card(divs["backlog_trend"], "backlog_trend", help_id="backlog-trend-help", context=analytics.presentation)}
-        {_chart_card(divs["age_trend"], "age_trend", help_id="age-trend-help", context=analytics.presentation)}
+      {trends_tabs}
+      <div id="trends-completions-panel" data-tab-panel="trends">
+        <p class="section-copy completion-date-note trends-subtab-note">{html.escape(content.COMPLETION_DATE_NOTE)}</p>
+        <div class="trend-completions-grid">
+          {_chart_card(divs["daily_closures"], "daily_closures", help_id="daily-closures-help", extra_class="trend-hero-card", header_controls=trend_controls.get("daily_closures", ""), context=analytics.presentation)}
+          {_chart_card(divs["closed_by_month"], "closed_by_month", help_id="closed-by-month-help", header_controls=trend_controls.get("closed_by_month", ""), context=analytics.presentation)}
+          {_chart_card(divs["recent_closures"], "recent_closures", help_id="recent-closures-help", count_pill=recent_closures_pill, context=analytics.presentation)}
+        </div>
+      </div>
+      <div id="trends-history-panel" data-tab-panel="trends">
+        <div class="trend-history-grid">
+          {_chart_card(divs["backlog_trend"], "backlog_trend", help_id="backlog-trend-help", header_controls=trend_controls.get("backlog_trend", ""), context=analytics.presentation)}
+          {_chart_card(divs["age_trend"], "age_trend", help_id="age-trend-help", header_controls=trend_controls.get("age_trend", ""), context=analytics.presentation)}
+        </div>
       </div>
     </section>
 
     <section class="dashboard-section" id="staff-panel" data-tab-panel="sections" aria-labelledby="staff-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["staff"].eyebrow)}</span>
+        {_eyebrow_html(sections["staff"].eyebrow)}
         <h2 class="section-title" id="staff-title">{html.escape(sections["staff"].title)}</h2>
         <p class="section-copy">{html.escape(sections["staff"].description or "")}</p>
       </div>
-      {staff_tabs}
-      <div id="staff-volume-panel" data-tab-panel="staff">
-        {_chart_card(divs["submitted_by_workload"], "submitted_by_workload", help_id="submitted-by-workload-help", context=analytics.presentation)}
-      </div>
-      <div id="staff-date-panel" data-tab-panel="staff">
-        {_chart_card(divs["submitted_by_date_activity"], "submitted_by_date_activity", help_id="submitted-by-date-help", context=analytics.presentation)}
+      <div class="staff-grid">
+        {staff_volume_card}
+        {staff_date_card}
       </div>
     </section>
 
     <section class="dashboard-section" id="exceptions-panel" data-tab-panel="sections" aria-labelledby="exceptions-title">
       <div class="section-heading">
-        <span class="eyebrow">{html.escape(sections["exceptions"].eyebrow)}</span>
+        {_eyebrow_html(sections["exceptions"].eyebrow)}
         <h2 class="section-title" id="exceptions-title">{html.escape(sections["exceptions"].title)}</h2>
+        <p class="section-copy">{html.escape(sections["exceptions"].description or "")}</p>
       </div>
       <div class="table-container" id="problem-rows-table">
         <div class="table-card-header">
           <div class="card-heading">
             <h2>{html.escape(observation_copy.title)}</h2>
             {_help_control(observation_copy.title, observation_copy.help_text, help_id="problem-rows-table-help")}
+            <span class="card-count-pill">{html.escape(_count_pill_text(shown_exceptions, "case", "cases"))}</span>
           </div>
         </div>
-        <div class="table-scroll">{_table_html(analytics.exceptions)}</div>
+        {observation_controls(analytics.exceptions)}
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Case observations; scroll to view all columns">{_table_html(exceptions_table_df)}</div>
         <div class="table-card-footer">
-          <span class="table-summary">{html.escape(table_summary)}</span>
+          <span class="table-summary" role="status" aria-live="polite">{html.escape(table_summary)}</span>
+          <span class="print-table-summary">{html.escape(table_summary)}</span>
         </div>
       </div>
     </section>
@@ -2343,6 +4792,9 @@ def render_dashboard(
   {NAVIGATION_SCRIPT}
   {CATEGORY_SCRIPT}
   {TREND_SCRIPT}
+  {DATA_SCRIPT}
+  {RESPONSIVE_SCRIPT}
+  {OBSERVATION_SCRIPT}
   {print_script}
 </body>
 </html>
