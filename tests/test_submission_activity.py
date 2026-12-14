@@ -1,0 +1,286 @@
+"""Unit and browser coverage for the unified Submission Activity sub-dashboard."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+from playwright.sync_api import expect
+
+from workflow_dashboard import theme
+from workflow_dashboard.analytics import build_analytics
+from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard.dashboard_content import MISSING_SUBMITTER
+from workflow_dashboard.dashboard_html import (
+    _ordered_submitters,
+    _submitted_by_date_activity_views,
+    _submitted_by_workload_chart,
+    render_dashboard,
+)
+from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_interactions import _settled
+
+AS_OF = pd.Timestamp("2026-12-13T17:00:00Z")
+
+
+def _multi_year_cases() -> pd.DataFrame:
+    rows = [
+        # Staff A: 3 cases (2 open — 1 backlog, 1 recent; 1 completed in 2025)
+        {
+            "record_id": "pkg-a-backlog",
+            "item_label": "No-Rule Transcript Evaluation | Student A1 | College X",
+            "step_name": "Transcript Evaluator",
+            "status": "InProgress",
+            "is_terminal": False,
+            "owner": "Staff Member A",
+            "submitted_at": "2026-11-20T15:00:00Z",
+            "last_activity_at": "2026-11-25T15:00:00Z",
+            "age_days": 23.0,
+            "idle_days": 18.0,
+        },
+        {
+            "record_id": "pkg-a-recent",
+            "item_label": "International Transcript Evaluation | Student A2 | College Y",
+            "step_name": "Faculty Evaluator - Initial Review",
+            "status": "NeedsReview",
+            "is_terminal": False,
+            "owner": "staff  member a",
+            "submitted_at": "2026-12-10T15:00:00Z",
+            "last_activity_at": "2026-12-12T15:00:00Z",
+            "age_days": 3.0,
+            "idle_days": 1.0,
+        },
+        {
+            "record_id": "pkg-a-done-2025",
+            "item_label": "Transfer Credit Transcript Evaluation | Student A3 | College Z",
+            "step_name": "End",
+            "status": "Completed",
+            "is_terminal": True,
+            "owner": "Staff Member A",
+            "submitted_at": "2025-09-15T15:00:00Z",
+            "last_activity_at": "2025-09-20T15:00:00Z",
+            "age_days": 454.0,
+            "idle_days": 449.0,
+        },
+        # Staff B: 2 completed cases only (0 open)
+        {
+            "record_id": "pkg-b-done-1",
+            "item_label": "No-Rule Transcript Evaluation | Student B1 | College X",
+            "step_name": "End",
+            "status": "Completed",
+            "is_terminal": True,
+            "owner": "Staff Member B",
+            "submitted_at": "2026-12-05T15:00:00Z",
+            "last_activity_at": "2026-12-07T15:00:00Z",
+            "age_days": 8.0,
+            "idle_days": 6.0,
+        },
+        {
+            "record_id": "pkg-b-done-2",
+            "item_label": "No-Rule Transcript Evaluation | Student B2 | College X",
+            "step_name": "End",
+            "status": "Completed",
+            "is_terminal": True,
+            "owner": "Staff Member B",
+            "submitted_at": "2025-05-02T15:00:00Z",
+            "last_activity_at": "2025-05-06T15:00:00Z",
+            "age_days": 590.0,
+            "idle_days": 586.0,
+        },
+        # Missing Name Data: 4 cases (higher count than Staff A, must still pin at bottom)
+        *[
+            {
+                "record_id": f"pkg-missing-{i}",
+                "item_label": f"No-Rule Transcript Evaluation | Student M{i} | College M",
+                "step_name": "Transcript Evaluator" if i == 0 else "End",
+                "status": "InProgress" if i == 0 else "Completed",
+                "is_terminal": i != 0,
+                "owner": None,
+                "submitted_at": pd.NaT if i == 3 else f"2026-12-0{i + 1}T15:00:00Z",
+                "last_activity_at": "2026-12-11T15:00:00Z",
+                "age_days": 12.0 if i == 0 else pd.NA,
+                "idle_days": 2.0,
+            }
+            for i in range(4)
+        ],
+    ]
+    df = pd.DataFrame(rows)
+    df["submitted_at"] = pd.to_datetime(df["submitted_at"], utc=True)
+    df["last_activity_at"] = pd.to_datetime(df["last_activity_at"], utc=True)
+    return df
+
+
+def _render_report(tmp_path, df: pd.DataFrame | None = None):
+    cases = _multi_year_cases() if df is None else df
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=AS_OF)
+    path = tmp_path / "submission_activity.html"
+    render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=path,
+    )
+    return analytics, path
+
+
+def test_ordered_submitters_pins_missing_name_data_at_bottom() -> None:
+    table = pd.DataFrame(
+        {
+            "owner": [MISSING_SUBMITTER, "Staff Member B", "Staff Member A"],
+            "count": [50, 2, 10],
+        }
+    )
+    assert _ordered_submitters(table) == [
+        "Staff Member A",
+        "Staff Member B",
+        MISSING_SUBMITTER,
+    ]
+
+
+def test_stacked_volume_chart_anchors_open_left_and_pins_missing() -> None:
+    df = _multi_year_cases()
+    analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+    fig = _submitted_by_workload_chart(
+        analytics.chart_tables["submitted_by_workload"],
+        open_table=analytics.chart_tables["owner_workload"],
+        backlog_counts={"Staff Member A": 1, MISSING_SUBMITTER: 1},
+    )
+
+    assert fig.layout.barmode == "stack"
+    assert fig.layout.barcornerradius == 4
+    assert len(fig.data) == 2
+    assert fig.data[0].name == "Open"
+    assert fig.data[1].name == "Completed"
+    assert fig.data[0].marker.color == theme.value("status-bar-progress")
+    assert fig.data[1].marker.color == theme.value("status-bar-completed")
+    assert list(fig.data[0].y) == ["Staff Member A", "Staff Member B", MISSING_SUBMITTER]
+    assert list(fig.data[0].x) == [2, 0, 1]
+    assert list(fig.data[1].x) == [1, 2, 3]
+    assert fig.layout.yaxis.autorange == "reversed"
+    annotation_texts = [ann.text for ann in fig.layout.annotations]
+    assert annotation_texts == ["3 · 33.3%", "2 · 22.2%", "4 · 44.4%"]
+    # Dashed hairline separates named submitters from Missing Name Data
+    assert len(fig.layout.shapes) == 1
+    assert fig.layout.shapes[0].y0 == 1.5
+
+
+def test_heatmap_views_keep_fixed_row_order_and_period_granularities() -> None:
+    df = _multi_year_cases()
+    analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+    order = _ordered_submitters(analytics.chart_tables["submitted_by_workload"])
+    views, summaries, default_key = _submitted_by_date_activity_views(
+        analytics.chart_tables["submitted_by_date_activity"],
+        staff_order=order,
+        generated_at=AS_OF,
+    )
+
+    assert list(views) == ["all", "2026", "2025", "recent_30d"]
+    assert default_key == "2026"
+    for key, fig in views.items():
+        assert list(fig.data[0].y) == order, key
+        assert fig.layout.yaxis.autorange == "reversed"
+        assert fig.data[0].showscale is False
+        assert fig.layout.shapes[0].y0 == 1.5
+
+    # 2026 monthly view has <= 18 columns -> includes contrast-safe direct cell annotations + Totals
+    fig_2026 = views["2026"]
+    assert fig_2026.data[0].meta["granularity"] == "monthly"
+    assert any(ann.text == "<b>Total</b>" for ann in fig_2026.layout.annotations)
+    assert "6 submissions" in summaries["2026"]
+
+    # Last 30 days view has 30 zero-filled daily columns ending on report date
+    fig_30d = views["recent_30d"]
+    assert fig_30d.data[0].meta["granularity"] == "daily"
+    assert len(fig_30d.data[0].x) == 30
+    assert fig_30d.data[0].customdata[0][-1][1] == "2026-12-13"
+    assert "6 submissions" in summaries["recent_30d"]
+
+    # All years across 2025-05..2026-12 has 20 monthly columns (>18 -> no crowded cell labels)
+    fig_all = views["all"]
+    assert len(fig_all.data[0].x) == 20
+    # Only header + 3 row totals = 4 annotations
+    assert len(fig_all.layout.annotations) == 4
+
+
+def test_submission_activity_exclusion_note_and_empty_state(tmp_path) -> None:
+    _, path = _render_report(tmp_path)
+    markup = path.read_text(encoding="utf-8")
+    assert "1 case excluded for missing or invalid submission dates" in markup
+
+    empty_df = _multi_year_cases().iloc[:0]
+    _, empty_path = _render_report(tmp_path / "empty", df=empty_df)
+    empty_markup = empty_path.read_text(encoding="utf-8")
+    assert 'id="staff-volume-inspect"' not in empty_markup
+    assert "No data available" in empty_markup
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, width) -> None:
+    _, path = _render_report(tmp_path)
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+    _settled(page)
+
+    expect(page.locator("#plot-submitted-by-workload")).to_be_visible()
+    expect(page.locator("#plot-submitted-by-date-activity")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    # Inspect open cases via keyboard-accessible dropdown
+    select = page.locator("#staff-volume-inspect")
+    expect(select).to_be_visible()
+    select.select_option("Staff Member A")
+    drilldown = page.locator("#staff-volume-drilldown")
+    expect(drilldown).to_be_visible()
+    expect(page.locator("#staff-volume-drilldown-title")).to_have_text("Staff Member A")
+    expect(page.locator("#staff-volume-drilldown-rows tr")).to_have_count(2)
+
+    # Filter to backlog cases (>7 days)
+    backlog_btn = page.locator('[data-staff-filter="backlog"]')
+    backlog_btn.click()
+    expect(backlog_btn).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#staff-volume-drilldown-rows tr")).to_have_count(1)
+    expect(page.locator("#staff-volume-drilldown-rows")).to_contain_text("pkg-a-backlog")
+
+    # Close restores focus to the dropdown
+    page.locator("#staff-volume-drilldown-clear").click()
+    expect(drilldown).to_be_hidden()
+    expect(select).to_have_value("")
+
+    # Period switcher updates heatmap, summary, and View data table
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    assert group.locator("button").all_text_contents() == [
+        "All years",
+        "2026",
+        "2025",
+        "Last 30 days",
+    ]
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+
+    disclosure = page.locator('[data-chart-data="plot-submitted-by-date-activity"]')
+    disclosure.locator("summary").click()
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
+
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(
+        page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    ).to_contain_text("6 submissions")
+    assert page.locator("#plot-submitted-by-date-activity").evaluate(
+        "plot => plot.data[0].x.length"
+    ) == 30
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
+
+    group.get_by_role("button", name="All years", exact=True).click()
+    expect(group.get_by_role("button", name="All years", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(
+        page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    ).to_contain_text("8 submissions")
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
