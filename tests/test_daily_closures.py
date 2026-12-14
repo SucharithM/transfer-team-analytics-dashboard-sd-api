@@ -164,7 +164,7 @@ def test_recent_closures_chart_shows_seven_completed_days_and_fills_zeros() -> N
     assert list(chart.data[0].y) == [0, 2, 0, 0, 0, 0, 4]
     assert chart.data[0].mode == "lines+markers"
     assert chart.layout.xaxis.title.text == "Date"
-    assert chart.layout.yaxis.title.text == "Completed Cases"
+    assert chart.layout.yaxis.title.text == "Completed cases"
     assert chart.layout.yaxis.dtick == 1
 
 

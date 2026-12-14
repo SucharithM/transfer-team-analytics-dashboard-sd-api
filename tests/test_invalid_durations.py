@@ -105,7 +105,7 @@ def test_future_open_durations_are_flagged_and_excluded_only_where_invalid() -> 
     dated_activity = analytics.chart_tables["submitted_by_date_activity"]
     assert dated_activity["count"].sum() == 1
     assert dated_activity["submitted_date"].max() <= GENERATED_AT.date()
-    assert "Case Submitted" in _table_html(analytics.exceptions)
+    assert "Case submitted" in _table_html(analytics.exceptions)
 
 
 def test_last_activity_before_submission_is_excluded_from_idle_metrics() -> None:

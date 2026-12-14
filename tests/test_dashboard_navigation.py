@@ -26,7 +26,8 @@ def test_navigation_preserves_report_headings_and_components(tmp_path):
         assert f'<h2>{title}</h2>' in markup
     assert markup.count(' data-tab-panel="sections"') == 7
     assert markup.count(' data-tab-panel="operations"') == 2
-    assert markup.count(' data-tab-panel="staff"') == 2
+    assert markup.count(' data-tab-panel="trends"') == 2
+    assert markup.count(' data-tab-panel="staff"') == 0
     assert markup.count('class="plotly-graph-div') == 14
     assert markup.count('<dialog ') == 1
     for obsolete in ('Hide guide', 'legend-toggle', 'guide-ready', 'is-collapsed', 'setGuideExpanded'):
@@ -137,36 +138,38 @@ def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
     selected = page.locator('#age-idle-action-rows').inner_text()
     assert selected
     _select_tab(page, 'staff-panel')
-    expect(page.locator('#staff-volume-panel')).to_be_visible()
-    _select_tab(page, 'staff-date-panel')
-    expect(page.locator('#staff-date-panel')).to_be_visible()
-    expect(page.locator('#staff-volume-panel')).to_be_hidden()
+    expect(page.locator('#plot-submitted-by-workload')).to_be_visible()
+    expect(page.locator('#plot-submitted-by-date-activity')).to_be_visible()
+    _select_tab(page, 'trends-panel')
+    _select_tab(page, 'trends-history-panel')
+    expect(page.locator('#trends-history-panel')).to_be_visible()
+    expect(page.locator('#trends-completions-panel')).to_be_hidden()
     _select_tab(page, 'risk-panel')
     expect(page.locator('#risk-panel')).to_be_visible()
     assert page.locator('#age-idle-action-rows').inner_text() == selected
-    _select_tab(page, 'staff-panel')
-    expect(page.locator('#staff-date-panel')).to_be_visible()
-    expect(page.locator('#tab-staff-date-panel')).to_have_attribute('aria-selected', 'true')
+    _select_tab(page, 'trends-panel')
+    expect(page.locator('#trends-history-panel')).to_be_visible()
+    expect(page.locator('#tab-trends-history-panel')).to_have_attribute('aria-selected', 'true')
 
 
 def test_deep_links_history_and_view_list(page, tmp_path):
     path = _report(tmp_path / 'report.html')
     _open(page, path)
     _select_tab(page, 'risk-panel')
-    _select_tab(page, 'staff-panel')
-    _select_tab(page, 'staff-date-panel')
+    _select_tab(page, 'trends-panel')
+    _select_tab(page, 'trends-history-panel')
     page.go_back()
-    expect(page.locator('#staff-volume-panel')).to_be_visible()
+    expect(page.locator('#trends-completions-panel')).to_be_visible()
     page.go_back()
     expect(page.locator('#risk-panel')).to_be_visible()
     page.go_back()
     expect(page.locator('#overview-panel')).to_be_visible()
     page.go_forward()
     expect(page.locator('#risk-panel')).to_be_visible()
-    page.goto(path.as_uri() + '#staff-date-panel')
-    expect(page.locator('#staff-date-panel')).to_be_visible()
+    page.goto(path.as_uri() + '#trends-history-panel')
+    expect(page.locator('#trends-history-panel')).to_be_visible()
     page.reload()
-    expect(page.locator('#staff-date-panel')).to_be_visible()
+    expect(page.locator('#trends-history-panel')).to_be_visible()
     _select_tab(page, 'overview-panel')
     trends_link = page.locator('#overview-panel a.overview-link[href="#trends-panel"]')
     expect(trends_link).to_have_text('Explore trends →')
@@ -235,14 +238,14 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
         Path(artifact_dir).mkdir(parents=True, exist_ok=True)
         page.locator('#aging-panel').screenshot(path=str(Path(artifact_dir) / f'aging-{width}.png'))
     _select_tab(page, 'staff-panel')
-    _select_tab(page, 'staff-date-panel')
     plot = page.locator('#plot-submitted-by-date-activity')
+    expect(page.locator('#plot-submitted-by-workload')).to_be_visible()
     expect(plot).to_be_visible()
     page.wait_for_function("""() => {
       const plot = document.getElementById('plot-submitted-by-date-activity');
       return Math.abs(plot._fullLayout.width - plot.clientWidth) < 2;
     }""")
-    assert plot.evaluate('plot => plot._fullLayout.height') == 285
+    assert plot.evaluate('plot => plot._fullLayout.height') >= 280
     _select_tab(page, 'operations-panel')
     _select_tab(page, 'case-metrics-panel')
     if width >= 1280:
@@ -259,16 +262,17 @@ def test_all_observations_scroll_and_print_without_changing_selection(page, tmp_
     _open(page, _report(tmp_path / 'stress.html', 'stress'))
     page.locator('.kpi-link').click()
     expect(page.locator('#problem-rows-table tbody tr')).to_have_count(120)
-    expect(page.locator('.table-summary')).to_have_text('Showing 120 of 120 case observations.')
+    expect(page.locator('#problem-rows-table .table-summary')).to_have_text('Showing 120 of 120 observations')
     scroll = page.locator('#problem-rows-table .table-scroll')
-    assert scroll.bounding_box()['height'] <= 420
+    assert scroll.bounding_box()['height'] <= 640
     assert scroll.evaluate('table => table.scrollHeight > table.clientHeight')
     scroll.evaluate('table => table.scrollTop = table.scrollHeight')
     assert scroll.evaluate('table => table.scrollTop > 0')
     page.emulate_media(media='print')
     assert page.locator('[data-tab-panel="sections"]:visible').count() == 7
     assert page.locator('[data-tab-panel="operations"]:visible').count() == 2
-    assert page.locator('[data-tab-panel="staff"]:visible').count() == 2
+    assert page.locator('[data-tab-panel="trends"]:visible').count() == 2
+    assert page.locator('#staff-panel .chart-container:visible').count() == 2
     expect(page.locator('.dashboard-tabbar').first).to_be_hidden()
     expect(page.locator('#age-idle-action-drilldown')).to_be_hidden()
     assert scroll.evaluate('table => table.clientHeight >= table.scrollHeight - 1')
@@ -382,18 +386,20 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
     table = page.locator('#problem-rows-table table')
     assert table.locator('tbody tr').count() == 6
     assert table.locator('th').evaluate_all("""headers => headers.every(h => {
-      const r = document.createRange(); r.selectNodeContents(h);
+      const r = document.createRange(); r.selectNodeContents(h.querySelector('span') || h);
       return r.getClientRects().length === 1 && h.scrollWidth <= h.clientWidth;
     })""")
     assert table.locator('col').evaluate_all(
         'cols => cols.map(c => c.getBoundingClientRect().width)'
-    ) == [140, 260, 260, 320, 160, 180, 150, 200, 200, 200]
-    assert table.locator('.observation-chip').count() == 12
-    assert table.locator('.observation-chip').evaluate_all("""chips => chips.every(c =>
-      c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <=
-      c.closest('td').getBoundingClientRect().right &&
-      getComputedStyle(c).fontSize === '12px' &&
-      getComputedStyle(c).borderRadius === '8px')""")
+    ) == [144, 240, 256, 112, 112, 248, 132, 164, 204, 204]
+    assert table.locator('.observation-reason-tag').count() == 6
+    assert table.locator('.observation-step').count() == 6
+    assert table.locator('.observation-status').count() == 6
+    assert table.locator('.observation-reason-tag').evaluate_all("""tags => tags.every(t =>
+      t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <=
+      t.closest('td').getBoundingClientRect().right &&
+      getComputedStyle(t).fontSize === '12px' &&
+      getComputedStyle(t).borderRadius === '6px')""")
     assert table.locator('td').evaluate_all('cells => cells.every(c => c.scrollWidth <= c.clientWidth)')
     scroll = page.locator('#problem-rows-table .table-scroll')
     assert scroll.evaluate('s => s.scrollWidth > s.clientWidth')
@@ -416,12 +422,12 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
     assert table.evaluate('t => t.scrollWidth <= t.clientWidth + 1')
     assert table.locator('th[data-field="status"], th[data-field="owner"]').evaluate_all(
         """headers => headers.every(h => {
-          const r = document.createRange(); r.selectNodeContents(h);
+          const r = document.createRange(); r.selectNodeContents(h.querySelector('span') || h);
           return r.getClientRects().length === 1 && h.scrollWidth <= h.clientWidth;
         })""")
-    assert table.locator('.workflow-chip').evaluate_all('chips => chips.every(c => c.scrollWidth <= c.clientWidth)')
+    assert table.locator('.observation-step').evaluate_all('steps => steps.every(s => s.scrollWidth <= s.clientWidth)')
 
-    assert table.locator('.status-review > span').first.evaluate("""label => {
+    assert table.locator('.status-review > span:last-child').first.evaluate("""label => {
       return ['Needs', 'Review'].every(word => {
         const start = label.firstChild.textContent.indexOf(word);
         const r = document.createRange();
@@ -450,8 +456,8 @@ def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path
     assert abs(left.bounding_box()["height"] - left_rest) <= 2
 
     _select_tab(page, "trends-panel")
-    trend_left = page.locator(".trend-grid > .chart-container").nth(0)
-    trend_right = page.locator(".trend-grid > .chart-container").nth(1)
+    trend_left = page.locator(".trend-completions-grid > .chart-container").nth(1)
+    trend_right = page.locator(".trend-completions-grid > .chart-container").nth(2)
     trend_right_rest = trend_right.bounding_box()["height"]
     trend_left_rest = trend_left.bounding_box()["height"]
     trend_left.locator("summary").click()

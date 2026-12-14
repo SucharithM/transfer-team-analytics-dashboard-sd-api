@@ -6,12 +6,12 @@ from .test_age_idle_action_matrix import _analytics, _case
 
 
 def test_observations_have_readable_statuses_and_complete_filters():
-    rows = pd.DataFrame([dict(record_id='A', item_label='A <label>', step_name='Review', status='InProgress', owner='Submitter', exception_reasons='Idle')])
+    rows = pd.DataFrame([dict(record_id='A', item_label='A <label>', step_name='Review', status='InProgress', owner='Submitter', age_days=20, idle_days=4, exception_reasons='Idle >= 3 days')])
     markup = _table_html(rows)
     assert 'In Progress' in markup
-    assert markup.index('data-field="record_id"') < markup.index('data-field="exception_reasons"')
+    assert markup.index('data-field="record_id"') < markup.index('data-field="exception_reasons"') < markup.index('data-field="age_days"') < markup.index('data-field="step_name"')
     controls = observation_controls(rows)
-    for label in ('Search Package ID or Item Label', 'Workflow Step', 'Status', 'Submitter'):
+    for label in ('Search', 'Workflow step', 'Status', 'Submitter', 'All observations', 'Idle ≥ 3 days'):
         assert label in controls
     assert 'data-item-label="A &lt;label&gt;"' in markup
 
@@ -47,7 +47,7 @@ def test_missing_filter_options_and_labels_are_safe():
     assert 'Missing Name Data' in markup
     assert 'No step' in markup
     assert 'data-item-label=""' in _table_html(rows)
-    assert '<td data-field="owner">Missing Name Data</td>' in _table_html(rows)
+    assert '<td data-field="owner" class="is-missing">Missing Name Data</td>' in _table_html(rows)
 
 
 def test_workflow_role_colors_stay_consistent_when_counts_change():

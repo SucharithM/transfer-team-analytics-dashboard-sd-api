@@ -67,3 +67,5 @@ def test_heatmap_alternatives_include_counts_and_exclusions(tmp_path):
     assert 'data-chart-data="plot-workflow-aging-matrix"' in markup
     assert '<th scope="col">Excluded age</th>' in markup
     assert 'data-chart-data="plot-submitted-by-date-activity"' in markup
+    assert 'data-chart-data="plot-submitted-by-workload"' in markup
+    assert '<th scope="col">Completed</th>' in markup

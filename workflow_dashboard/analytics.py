@@ -455,7 +455,20 @@ def _evaluation_type_summary(
         "median_completion_days",
     ]
     if df.empty:
-        return pd.DataFrame(columns=columns)
+        empty = pd.DataFrame(columns=columns)
+        empty.attrs.update(
+            {
+                "overall_total_count": 0,
+                "overall_open_count": 0,
+                "overall_completed_count": 0,
+                "overall_backlog_count": 0,
+                "overall_open_age_valid_count": 0,
+                "overall_median_open_age_days": None,
+                "overall_completion_valid_count": 0,
+                "overall_median_completion_days": None,
+            }
+        )
+        return empty
 
     metric = df.copy()
     metric["evaluation_type"] = metric.get(
@@ -597,6 +610,44 @@ def _evaluation_type_summary(
         "median_completion_days",
     ]:
         table[column] = table[column].astype("Float64")
+
+    overall_total_count = int(len(metric))
+    overall_open_count = int(len(open_packages))
+    overall_completed_count = int(len(completed))
+    overall_backlog_count = int(len(backlog))
+    overall_open_age_valid_count = int(open_packages["_valid_open_age"].sum())
+    overall_median_open_age_days: float | None = None
+    if (
+        overall_open_count
+        and overall_open_age_valid_count
+        and (overall_open_age_valid_count / overall_open_count) >= minimum_wait_completeness
+    ):
+        overall_median_open_age_days = float(
+            open_packages.loc[open_packages["_valid_open_age"], "_open_age_days"].median()
+        )
+    overall_completion_valid_count = int(completed["_valid_completion"].sum())
+    overall_median_completion_days: float | None = None
+    if (
+        overall_completed_count
+        and overall_completion_valid_count
+        and (overall_completion_valid_count / overall_completed_count)
+        >= minimum_completion_completeness
+    ):
+        overall_median_completion_days = float(
+            completed.loc[completed["_valid_completion"], "completion_days"].median()
+        )
+    table.attrs.update(
+        {
+            "overall_total_count": overall_total_count,
+            "overall_open_count": overall_open_count,
+            "overall_completed_count": overall_completed_count,
+            "overall_backlog_count": overall_backlog_count,
+            "overall_open_age_valid_count": overall_open_age_valid_count,
+            "overall_median_open_age_days": overall_median_open_age_days,
+            "overall_completion_valid_count": overall_completion_valid_count,
+            "overall_median_completion_days": overall_median_completion_days,
+        }
+    )
     return table
 
 

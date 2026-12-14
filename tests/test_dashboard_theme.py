@@ -44,18 +44,24 @@ def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
 def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path):
     _open(page, _report(tmp_path / "columns.html"))
     _select_tab(page, 'exceptions-panel')
-    # A subset must use only its included columns when calculating widths.
+    # A subset must use only its included columns for minimum width and proportional ratios.
     markup = _table_html(pd.DataFrame({"step_name": ["Review"], "status": ["Needs Review"]}))
-    page.locator('#problem-rows-table .table-scroll').evaluate('(e, html) => e.innerHTML = html', markup)
+    scroll = page.locator('#problem-rows-table .table-scroll')
+    scroll.evaluate('(e, html) => e.innerHTML = html', markup)
     table = page.locator('.observation-table')
-    expect(table).to_have_css('width', f'{theme.number("column-step-name") + theme.number("column-status"):g}px')
-    expect(table.locator('col[data-field="step_name"]')).to_have_css('width', f'{theme.number("column-step-name"):g}px')
-    expect(table.locator('col[data-field="status"]')).to_have_css('width', f'{theme.number("column-status"):g}px')
-    page.evaluate("document.documentElement.style.setProperty('--column-step-name', '480')")
-    expect(table).to_have_css('width', f'{480 + theme.number("column-status"):g}px')
-    page.emulate_media(media='print')
+    expect(table).to_have_css('min-width', f'{theme.number("column-step-name") + theme.number("column-status"):g}px')
+    assert table.evaluate('t => t.getBoundingClientRect().width') >= scroll.evaluate('s => s.clientWidth') - 1
     widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
-    assert widths[0] / widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
+    assert widths[0] / widths[1] == pytest.approx(
+        theme.number("column-step-name") / theme.number("column-status"), abs=0.02
+    )
+    page.evaluate("document.documentElement.style.setProperty('--column-step-name', '480')")
+    expect(table).to_have_css('min-width', f'{480 + theme.number("column-status"):g}px')
+    screen_widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
+    assert screen_widths[0] / screen_widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
+    page.emulate_media(media='print')
+    print_widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
+    assert print_widths[0] / print_widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
 
 
 def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):

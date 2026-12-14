@@ -89,14 +89,28 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     assert SECTION_CONTENT["operations"].eyebrow == ""
     assert SECTION_CONTENT["risk"].eyebrow == ""
     assert SECTION_CONTENT["risk"].title == "Risk Overview"
-    assert SECTION_CONTENT["evaluation_types"].eyebrow == "Case Overview"
+    assert SECTION_CONTENT["evaluation_types"].eyebrow == ""
+    assert SECTION_CONTENT["evaluation_types"].title == "Evaluation Types"
+    assert SECTION_CONTENT["trends"].eyebrow == ""
+    assert SECTION_CONTENT["trends"].title == "Workflow Trends"
+    assert SECTION_CONTENT["staff"].eyebrow == ""
+    assert SECTION_CONTENT["staff"].title == "Submission Activity"
+    assert not (SECTION_CONTENT["staff"].description or "").endswith(".")
+    assert CHART_CONTENT["submitted_by_workload"].title == "Submission volume by staff"
     assert (
-        SECTION_CONTENT["evaluation_types"].title
-        == "Evaluation Cases by Evaluation Type"
+        CHART_CONTENT["submitted_by_date_activity"].title
+        == "Cases submitted by staff and date"
     )
-    assert EVALUATION_TYPE_TABLE.title == "Evaluation Progress"
+    assert CHART_CONTENT["daily_closures"].title == "Daily completed cases"
+    assert CHART_CONTENT["closed_by_month"].title == "Cases completed by month"
+    assert (
+        CHART_CONTENT["backlog_trend"].title
+        == "Backlog trend — open cases over {backlog_age_days:g} days"
+    )
+    assert CHART_CONTENT["age_trend"].title == "Median open-case age trend"
+    assert EVALUATION_TYPE_TABLE.title == "Evaluation progress"
     assert "Completed cases have reached End" in (EVALUATION_TYPE_TABLE.help_text)
-    assert EVALUATION_TYPE_TABLE.header_labels["total_count"] == "Total Cases"
+    assert EVALUATION_TYPE_TABLE.header_labels["total_count"] == "Total cases"
     assert set(EVALUATION_TYPE_TABLE.header_labels) == {
         "evaluation_type",
         "total_count",
@@ -197,13 +211,16 @@ def test_observation_chips_preserve_labels_and_escape_html():
     markup = _table_html(pd.DataFrame({
         "status": statuses,
         "step_name": ['<Workflow & "review">'] * 6 + [None, pd.NA, float("nan"), ""],
+        "exception_reasons": ["Idle >= 3 days; Missing submitter"] * 6 + [None, pd.NA, float("nan"), ""],
     }))
-    assert markup.count('class="observation-chip workflow-chip"') == 6
-    assert markup.count('status-progress') == 2
-    assert markup.count('status-review') == 2
-    assert markup.count('status-completed') == 1
-    assert markup.count('status-unknown') == 1
-    assert markup.count('aria-hidden="true" focusable="false"') == 5
+    assert markup.count('class="observation-step"') == 6
+    assert markup.count('class="role-dot" data-role="other"') == 6
+    assert markup.count('class="observation-status status-progress"') == 2
+    assert markup.count('class="observation-status status-review"') == 2
+    assert markup.count('class="observation-status status-completed"') == 1
+    assert markup.count('class="observation-status status-unknown"') == 1
+    assert markup.count('data-reason-kind="timing">Idle ≥ 3 days</span>') == 6
+    assert markup.count('data-reason-kind="data">Missing submitter</span>') == 6
     for label in ["In Progress", "Needs Review", "Completed"]:
         assert f">{label}</span>" in markup
     assert '&lt;Unknown &amp; &quot;pending&quot;&gt;' in markup

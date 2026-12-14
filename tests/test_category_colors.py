@@ -141,7 +141,13 @@ def test_staff_heatmap_keeps_shared_blue_intensity_scale() -> None:
 
     heatmap = _submitted_by_date_heatmap(table)
     colorscale = [color for _, color in heatmap.data[0].colorscale]
-    assert colorscale == [theme.value("primary-soft"), theme.value("primary")]
+    assert colorscale == [
+        theme.value("matrix-empty"),
+        theme.value("heatmap-step-1"),
+        theme.value("heatmap-step-2"),
+        theme.value("heatmap-step-3"),
+        theme.value("heatmap-step-4"),
+    ]
 
 
 def test_status_colors_match_compact_source_labels() -> None:

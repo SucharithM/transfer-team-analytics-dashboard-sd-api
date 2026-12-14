@@ -164,11 +164,9 @@ def test_large_preview_browser(page, tmp_path, scenario):
         expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
     for width in (1440, 390):
         page.set_viewport_size({'width': width, 'height': 900})
-        for tab in ('case-metrics-panel', 'aging-panel', 'risk-panel', 'evaluation-types-panel', 'trends-panel', 'staff-panel', 'staff-date-panel', 'exceptions-panel'):
+        for tab in ('case-metrics-panel', 'aging-panel', 'risk-panel', 'evaluation-types-panel', 'trends-panel', 'staff-panel', 'exceptions-panel'):
             if tab in ('case-metrics-panel', 'aging-panel', 'risk-panel'):
                 page.locator('#tab-operations-panel').evaluate('(node) => node.click()')
-            elif tab == 'staff-date-panel':
-                page.locator('#tab-staff-panel').evaluate('(node) => node.click()')
             page.locator('#tab-' + tab).evaluate('(node) => node.click()')
             page.wait_for_function('(id) => !document.getElementById(id).hidden', arg=tab)
             assert page.locator('#' + tab).is_visible()

@@ -162,28 +162,39 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
         assert f"<h2>{title}</h2>" in html_text
     assert "Cases completed — last 7 days" in html_text
     assert "Open cases by submitter over time" not in html_text
-    assert "Daily Completed Cases" in html_text
+    assert "Daily completed cases" in html_text
     assert "grouped as Other" in html_text
     assert '"hole":0.58' not in html_text
-    assert html_text.count('class="card-count-pill"') == 6
+    assert html_text.count('class="card-count-pill"') == 10
+    assert 'class="staff-grid"' in html_text
+    assert 'id="staff-volume-drilldown"' in html_text
+    assert 'id="staff-volume-inspect"' in html_text
+    assert 'class="staff-heatmap-scale"' in html_text
+    assert "Staff activity" not in html_text
     assert 'class="status-kpi-grid"' in html_text
     assert 'class="status-bar-svg"' in html_text
     assert '<div class="risk-grid">' in html_text
     assert 'id="evaluation-type-summary-table"' in html_text
-    assert "Case Overview" in html_text
-    assert "Evaluation Cases by Evaluation Type" in html_text
-    assert "Evaluation Progress" in html_text
-    assert "Total Cases" in html_text
+    assert 'id="evaluation-type-drilldown"' in html_text
+    assert 'class="table-sort-button"' in html_text
+    assert 'class="eval-pct-bar"' in html_text
+    assert 'id="eval-open-backlog-card"' not in html_text
+    assert 'id="eval-timing-card"' not in html_text
+    assert 'id="eval-type-mix-visual"' not in html_text
+    assert "Case Overview" not in html_text
+    assert "Evaluation Types" in html_text
+    assert "Evaluation progress" in html_text
+    assert "Total cases" in html_text
     assert "Package mix" not in html_text
     assert "Total Packages" not in html_text
-    assert "Median Case-Open Age" in html_text
-    assert "Median Completion Time" in html_text
+    assert "Median open age" in html_text
+    assert "Median completion time" in html_text
     assert "Each median includes its valid/total sample" not in html_text
     assert "evaluation-type-table" in html_text
     assert "evaluation-type-section" not in html_text
     assert ".evaluation-type-table-container .table-card-header" not in html_text
-    assert ".evaluation-type-table th," in html_text
-    assert "min-width: 1080px" in html_text
+    assert ".data-table.evaluation-type-table th," in html_text
+    assert "min-width: 760px" in html_text
     assert "Service Performance" not in html_text
     assert "evaluation-type-grid" not in html_text
     assert 'id="plot-evaluation-type-volume"' not in html_text
@@ -212,11 +223,11 @@ def test_dashboard_uses_executive_title_and_updated_chart_layout(tmp_path) -> No
         'aria-labelledby="evaluation-types-title"'
     ) < html_text.index('aria-labelledby="trends-title"')
     assert (
-        html_text.index('aria-label="Cases Completed by Month"')
-        < html_text.index('aria-label="Daily Completed Cases"')
+        html_text.index('aria-label="Daily completed cases"')
+        < html_text.index('aria-label="Cases completed by month"')
         < html_text.rindex('aria-label="Cases completed — last 7 days"')
-        < html_text.index('aria-label="Backlog Trend — Open Cases Over 7 Days Old"')
-        < html_text.index('aria-label="Median Open-Case Age Trend"')
+        < html_text.index('aria-label="Backlog trend — open cases over 7 days"')
+        < html_text.index('aria-label="Median open-case age trend"')
     )
     assert html_text.index('aria-label="Open cases by submitter"') < html_text.index(
         'aria-label="Median open-case age by workflow step"'

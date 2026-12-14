@@ -32,7 +32,6 @@ def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_pa
         "Outside, Person", exact=True
     )).to_be_visible()
 
-    _select_tab(page, "staff-date-panel")
     expect(page.locator("#plot-submitted-by-date-activity .ytick").get_by_text(
         "Outside, Person", exact=True
     )).to_be_visible()
@@ -42,8 +41,8 @@ def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_pa
 def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp_path, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _open(page, _report(tmp_path / 'scrollbar.html'))
-    for section, scrolling in [('staff-panel', False), ('trends-panel', True),
-                               ('staff-panel', False)]:
+    for section, scrolling in [('evaluation-types-panel', False), ('trends-panel', True),
+                               ('evaluation-types-panel', False)]:
         _select_tab(page, '' + section)
         _settled(page)
         assert page.evaluate('document.documentElement.scrollHeight > innerHeight') == scrolling
@@ -72,11 +71,12 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
     assert page.locator('#overview-panel dialog').count() == 0
     assert not trigger.get_attribute('aria-expanded')
     for tab in ('overview-panel', 'operations-panel', 'aging-panel', 'risk-panel',
-                'evaluation-types-panel', 'trends-panel', 'staff-panel',
-                'staff-date-panel', 'exceptions-panel'):
+                'evaluation-types-panel', 'trends-panel', 'trends-history-panel',
+                'staff-panel', 'exceptions-panel'):
         _select_tab(page, '' + tab)
         _settled(page)
         _open_navigation(page)
+        _settled(page)
         trigger.scroll_into_view_if_needed()
         before = page.evaluate('({hash: location.hash, y: scrollY})')
         height = page.locator('#' + tab).bounding_box()['height']
@@ -152,7 +152,6 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
 def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
     _open(page, _report(tmp_path / 'report.html'))
     _select_tab(page, 'staff-panel')
-    _select_tab(page, 'staff-date-panel')
     _settled(page)
     page.locator('#show-workflow-guide').click()
     expect(page.locator('#workflow-guide')).to_be_visible()
@@ -166,7 +165,7 @@ def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     page.emulate_media(media='screen')
     expect(page.locator('#workflow-guide')).to_be_hidden()
-    expect(page.locator('#staff-date-panel')).to_be_visible()
+    expect(page.locator('#staff-panel')).to_be_visible()
 
 
 def _assert_framed(page, tip):
@@ -247,7 +246,7 @@ def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, widt
     _open(page, _report(tmp_path / "report.html"))
     _select_tab(page, 'operations-panel')
     for tab in ("case-metrics-panel", "aging-panel", "risk-panel", "evaluation-types-panel",
-                "trends-panel", "staff-panel", "staff-date-panel", "exceptions-panel"):
+                "trends-panel", "trends-history-panel", "staff-panel", "exceptions-panel"):
         _select_tab(page, tab)
         _settled(page)
         for trigger in page.locator("#" + tab + " .info-button:visible").all():
@@ -344,7 +343,7 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
     assert all(samples[index + 1]["y"] <= samples[index]["y"] + 2 for index in range(len(samples) - 1))
     assert page.locator('#exceptions-panel').bounding_box()['y'] >= 0
     page.evaluate("""() => {
-      ['operations-panel', 'risk-panel', 'staff-panel', 'staff-date-panel', 'operations-panel', 'aging-panel']
+      ['operations-panel', 'risk-panel', 'staff-panel', 'trends-panel', 'operations-panel', 'aging-panel']
         .forEach((id, index) => setTimeout(() => document.getElementById('tab-' + id).click(), index * 25));
     }""")
     expect(page.locator("#tab-aging-panel")).to_have_attribute("aria-selected", "true")
@@ -360,7 +359,6 @@ def test_reduced_motion_and_print_finish_pending_transitions(page, tmp_path):
     page.emulate_media(reduced_motion="reduce")
     _open(page, _report(tmp_path / "report.html"))
     _select_tab(page, "staff-panel")
-    _select_tab(page, "staff-date-panel")
     _settled(page)
     assert page.evaluate("document.getAnimations().length") == 0
     page.emulate_media(reduced_motion="no-preference")
@@ -446,3 +444,116 @@ def test_empty_sidebar_reaches_bottom_on_large_displays(page, tmp_path):
             bounds = page.locator('.dashboard-sidebar').bounding_box()
             assert bounds['y'] + bounds['height'] == pytest.approx(height, abs=1)
             expect(page.locator('.sidebar-generated-at')).to_be_in_viewport()
+
+
+def test_evaluation_type_table_sorting_and_drilldown(page, tmp_path):
+    from workflow_dashboard.analytics import build_analytics
+    from workflow_dashboard.config import DashboardConfig
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from .test_analytics_cohorts import GENERATED_AT
+    from .test_outputs import _history_frames
+    import pandas as pd
+
+    cases = pd.DataFrame(
+        [
+            {
+                "record_id": "intl-backlog-1",
+                "item_label": "International Transcript Evaluation | Student One | College A",
+                "step_name": "Faculty Evaluator - Initial Review",
+                "status": "InProgress",
+                "owner": "Staff Member A",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=20),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=5),
+                "age_days": 20.0,
+                "idle_days": 5.0,
+            },
+            {
+                "record_id": "intl-recent-2",
+                "item_label": "International Transcript Evaluation | Student Two | College B",
+                "step_name": "Transcript Evaluator",
+                "status": "NeedsReview",
+                "owner": "Staff Member B",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=2),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=1),
+                "age_days": 2.0,
+                "idle_days": 1.0,
+            },
+            {
+                "record_id": "nr-open-1",
+                "item_label": "No-Rule Transcript Evaluation | Student Three | College C",
+                "step_name": "Transcript Evaluator - Final Review",
+                "status": "InProgress",
+                "owner": "Staff Member A",
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=10),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=1),
+                "age_days": 10.0,
+                "idle_days": 1.0,
+            },
+            {
+                "record_id": "nr-done-2",
+                "item_label": "No-Rule Transcript Evaluation | Student Four | College D",
+                "step_name": "End",
+                "status": "Completed",
+                "owner": "Staff Member A",
+                "is_terminal": True,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=12),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=6),
+                "age_days": 6.0,
+                "idle_days": 6.0,
+            },
+            {
+                "record_id": "nr-done-3",
+                "item_label": "No-Rule Transcript Evaluation | Student Five | College E",
+                "step_name": "End",
+                "status": "Completed",
+                "owner": "Staff Member A",
+                "is_terminal": True,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=8),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 4.0,
+                "idle_days": 4.0,
+            },
+        ]
+    )
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    history, owners = _history_frames(analytics)
+    report_path = tmp_path / "eval-interactive.html"
+    render_dashboard(
+        df=cases, analytics=analytics, history=history, owner_history=owners, output_path=report_path
+    )
+    _open(page, report_path)
+    _select_tab(page, "evaluation-types-panel")
+    _settled(page)
+
+    # Default sort is Total cases descending: No-Rule (3) then International (2)
+    rows = page.locator(".evaluation-type-table tbody tr")
+    assert rows.nth(0).get_attribute("data-eval-type") == "No-Rule"
+    assert rows.nth(1).get_attribute("data-eval-type") == "International"
+
+    # Sort by Open cases descending -> International (2) moves first; All types stays in tfoot
+    page.locator('.table-sort-button[data-sort-key="open"]').click()
+    assert rows.nth(0).get_attribute("data-eval-type") == "International"
+    expect(page.locator(".evaluation-type-table tfoot th")).to_have_text("All types")
+
+    # Click International row trigger to open drilldown
+    intl_trigger = page.locator('.eval-type-trigger[data-eval-type="International"]')
+    intl_trigger.click()
+    drilldown = page.locator("#evaluation-type-drilldown")
+    expect(drilldown).to_be_visible()
+    expect(page.locator("#evaluation-type-drilldown-title")).to_have_text("International")
+    expect(page.locator("#evaluation-type-drilldown-rows tr")).to_have_count(2)
+    # Oldest case first
+    expect(page.locator("#evaluation-type-drilldown-rows tr").first.locator("td").first).to_have_text("intl-backlog-1")
+
+    # Filter to Backlog only
+    page.locator('[data-eval-filter="backlog"]').click()
+    expect(page.locator("#evaluation-type-drilldown-rows tr")).to_have_count(1)
+    expect(page.locator('[data-eval-filter="backlog"]')).to_have_attribute("aria-pressed", "true")
+
+    # Close drawer and verify focus returns to trigger
+    page.locator("#evaluation-type-drilldown-clear").click()
+    expect(drilldown).to_be_hidden()
+    expect(intl_trigger).to_be_focused()

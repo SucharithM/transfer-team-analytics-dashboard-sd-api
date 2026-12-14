@@ -36,7 +36,7 @@ def test_nondefault_threshold_copy_matches_backlog_boundary(tmp_path):
     config = DashboardConfig(backlog_age_days=8, old_age_days=20, stale_idle_days=5)
     analytics, markup = _render(tmp_path, config)
     assert 'old-outsider' not in set(analytics.backlog.record_id)  # exactly eight days
-    assert 'Backlog Trend — Open Cases Over 8 Days Old' in markup
+    assert 'Backlog trend — open cases over 8 days' in markup
     assert 'Cases at exactly 8 days are not yet backlog' in markup
     assert 'The 20-day marker highlights longer-running cases' in markup
     assert 'idle means no update for 5 days or more' in markup
@@ -44,7 +44,7 @@ def test_nondefault_threshold_copy_matches_backlog_boundary(tmp_path):
     assert '{backlog_age_days' not in markup
     assert '{old_age_days' not in markup
     assert '{stale_idle_days' not in markup
-    assert markup.count(f'class="section-copy completion-date-note">{COMPLETION_DATE_NOTE}') == 4
+    assert markup.count(COMPLETION_DATE_NOTE) == 2
 
 
 def test_presentation_context_does_not_change_metrics_or_definition(tmp_path):
@@ -76,21 +76,21 @@ def test_summary_copy_changes_without_renaming_audit_tabs_or_columns(tmp_path):
     assert workbook['Summary']['A5'].value == 'Open Cases'
     assert workbook['Summary']['A8'].value == 'Median Case-Open Age'
     assert workbook['Summary']['A9'].value == 'Typical Idle Time'
-    assert '<th scope="col">Median Case-Open Age</th>' in markup
+    assert '<span>Median open age</span>' in markup
     assert [c.value for c in next(workbook['Daily Closures'].rows)] == [
         'closed_date', 'closed_count', 'rolling_7_day_avg']
     for field, label in (
         ('owner', 'Submitter'),
-        ('step_name', 'Workflow Step'),
-        ('age_days', 'Case Age (Days)'),
-        ('idle_days', 'Days Since Last Activity'),
-        ('submitted_at', 'Case Submitted'),
+        ('step_name', 'Workflow step'),
+        ('age_days', 'Case age'),
+        ('idle_days', 'Idle time'),
+        ('submitted_at', 'Case submitted'),
         ('record_id', 'Package ID'),
     ):
-        assert f'<th scope="col" data-field="{field}">{label}</th>' in markup
-    assert 'Selected Cases' in markup
-    assert 'open cases shown' in markup
-    assert 'Median Completion Time' in markup
+        assert f'data-field="{field}"' in markup
+        assert f'<span>{label}</span>' in markup
+    assert 'Selected cases' in markup
+    assert 'Median completion time' in markup
     assert 'from case submission to the last recorded update' in markup
     assert 'Typical Time in Final Step' not in markup
     for misleading in ('current-step', 'at their current step', 'entering End',

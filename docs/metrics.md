@@ -2,99 +2,101 @@
 
 ## Core definitions
 
-- **Case** means one evaluation package, identified by Package ID. A student
-  can have several cases.
-- **Completion** requires the normalized workflow step `End`. Cases at all
-  other steps are open, regardless of status.
-- **Backlog** includes open cases with a valid age above the configured
-  threshold. At the seven-day default, a case must be older than seven days.
-- **Age and idle time** measure elapsed time since `submissionDate` and last
-  activity, respectively. Age includes inactivity and spans workflow steps.
-- **Completion date** is estimated from `lastActivityDate` for cases at `End`
-  because the API omits a completion timestamp. Later activity can change it.
-- **Timezone** is `America/New_York`, including daylight saving. Zone-less API
-  timestamps use this zone. Normalized CSV timestamps use UTC.
+A case is one evaluation package identified by Package ID; a single student can
+have multiple cases. A case counts as completed only when its normalized
+workflow step is `End`. Cases at all other steps are open, regardless of status.
 
-## Staff attribution and compatibility
+Backlog counts open cases whose valid age exceeds the configured threshold
+(strictly greater than 7 days by default). Age measures elapsed time since
+`submissionDate`, and idle time measures elapsed time since last activity; age
+includes inactivity and spans workflow steps.
 
-Staff charts show original submitters with eligible cases, merging names that
-differ only in capitalization or spacing. Blank names use `Missing Name Data`.
-The heatmap uses cases with valid submission dates. Set `WORKFLOW_TEAM_MEMBERS`
-or desktop `team_members` to assign chart colors in list order.
+Because the API has no completion timestamp, completion dates are estimated
+from `lastActivityDate` for cases at `End` and can shift if later activity is
+recorded. Dashboard timestamps use `America/New_York` (including daylight
+saving), which is also assumed for zone-less API timestamps. Normalized CSV
+timestamps use UTC.
 
-Workbook sheet names, CSV columns, metric keys, source statuses, and environment
-variables are stable across presentation wording changes.
+## Staff attribution
+
+Staff views group eligible cases by original submitter, merging names that
+differ only in capitalization or whitespace. Blank submitters map to
+`Missing Name Data` and appear below named staff. Dated submission activity
+uses only cases with valid submission dates and applies square-root intensity
+scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and desktop `team_members`
+remain supported configuration settings.
 
 ## Historical trend definitions
 
-Trend series group snapshots by a metric-definition hash covering source, workflow
-and status filters, included workflows, thresholds, submitter grouping, and
-timezone. Charts use the latest run per Eastern calendar day. SQLite and workbook
-history retain every eligible run.
+Trend series group snapshots by a metric-definition hash covering source,
+workflow and status filters, included workflows, thresholds, submitter
+grouping, and timezone. Charts plot the latest run per Eastern calendar day,
+while SQLite and workbook history retain every eligible run.
 
 Increment `METRIC_DEFINITION_VERSION` in `workflow_dashboard/history.py` when
-populations or formulas change. Presentation and app version changes share the
-existing series. Schema versions are independent. Archive incompatible databases
-before running the new version, which rejects them without mutation.
+populations or formulas change. Presentation wording and app version updates
+share the existing series, and workbook sheet names, CSV columns, metric keys,
+source statuses, and environment variables remain stable across wording changes.
+Schema versions are independent; archive incompatible databases before running
+a new version, which rejects them without modifying the file.
 
-## Numeric precision
+## Numeric precision and invalid timing
 
 Analytics, history, and normalized CSV retain full precision. Displayed
 durations and averages round half up to one decimal (`23.05` becomes `23.1`).
-CSV prefixes formula-like strings with an apostrophe. Excel stores source
+CSV prefixes formula-like strings with an apostrophe, and Excel stores source
 strings as literal text.
 
-Workload bar and status proportion percentages use all cases in each chart.
-The status chart combines spelling variants such as `NeedsReview` and `Needs Review`.
+Workload bar and status percentages use all cases in each chart as the
+denominator. Status totals merge spelling variants such as `NeedsReview` and
+`Needs Review`.
 
-Normalized data retains negative durations. Observations flag future timestamps
-and activity before submission. Invalid timing stays in inventory totals and
-is excluded from affected medians, maxima, aging, valid-data counts, and dated
-activity metrics. A negative submission-to-activity interval invalidates the
-completion duration. Completion counts still use any otherwise valid inferred date.
+Normalized data retains negative durations, and observations flag future
+timestamps and activity before submission. Invalid timing stays in inventory
+totals but is excluded from affected medians, maxima, aging bands, valid-data
+counts, and dated activity metrics. A negative submission-to-activity interval
+invalidates completion duration, while completion counts still use any
+otherwise valid inferred completion date.
 
 ## Median completeness
 
-Open-age and idle medians use all open cases as the coverage denominator. Age
-requires a valid non-negative duration. Idle time requires a parsed activity
-timestamp no later than the report time and, when submission is present, no
-earlier than submission. Below 95% coverage by default, the report shows
-**Insufficient Data** and valid/total counts. Otherwise, coverage is available
-in help and the audit workbook.
+Open-age and idle medians use all open cases as the coverage denominator. Valid
+age requires a non-negative duration; valid idle time requires a parsed
+activity timestamp at or before report time and, when submission is present, at
+or after submission. Below 95% coverage (the default), the report shows
+Insufficient Data with valid/total counts; otherwise coverage appears in help
+and the audit workbook.
 
 `WORKFLOW_MIN_WAIT_COMPLETENESS`, `WORKFLOW_MIN_IDLE_COMPLETENESS`, and
-`WORKFLOW_MIN_COMPLETION_COMPLETENESS` accept values from 0 to 1. **Age By
-Step** checks each step separately and shows **Insufficient Data** with
-valid/total counts for under-covered steps. Bars show step medians and the
-reference line shows the overall median. Valid zero durations remain zero.
+`WORKFLOW_MIN_COMPLETION_COMPLETENESS` accept values from 0 to 1. Workflow step
+aging checks each step separately and shows Insufficient Data with valid/total
+counts for under-covered steps. Valid zero durations remain zero.
 
-Monthly completion volume counts all eligible `End` cases. Completion-time
-medians require both timestamps and a valid non-negative interval. Low coverage
-suppresses the median only. The workbook retains snapshot age coverage and
-monthly completion coverage from history.
+Monthly completion volume counts all eligible `End` cases, while
+completion-time medians require both timestamps and a valid non-negative
+interval. Low coverage suppresses only the median; the workbook retains
+snapshot age coverage and monthly completion coverage from history.
 
-## Aging and action groups
+## Aging bands and risk thresholds
 
-Workflow aging uses lower-inclusive day bands `[0, 3)`, `[3, 7)`, `[7, 14)`,
+Workflow aging uses lower-inclusive day bands: `[0, 3)`, `[3, 7)`, `[7, 14)`,
 `[14, 30)`, `[30, 60)`, and `[60, infinity)`. Missing or invalid ages count
-toward step totals and appear in hover counts outside the bands.
+toward step totals and appear in hover details outside the bands.
 
-The age × idle-time matrix uses backlog, aged-case, and stale thresholds of
-7, 14, and 3 days by default. A case counts as idle once time since its last
-update reaches the stale threshold. Axes use a square-root scale labeled in
-days. The coverage line accounts for cases excluded for invalid timing. Action
-groups list Package ID, Item Label, workflow step, age, idle time, and last
-activity in Eastern time.
-Item Label can contain student names and institutions.
+The age × idle-time risk matrix uses default thresholds of 7 days (backlog),
+14 days (aged), and 3 days (idle, inclusive at the threshold), plotted on
+square-root day axes with an exclusion note for cases lacking valid timing.
 
 ## Evaluation-type summary
 
-Labels require three nonempty pipe-delimited fields
-(`evaluation type | person | institution`). The summary uses the type with any
-trailing `Transcript Evaluation` removed. Malformed labels use `Unclassified`.
-Case Observations and exports retain full labels. See [Security](../SECURITY.md).
+Evaluation types parse from three nonempty pipe-delimited fields in Item Label
+(`evaluation type | person | institution`), stripping any trailing
+`Transcript Evaluation` and mapping malformed labels to `Unclassified`. Full
+Item Labels, which can contain student names and institutions, are retained in
+Case observations, drilldowns, and exports; see [Security](../SECURITY.md).
 
-The table shows total, open, and completed cases. Completion rate divides
-completed cases by total cases. Open age runs from submission to report time.
-Completion time runs from submission to valid last activity at or before report
-time for `End` cases. Each type applies completeness thresholds to its medians.
+Completion rate divides completed cases by total cases. Open age runs from
+submission to report time, and completion time runs from submission to valid
+last activity at or before report time for `End` cases. Each evaluation type
+applies completeness thresholds to its medians, showing valid/total coverage
+when dates are missing or below threshold and a dash when a group has no cases.
