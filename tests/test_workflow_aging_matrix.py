@@ -209,8 +209,8 @@ def test_matrix_distinguishes_large_young_and_small_aged_queues() -> None:
     ) == 1
     assert len(chart.layout.shapes) == 1
     assert chart.layout.shapes[0].x0 == 1.5
-    assert "Backlog (>7 days)" in [a.text for a in chart.layout.annotations]
-    assert "Within 7 days" in [a.text for a in chart.layout.annotations]
+    assert "7+ days" in [a.text for a in chart.layout.annotations]
+    assert "Under 7 days" in [a.text for a in chart.layout.annotations]
     # Non-zero cells get a perceptual floor above the empty-cell zero baseline.
     assert trace.z[syllabi_index][0] == 0.0
     assert trace.z[syllabi_index][5] > 5 * 2.0 + 0.32

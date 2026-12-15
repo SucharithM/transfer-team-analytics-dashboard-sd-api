@@ -152,6 +152,7 @@ def test_overfilled_pages_advance_by_actual_response_length(monkeypatch) -> None
         "unique_records": 205,
         "duplicate_records": 0,
         "pagination_validated": True,
+        "session_scope": None,
     }
 
 

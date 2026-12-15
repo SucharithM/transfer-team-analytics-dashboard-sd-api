@@ -29,9 +29,10 @@ remain supported configuration settings.
 ## Historical trend definitions
 
 Trend series group snapshots by a metric-definition hash covering source,
-workflow and status filters, included workflows, thresholds, submitter
-grouping, and timezone. Charts plot the latest run per Eastern calendar day,
-while SQLite and workbook history retain every eligible run.
+workflow and status filters, included workflows, authenticated/configured history
+scope, thresholds, submitter grouping, and timezone. Charts plot the latest run
+per Eastern calendar day, while SQLite and workbook history retain every eligible
+run.
 
 Increment `METRIC_DEFINITION_VERSION` in `workflow_dashboard/history.py` when
 populations or formulas change. Presentation wording and app version updates

@@ -148,6 +148,10 @@ def test_large_preview_browser(page, tmp_path, scenario):
     _open(page, path)
     page.locator('#tab-trends-panel').click()
     for key in ('closed-by-month', 'daily-closures', 'backlog-trend', 'age-trend'):
+        if key in ('closed-by-month', 'daily-closures'):
+            page.locator('#tab-trends-completions-panel').click()
+        else:
+            page.locator('#tab-trends-history-panel').click()
         plot = page.locator('#plot-' + key)
         group = plot.locator('xpath=ancestor::div[contains(@class, "chart-container")]').locator('[role="group"]')
         if scenario == 'edge' and key == 'age-trend':

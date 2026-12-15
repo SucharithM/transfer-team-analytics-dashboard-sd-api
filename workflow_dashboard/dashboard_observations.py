@@ -30,7 +30,11 @@ def format_reason_label(reason: str) -> str:
 def observation_reason_kind(reason: str) -> str:
     """Classify an observation reason as data-integrity ('data') or timing ('timing')."""
     lower = str(reason).strip().casefold()
-    if lower.startswith('missing ') or 'after report' in lower or 'before case' in lower:
+    if (
+        lower.startswith(("missing ", "unusable ", "conflicting "))
+        or "after report" in lower
+        or "before case" in lower
+    ):
         return 'data'
     return 'timing'
 

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import multiprocessing as mp
 import os
+import re
 import time
 from collections import deque
 from dataclasses import replace
@@ -16,35 +16,48 @@ import requests
 from .api_client import (
     ApiConfigurationError,
     ApiCredentialDisclosureError,
+    ApiResourceLimitError,
     PaginationIntegrityError,
     WorkflowApiClient,
+    contains_secret,
     inspect_payload,
 )
 from .config import DashboardConfig, DEFAULT_API_URL, ETRIEVE_PACKAGES_PATH, is_secure_api_url
-from .process_guard import ProcessGuard
 from .diagnostics import (
+    MAX_EVENTS,
+    accept_worker_event,
+    bind_emitter,
     capture,
     emit,
-    bind_emitter,
     enabled,
     operation,
     validate_event,
-    accept_worker_event,
-    MAX_EVENTS,
 )
+from .process_guard import ProcessGuard
 
 SIGN_IN_TIMEOUT = 600
 EMPTY_TAB_GRACE_SECONDS = 10
-EMPTY_TAB_GRACE_SECONDS = 10
+_SESSION_SCOPE_RE = re.compile(r"^jwt:[0-9a-f]{64}\Z")
+_SANDBOX_ERROR_MARKERS = (
+    "sandbox",
+    "setuid",
+    "suid",
+    "namespace",
+    "seccomp",
+    "zygote",
+    "job object",
+)
 MESSAGES = {
     "cancelled": "Generation cancelled. No dashboard was created.",
-    "timeout": "Sign-in timed out. Click Generate Dashboard to try again.",
+    "timeout": "Sign-in or record fetching timed out. Click Generate Dashboard to try again.",
     "closed": "The browser session ended before workflow access was available. Start again to sign in.",
     "expired": "Your eTrieve session expired. Sign in again; fetching will restart from the beginning.",
     "forbidden": "Your account cannot access these workflow records. Contact your eTrieve administrator.",
     "network": "Cannot reach the workflow API. Check your network and try again.",
     "integrity": "The API returned incomplete or malformed records. Nothing was generated; try again.",
+    "limit": "The workflow API response exceeded configured size or record limits. Nothing was generated.",
     "browser": "Cannot complete browser sign-in. Check that the selected browser is installed and workplace policy permits automation.",
+    "sandbox": "Cannot start the sign-in browser with Chromium sandboxing enabled. Check workplace browser policy or contact your administrator.",
     "navigation": "The sign-in page could not open. Check the configured tenant URL and your network, then try again.",
     "signin": "The browser session failed while waiting for workflow access after sign-in. Start again and complete MFA in the app's separate browser window.",
     "browser_cleanup": "The sign-in browser did not close safely. Nothing was generated; start again to try a fresh sign-in.",
@@ -96,6 +109,14 @@ def bearer_from_request(request, *, api_url: str = DEFAULT_API_URL) -> str | Non
     if len(parts) != 2 or parts[0].casefold() != "bearer":
         return None
     return parts[1]
+
+
+def _classify_launch_error(error: BaseException) -> str:
+    """Classify Playwright launch failures locally inside the worker without forwarding text."""
+    text = str(error).casefold()
+    if any(marker in text for marker in _SANDBOX_ERROR_MARKERS):
+        return "sandbox"
+    return "browser"
 
 
 def _fetch_with_browser(
@@ -158,11 +179,18 @@ def _fetch_with_browser(
     try:
         send(("progress", "signin"))
         with sync_playwright() as playwright:
-            with operation("browser.launch"):
-                launch_options = {"channel": channel, "headless": False}
-                if channel == "msedge":
-                    launch_options["args"] = ["--enable-automation"]
-                browser = playwright.chromium.launch(**launch_options)
+            try:
+                with operation("browser.launch"):
+                    launch_options = {
+                        "channel": channel,
+                        "headless": False,
+                        "chromium_sandbox": True,
+                    }
+                    if channel == "msedge":
+                        launch_options["args"] = ["--enable-automation"]
+                    browser = playwright.chromium.launch(**launch_options)
+            except PlaywrightError as exc:
+                raise BrowserAuthError(_classify_launch_error(exc)) from None
             version = getattr(browser, "version", None)
             if type(version) is str:
                 emit("browser.version", browser_version=version)
@@ -259,13 +287,21 @@ def _fetch_with_browser(
                 close_browser_resource(browser)
         emit("browser.driver_close.done")
 
+        # Start the dedicated fetch budget at the phase change, not during sign-in.
+        fetch_deadline = time.monotonic() + config.fetch_timeout_seconds
+
         def check_cancel():
             if cancel.is_set():
                 raise BrowserAuthError("cancelled")
+            if time.monotonic() >= fetch_deadline:
+                raise BrowserAuthError("timeout")
             send(("progress", "fetching"))
 
         client = WorkflowApiClient(
-            config, bearer_token=token, before_request=check_cancel
+            config,
+            bearer_token=token,
+            before_request=check_cancel,
+            deadline=fetch_deadline,
         )
         if inspect_only:
             page = client.fetch_page(offset=0, take=config.api_take)
@@ -280,8 +316,7 @@ def _fetch_with_browser(
             records, metadata = client.fetch_all_records()
             result = {"records": records, "fetch": metadata}
         # Do not forward an API response that echoes the bearer into records or metadata.
-        serialized = json.dumps(result, ensure_ascii=True)
-        if json.dumps(token, ensure_ascii=True)[1:-1] in serialized:
+        if contains_secret(result, token):
             raise BrowserAuthError("containment")
         check_cancel()
         return result
@@ -341,11 +376,15 @@ def _worker(
         outcome = ("result", result)
     except BrowserAuthError as exc:
         outcome = ("error", exc.code)
+    except TimeoutError:
+        outcome = ("error", "timeout")
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else None
         outcome = ("error", {401: "expired", 403: "forbidden"}.get(status, "network"))
     except ApiCredentialDisclosureError:
         outcome = ("error", "containment")
+    except ApiResourceLimitError:
+        outcome = ("error", "limit")
     except ApiConfigurationError:
         outcome = ("error", "redirect")
     except requests.exceptions.JSONDecodeError:
@@ -387,6 +426,19 @@ def browser_fetch(
         )
 
 
+def _valid_result_payload(value: object) -> bool:
+    if type(value) is not dict:
+        return False
+    fetch = value.get("fetch")
+    if isinstance(fetch, dict) and "session_scope" in fetch:
+        scope = fetch["session_scope"]
+        if scope is not None and (
+            type(scope) is not str or not _SESSION_SCOPE_RE.fullmatch(scope)
+        ):
+            return False
+    return True
+
+
 def _browser_fetch(config, *, cancel, progress, channel, inspect_only, sign_in_timeout):
     """Return only after the worker and its browser descendants have exited."""
     if (
@@ -425,7 +477,8 @@ def _browser_fetch(config, *, cancel, progress, channel, inspect_only, sign_in_t
     started = False
     terminal = None
     terminal_time = None
-    deadline = time.monotonic() + sign_in_timeout + 1800
+    fetching_started = False
+    deadline = time.monotonic() + sign_in_timeout + 30
     diagnostic_count = 0
     try:
         try:
@@ -491,6 +544,11 @@ def _browser_fetch(config, *, cancel, progress, channel, inspect_only, sign_in_t
                         ):
                             emit("worker.transport.failed")
                             raise BrowserAuthError("worker")
+                        if value == "fetching" and not fetching_started:
+                            fetching_started = True
+                            deadline = (
+                                time.monotonic() + config.fetch_timeout_seconds + 30
+                            )
                         if progress is not None:
                             progress(value)
                     elif kind in ("result", "error"):
@@ -499,7 +557,7 @@ def _browser_fetch(config, *, cancel, progress, channel, inspect_only, sign_in_t
                         ):
                             emit("worker.transport.failed")
                             raise BrowserAuthError("worker")
-                        if kind == "result" and type(value) is not dict:
+                        if kind == "result" and not _valid_result_payload(value):
                             emit("worker.transport.failed")
                             raise BrowserAuthError("worker")
                         terminal = (kind, value)

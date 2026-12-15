@@ -28,6 +28,20 @@ PRIVATE_DIRECTORIES = {
     ".private", ".publication", ".venv", "venv", "env", "outputs", "build", "dist",
     "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".cache",
 }
+DATED_EXPORT_DIR = re.compile(
+    r"^\d{4}-\d{2}-\d{2}_(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\Z"
+)
+GENERATED_EXPORT_FILE = re.compile(
+    r"^(?:normalized_records_.+\.csv|raw_records_.+\.jsonl|"
+    r"[a-z0-9_]+_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{6})?_[a-z0-9+-]+\.(?:html|xlsx|csv|jsonl))\Z"
+)
+# Synthetic public placeholder templates from commits prior to the rename to
+# desktop_settings.toml.example. Pinned by exact blob OID so any real
+# desktop_settings.toml in the working tree, index, or future history still fails.
+HISTORICAL_PUBLIC_TEMPLATE_BLOBS = {
+    ("32334b7b4c0fa83e0386a5583cb92c28f887aa85", "workflow_dashboard/desktop_settings.toml"),
+    ("fd61e87be65cd1cd1345ab654086eaf15a7ec67f", "workflow_dashboard/desktop_settings.toml"),
+}
 
 
 def git(*args: str, input: bytes | None = None) -> bytes:
@@ -37,9 +51,22 @@ def git(*args: str, input: bytes | None = None) -> bytes:
 def private_path(name: str) -> bool:
     path = Path(name.casefold())
     return (
-        any(part in PRIVATE_DIRECTORIES for part in path.parts)
+        any(
+            part in PRIVATE_DIRECTORIES
+            or part.startswith(".workflow-run-")
+            or bool(DATED_EXPORT_DIR.fullmatch(part))
+            for part in path.parts
+        )
         or path.parts[:2] == ("data", "private")
-        or path.name in {".ds_store", ".pypirc", "settings.toml", "preferences.json", "local_settings.py"}
+        or path.name in {
+            ".ds_store",
+            ".pypirc",
+            "preferences.json",
+            "local_settings.py",
+            ".workflow-publish.lock",
+        }
+        or (path.name.endswith("settings.toml") and path.name != "desktop_settings.toml.example")
+        or bool(GENERATED_EXPORT_FILE.fullmatch(path.name))
         or (path.name.startswith(".env") and path.name != ".env.example")
         or path.name.endswith((".local.toml", "~"))
         or path.suffix.startswith(".sqlite")
@@ -106,7 +133,7 @@ def main() -> int:
         oid, _, name = row.partition(" ")
         if name or oid not in historical:
             historical[oid] = name
-        if name and private_path(name):
+        if name and private_path(name) and (oid, name) not in HISTORICAL_PUBLIC_TEMPLATE_BLOBS:
             findings.append(f"history {oid[:12]} {name}: private artifact exists in Git history")
     if not args.all_objects:
         objects = [(oid, git("cat-file", "-t", oid).decode().strip()) for oid in historical]

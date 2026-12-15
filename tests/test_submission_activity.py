@@ -182,24 +182,37 @@ def test_heatmap_views_keep_fixed_row_order_and_period_granularities() -> None:
         assert fig.data[0].showscale is False
         assert fig.layout.shapes[0].y0 == 1.5
 
-    # 2026 monthly view has <= 18 columns -> includes contrast-safe direct cell annotations + Totals
+    # 2026 monthly view has <= 18 columns -> 11px cell annotations + Totals
     fig_2026 = views["2026"]
     assert fig_2026.data[0].meta["granularity"] == "monthly"
+    assert fig_2026.data[0].meta["min_width"] == 720
     assert any(ann.text == "<b>Total</b>" for ann in fig_2026.layout.annotations)
+    cell_anns_2026 = [ann for ann in fig_2026.layout.annotations if ann.xref == "x"]
+    assert len(cell_anns_2026) == 4  # 4 nonzero (staff, month) cells in 2026
+    assert all(ann.font.size == theme.number("chart-small-label-size") for ann in cell_anns_2026)
     assert "6 submissions" in summaries["2026"]
 
-    # Last 30 days view has 30 zero-filled daily columns ending on report date
+    # Last 30 days view has 30 zero-filled daily columns with direct cell numbers
     fig_30d = views["recent_30d"]
     assert fig_30d.data[0].meta["granularity"] == "daily"
     assert len(fig_30d.data[0].x) == 30
+    assert fig_30d.data[0].meta["min_width"] >= 720
     assert fig_30d.data[0].customdata[0][-1][1] == "2026-12-13"
+    cell_anns_30d = [ann for ann in fig_30d.layout.annotations if ann.xref == "x"]
+    assert len(cell_anns_30d) == 6  # 6 nonzero (staff, day) cells in last 30 days
+    assert all(ann.font.size == theme.number("chart-dense-label-size") for ann in cell_anns_30d)
+    assert all(ann.text != "0" for ann in cell_anns_30d)
     assert "6 submissions" in summaries["recent_30d"]
 
-    # All years across 2025-05..2026-12 has 20 monthly columns (>18 -> no crowded cell labels)
+    # All years across 2025-05..2026-12 has 20 monthly columns -> consistent direct cell numbers
     fig_all = views["all"]
     assert len(fig_all.data[0].x) == 20
-    # Only header + 3 row totals = 4 annotations
-    assert len(fig_all.layout.annotations) == 4
+    assert fig_all.data[0].meta["min_width"] >= 720
+    cell_anns_all = [ann for ann in fig_all.layout.annotations if ann.xref == "x"]
+    assert len(cell_anns_all) == 6  # 6 nonzero (staff, month) cells across 2025-2026
+    assert all(ann.font.size == theme.number("chart-dense-label-size") for ann in cell_anns_all)
+    # 6 cell annotations + Total header + 3 row totals = 10 annotations
+    assert len(fig_all.layout.annotations) == 10
 
 
 def test_submission_activity_exclusion_note_and_empty_state(tmp_path) -> None:
@@ -263,6 +276,43 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
     disclosure.locator("summary").click()
     expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
 
+    def _assert_heatmap_cell_labels_clean(expected_cell_count: int) -> None:
+        result = page.locator("#plot-submitted-by-date-activity").evaluate(
+            """plot => {
+              const annotations = Array.from(plot.querySelectorAll('.infolayer .annotation'));
+              const cellBoxes = annotations
+                .map(node => ({
+                  text: (node.textContent || '').trim(),
+                  rect: node.getBoundingClientRect(),
+                }))
+                .filter(item => item.text && item.text !== 'Total' && item.rect.width > 0);
+              const totalCount = plot.data[0].y.length;
+              const cells = cellBoxes.slice(0, cellBoxes.length - totalCount);
+              let overlaps = 0;
+              for (let i = 0; i < cells.length; i++) {
+                for (let j = i + 1; j < cells.length; j++) {
+                  const a = cells[i].rect, b = cells[j].rect;
+                  if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+                    overlaps++;
+                  }
+                }
+              }
+              const scroller = plot.closest('.scrollable-chart');
+              return {
+                cellCount: cells.length,
+                overlaps,
+                widthDelta: Math.abs(plot._fullLayout.width - plot.clientWidth),
+                scrollerOverflows: scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : false,
+              };
+            }"""
+        )
+        assert result["cellCount"] == expected_cell_count
+        assert result["overlaps"] == 0
+        assert result["widthDelta"] < 2
+        return result
+
+    _assert_heatmap_cell_labels_clean(4)
+
     group.get_by_role("button", name="Last 30 days", exact=True).click()
     expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
         "aria-pressed", "true"
@@ -273,6 +323,9 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
     assert page.locator("#plot-submitted-by-date-activity").evaluate(
         "plot => plot.data[0].x.length"
     ) == 30
+    res_30d = _assert_heatmap_cell_labels_clean(6)
+    if width >= 1440:
+        assert not res_30d["scrollerOverflows"]
     expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
 
     group.get_by_role("button", name="All years", exact=True).click()
@@ -282,5 +335,6 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
     expect(
         page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
     ).to_contain_text("8 submissions")
+    _assert_heatmap_cell_labels_clean(6)
     expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

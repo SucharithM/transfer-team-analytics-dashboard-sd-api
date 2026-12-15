@@ -54,8 +54,8 @@ CATALOG.update({
     'diagnostics.unavailable': ('warning', 'Some diagnostics could not be collected'),
 })
 AUTH_CODES = frozenset(('cancelled', 'timeout', 'closed', 'expired', 'forbidden', 'network',
-    'integrity', 'browser', 'navigation', 'signin', 'browser_cleanup', 'dependency',
-    'endpoint', 'redirect', 'containment', 'worker', 'policy'))
+    'integrity', 'browser', 'sandbox', 'limit', 'navigation', 'signin', 'browser_cleanup',
+    'dependency', 'endpoint', 'redirect', 'containment', 'worker', 'policy'))
 CATEGORIES = frozenset(('permission', 'filesystem', 'timeout', 'connection', 'http',
     'database', 'configuration', 'unexpected'))
 VERSION = re.compile(r'\d{1,5}(?:\.\d{1,5}){1,3}(?:(?:a|b|rc|\.post|\.dev)\d{1,5})?\Z')
@@ -65,9 +65,11 @@ DEPENDENCIES = ('playwright', 'requests', 'pandas', 'plotly', 'openpyxl', 'pyins
 CODE_FILES = ('__init__.py', 'diagnostics.py', 'diagnostics_ui.py', 'build_identity.py',
     'desktop.py', 'desktop_preferences.py', 'browser_auth.py', 'process_guard.py',
     'api_client.py', 'generation.py', 'config.py', 'normalization.py', 'analytics.py',
-    'history.py', 'dashboard_html.py', 'dashboard_content.py', 'excel_export.py',
-    'dashboard_navigation.py', 'dashboard_print.py', 'dashboard_tooltips.py', 'theme.py', 'styles.css',
-    'number_format.py', 'time_utils.py', '__main__.py')
+    'history.py', 'dashboard_html.py', 'dashboard_content.py', 'dashboard_data.py',
+    'dashboard_observations.py', 'dashboard_responsive.py', 'excel_export.py',
+    'dashboard_navigation.py', 'dashboard_print.py', 'dashboard_tooltips.py',
+    'security_utils.py', 'theme.py', 'styles.css', 'number_format.py',
+    'time_utils.py', '__main__.py')
 _current = ContextVar('safe_diagnostic_emitter', default=None)
 
 

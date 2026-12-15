@@ -18,6 +18,20 @@ from .test_analytics_cohorts import build_sample_analytics
 from .test_analytics_cohorts import sample_cases
 
 
+@pytest.fixture(autouse=True)
+def _isolate_from_local_dotenv(monkeypatch, tmp_path):
+    """Prevent repo-root .env overrides from leaking into CLI fixture atomicity tests."""
+    original_load_config = cli.load_config
+    isolated_env = tmp_path / ".isolated.env"
+    for key in ("WORKFLOW_FILTER", "WORKFLOW_API_URL", "WORKFLOW_API_TOKEN", "ETRIEVE_API_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        cli,
+        "load_config",
+        lambda **kwargs: original_load_config(env_file=isolated_env, **kwargs),
+    )
+
+
 def _run_args(tmp_path: Path, *, output_dir: Path | None = None) -> argparse.Namespace:
     return argparse.Namespace(
         source="fixture",

@@ -14,8 +14,8 @@ New-Item -ItemType Directory -Force -Path build | Out-Null
 $previousDashboardBrowser = $env:DASHBOARD_PDF_BROWSER
 try {
     $env:DASHBOARD_PDF_BROWSER = 'msedge'
-    python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); browser = p.chromium.launch(channel='msedge'); browser.close(); p.stop()"
-    if ($LASTEXITCODE -ne 0) { throw 'Edge could not launch for release verification. Install Microsoft Edge and permit browser automation, then rerun. No executable will be built.' }
+    python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); browser = p.chromium.launch(channel='msedge', chromium_sandbox=True, args=['--enable-automation']); browser.close(); p.stop()"
+    if ($LASTEXITCODE -ne 0) { throw 'Sandboxed Edge could not launch for release verification. Install Microsoft Edge and permit sandboxed browser automation, then rerun. No executable will be built.' }
     python -m pytest -q --basetemp=build/pytest-temp
     if ($LASTEXITCODE -ne 0) { throw 'Release tests, including Edge browser checks, failed; no executable will be built.' }
 }
@@ -30,6 +30,6 @@ finally {
 python -m workflow_dashboard.build_identity --output build/build_identity.json
 if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed.' }
 # Keep dependencies beside the executable instead of extracting them on every launch.
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name WorkflowTransferDashboard --collect-all playwright --collect-all plotly --add-data 'workflow_dashboard/styles.css;workflow_dashboard' --add-data 'workflow_dashboard/desktop_settings.toml.example;workflow_dashboard' --add-data 'build/build_identity.json;workflow_dashboard' desktop_launcher.py
+python -m PyInstaller --noconfirm --clean packaging/WorkflowTransferDashboard.spec
 if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
 Write-Host 'Built dist/WorkflowTransferDashboard/WorkflowTransferDashboard.exe. Distribute the entire WorkflowTransferDashboard folder, including _internal.'

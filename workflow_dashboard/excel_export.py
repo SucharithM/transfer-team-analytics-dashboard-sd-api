@@ -32,6 +32,25 @@ SURFACE = theme.excel_color("surface")
 TABLE_STYLE = theme.value("workbook-table-style")
 EXCEL_COLUMN_NAMES = {"record_id": "package_id"}
 
+_COL_PADDING = theme.number("workbook-column-padding")
+_COL_MIN = theme.number("workbook-column-min")
+_COL_MAX = theme.number("workbook-column-max")
+_THIN_SIDE = Side(style="thin", color=BORDER)
+_BOTTOM_BORDER = Border(bottom=_THIN_SIDE)
+_HEADER_FILL = PatternFill("solid", fgColor=BLUE)
+_HEADER_FONT = Font(name=FONT_FAMILY, size=FONT_SIZE, color=ON_ACCENT, bold=True)
+_HEADER_ALIGN = Alignment(horizontal="center", vertical="center", wrap_text=True)
+_DATA_FONT = Font(name=FONT_FAMILY, size=FONT_SIZE, color=DARK)
+_ALIGN_TOP = Alignment(vertical="top", wrap_text=False)
+_ALIGN_TOP_WRAP = Alignment(vertical="top", wrap_text=True)
+_SUMMARY_FILL = PatternFill("solid", fgColor=SURFACE)
+_SUMMARY_LABEL_FONT = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, bold=True, color=DARK)
+_SUMMARY_VALUE_FONT = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, bold=True, color=BLUE)
+_SUMMARY_HELP_FONT = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, color=MUTED)
+_TITLE_FONT = Font(name=FONT_FAMILY, size=TITLE_SIZE, bold=True, color=DARK)
+_MUTED_FONT = Font(name=FONT_FAMILY, size=FONT_SIZE, color=MUTED)
+_WRAP_COLUMNS = frozenset({"item_label", "exception_reasons"})
+
 
 def _excel_ready(df: pd.DataFrame) -> pd.DataFrame:
     """Apply workbook-specific column labels without changing canonical data names."""
@@ -44,7 +63,7 @@ def _one_decimal_column(column: str) -> bool:
 
 
 def _excel_value(value: Any, *, one_decimal: bool = False) -> Any:
-    if pd.isna(value):
+    if value is None or pd.isna(value):
         return None
     if one_decimal:
         return round_one_decimal(value)
@@ -58,83 +77,158 @@ def _excel_value(value: Any, *, one_decimal: bool = False) -> Any:
     return value
 
 
-def _write_dataframe(ws, df: pd.DataFrame, *, start_row: int = 1, start_col: int = 1, table_name: str | None = None) -> None:
+def _write_dataframe(
+    ws,
+    df: pd.DataFrame,
+    *,
+    start_row: int = 1,
+    start_col: int = 1,
+    table_name: str | None = None,
+    apply_sheet_layout: bool = False,
+) -> None:
     columns = list(df.columns)
-    for col_index, column in enumerate(columns, start=start_col):
-        cell = ws.cell(row=start_row, column=col_index, value=column)
-        cell.fill = PatternFill("solid", fgColor=BLUE)
-        cell.font = Font(name=FONT_FAMILY, size=FONT_SIZE, color=ON_ACCENT, bold=True)
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    col_count = len(columns)
+    col_widths = [len(str(col)) for col in columns]
+    is_date_col = [col.endswith("_at") for col in columns]
+    is_decimal_col = [_one_decimal_column(col) for col in columns]
+    col_aligns = [
+        _ALIGN_TOP_WRAP if col in _WRAP_COLUMNS else _ALIGN_TOP for col in columns
+    ]
 
-    for row_index, (_, row) in enumerate(df.iterrows(), start=start_row + 1):
-        for col_index, column in enumerate(columns, start=start_col):
-            cell = ws.cell(
-                row=row_index,
-                column=col_index,
-                value=_excel_value(
-                    row[column], one_decimal=_one_decimal_column(column)
-                ),
-            )
-            cell.font = Font(name=FONT_FAMILY, size=FONT_SIZE, color=DARK)
-            cell.alignment = Alignment(vertical="top", wrap_text=column in {"item_label", "source_payload", "exception_reasons"})
-            if column.endswith("_at"):
-                cell.number_format = "yyyy-mm-dd hh:mm"
-            elif _one_decimal_column(column):
-                cell.number_format = "0.0"
+    for col_offset, column in enumerate(columns):
+        cell = ws.cell(row=start_row, column=start_col + col_offset)
+        cell.value = str(column)
+        cell.data_type = "s"
+        cell.fill = _HEADER_FILL
+        cell.font = _HEADER_FONT
+        cell.alignment = _HEADER_ALIGN
+        if apply_sheet_layout:
+            cell.border = _BOTTOM_BORDER
+
+    if col_count and not df.empty:
+        col_arrays = [df[col].tolist() for col in columns]
+        for row_idx, row_values in enumerate(zip(*col_arrays), start=start_row + 1):
+            for col_offset in range(col_count):
+                raw_val = row_values[col_offset]
+                val = _excel_value(raw_val, one_decimal=is_decimal_col[col_offset])
+                cell = ws.cell(row=row_idx, column=start_col + col_offset)
+                if isinstance(val, str):
+                    cell.value = val
+                    cell.data_type = "s"
+                    val_len = len(val)
+                else:
+                    cell.value = val
+                    val_len = len(str(val)) if val is not None else 0
+                if val_len > col_widths[col_offset]:
+                    col_widths[col_offset] = val_len
+                cell.font = _DATA_FONT
+                cell.alignment = col_aligns[col_offset]
+                if apply_sheet_layout:
+                    cell.border = _BOTTOM_BORDER
+                if is_date_col[col_offset]:
+                    cell.number_format = "yyyy-mm-dd hh:mm"
+                elif is_decimal_col[col_offset]:
+                    cell.number_format = "0.0"
 
     max_row = max(start_row + len(df), start_row + 1)
-    max_col = start_col + len(columns) - 1
+    max_col = start_col + col_count - 1
     if table_name and columns:
         ref = f"{get_column_letter(start_col)}{start_row}:{get_column_letter(max_col)}{max_row}"
         table = Table(displayName=table_name, ref=ref)
-        table.tableStyleInfo = TableStyleInfo(name=TABLE_STYLE, showRowStripes=True, showColumnStripes=False)
+        table.tableStyleInfo = TableStyleInfo(
+            name=TABLE_STYLE, showRowStripes=True, showColumnStripes=False
+        )
         ws.add_table(table)
+
+    if apply_sheet_layout:
+        ws.sheet_view.showGridLines = False
+        ws.freeze_panes = "A2"
+        for col_offset, max_len in enumerate(col_widths):
+            letter = get_column_letter(start_col + col_offset)
+            ws.column_dimensions[letter].width = min(
+                max(max_len + _COL_PADDING, _COL_MIN), _COL_MAX
+            )
 
 
 def _style_sheet(ws) -> None:
+    """Apply standard sheet layout and borders for standalone callers."""
+
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = "A2"
-    thin = Side(style="thin", color=BORDER)
     for row in ws.iter_rows():
         for cell in row:
-            cell.border = Border(bottom=thin)
+            cell.border = _BOTTOM_BORDER
     for column_cells in ws.columns:
         letter = get_column_letter(column_cells[0].column)
-        max_len = max((len(str(cell.value)) if cell.value is not None else 0) for cell in column_cells)
-        width = min(
-            max(max_len + theme.number("workbook-column-padding"), theme.number("workbook-column-min")),
-            theme.number("workbook-column-max"),
+        max_len = max(
+            (len(str(cell.value)) if cell.value is not None else 0)
+            for cell in column_cells
         )
-        if column_cells[0].value == "source_payload":
-            width = theme.number("workbook-payload-width")
-        ws.column_dimensions[letter].width = width
+        ws.column_dimensions[letter].width = min(
+            max(max_len + _COL_PADDING, _COL_MIN), _COL_MAX
+        )
+
+
+def _summary_scope_line(analytics: AnalyticsBundle) -> str:
+    parts: list[str] = []
+    if analytics.presentation.status_filters:
+        statuses = ", ".join(
+            content.status_display_label(status)
+            for status in analytics.presentation.status_filters
+            if str(status).strip()
+        )
+        if statuses:
+            parts.append(f"Included statuses: {statuses}")
+    undated = int(analytics.presentation.undated_completed_count)
+    if undated > 0:
+        label = "case has" if undated == 1 else "cases have"
+        parts.append(f"{undated:,} completed {label} no usable completion date")
+    return " · ".join(parts)
 
 
 def _summary_sheet(ws, analytics: AnalyticsBundle, history: pd.DataFrame) -> None:
     ws.sheet_view.showGridLines = False
-    ws["A1"] = _excel_value(analytics.dashboard_title)
-    ws["A1"].font = Font(name=FONT_FAMILY, size=TITLE_SIZE, bold=True, color=DARK)
+    title_val = _excel_value(analytics.dashboard_title)
+    ws["A1"] = title_val
+    if isinstance(title_val, str):
+        ws["A1"].data_type = "s"
+    ws["A1"].font = _TITLE_FONT
     generated_at = dashboard_timestamp(analytics.generated_at)
     ws["A2"] = (
         f"{content.PAGE.generated_prefix} "
         f"{generated_at.strftime('%Y-%m-%d %H:%M %Z')}"
     )
-    ws["A2"].font = Font(name=FONT_FAMILY, size=FONT_SIZE, color=MUTED)
+    ws["A2"].data_type = "s"
+    ws["A2"].font = _MUTED_FONT
+    scope_line = _summary_scope_line(analytics)
+    if scope_line:
+        ws["A3"] = scope_line
+        ws["A3"].data_type = "s"
+        ws["A3"].font = _MUTED_FONT
     ws.merge_cells("A1:D1")
     ws.merge_cells("A2:D2")
+    if scope_line:
+        ws.merge_cells("A3:D3")
 
     start_row = 4
     for index, kpi in enumerate(analytics.kpis):
         row = start_row + index
-        ws.cell(row=row, column=1, value=kpi.label)
-        ws.cell(row=row, column=2, value=kpi.value)
-        ws.cell(row=row, column=3, value=kpi.help_text)
-        ws.cell(row=row, column=1).font = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, bold=True, color=DARK)
-        ws.cell(row=row, column=2).font = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, bold=True, color=BLUE)
-        ws.cell(row=row, column=3).font = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, color=MUTED)
+        c1 = ws.cell(row=row, column=1, value=kpi.label)
+        c2 = ws.cell(row=row, column=2, value=kpi.value)
+        c3 = ws.cell(row=row, column=3, value=kpi.help_text)
+        c1.font = _SUMMARY_LABEL_FONT
+        c2.font = _SUMMARY_VALUE_FONT
+        c3.font = _SUMMARY_HELP_FONT
+        for cell in (c1, c2, c3):
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            cell.fill = _SUMMARY_FILL
+            cell.border = _BOTTOM_BORDER
+            cell.alignment = _ALIGN_TOP_WRAP
 
     ws["A12"] = content.WORKBOOK.recent_trends_heading
-    ws["A12"].font = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, bold=True, color=DARK)
+    ws["A12"].data_type = "s"
+    ws["A12"].font = _SUMMARY_LABEL_FONT
     trend = history.tail(12).copy()
     if not trend.empty:
         summary_cols = [
@@ -147,20 +241,21 @@ def _summary_sheet(ws, analytics: AnalyticsBundle, history: pd.DataFrame) -> Non
             "age_total_count",
             "exception_count",
         ]
-        _write_dataframe(ws, trend[[column for column in summary_cols if column in trend.columns]], start_row=13, table_name="SummaryTrendTable")
+        _write_dataframe(
+            ws,
+            trend[[column for column in summary_cols if column in trend.columns]],
+            start_row=13,
+            table_name="SummaryTrendTable",
+            apply_sheet_layout=False,
+        )
     else:
         ws["A13"] = content.WORKBOOK.empty_trends_message
-        ws["A13"].font = Font(name=FONT_FAMILY, size=SUMMARY_SIZE, color=MUTED)
+        ws["A13"].data_type = "s"
+        ws["A13"].font = _SUMMARY_HELP_FONT
 
     widths = dict(zip("ABCDE", theme.integers("workbook-summary-widths"), strict=True))
     for letter, width in widths.items():
         ws.column_dimensions[letter].width = width
-    thin = Side(style="thin", color=BORDER)
-    for row in ws.iter_rows(min_row=4, max_row=10, min_col=1, max_col=3):
-        for cell in row:
-            cell.fill = PatternFill("solid", fgColor=SURFACE)
-            cell.border = Border(bottom=thin)
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
 
 
 def export_workbook(
@@ -257,16 +352,14 @@ def export_workbook(
     for sheet_name, table_df, table_name in sheets:
         ws = workbook.create_sheet(sheet_name)
         write_df = _excel_ready(table_df)
-        _write_dataframe(ws, write_df, table_name=table_name)
-        _style_sheet(ws)
+        _write_dataframe(
+            ws,
+            write_df,
+            table_name=table_name,
+            apply_sheet_layout=True,
+        )
 
     for ws in workbook.worksheets:
-        # This audit workbook contains no intentional formulas. Preserve every
-        # source/configuration string as literal text, including the title and headers.
-        for row in ws.iter_rows():
-            for cell in row:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0

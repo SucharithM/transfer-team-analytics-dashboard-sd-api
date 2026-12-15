@@ -13,6 +13,7 @@ import requests
 from .api_client import (
     ApiConfigurationError,
     ApiCredentialDisclosureError,
+    ApiResourceLimitError,
     PaginationIntegrityError,
     WorkflowApiClient,
     inspect_payload,
@@ -32,6 +33,10 @@ def _report_error(error):
         message = MESSAGES[error.code]
     elif isinstance(error, ApiCredentialDisclosureError):
         message = MESSAGES["containment"]
+    elif isinstance(error, ApiResourceLimitError):
+        message = MESSAGES["limit"]
+    elif isinstance(error, TimeoutError):
+        message = MESSAGES["timeout"]
     elif isinstance(error, (PaginationIntegrityError, requests.exceptions.JSONDecodeError)):
         message = "The source returned incomplete or malformed records. Check the source and try again."
     elif isinstance(error, WorkflowPopulationError):
@@ -99,12 +104,30 @@ def _print_progress(stage):
 def run_command(args):
     try:
         config = _config(args)
+        history_scope = getattr(args, "history_scope", None)
+        if history_scope is not None:
+            config = replace(config, history_scope=history_scope.strip() or None)
         if args.source == "api" and getattr(args, "auth", "env") == "browser":
             fetched = browser_fetch(config, channel=args.browser_channel, progress=_print_progress)
             records, fetch_meta = fetched["records"], fetched["fetch"]
         else:
-            records, fetch_meta, _ = records_from_source(args.source, config)
-        result = generate_dashboard(replace(config, api_token=None), records, fetch_meta, source=args.source)
+            if getattr(args, "allow_partial_fixture", False):
+                records, fetch_meta, _ = records_from_source(
+                    args.source,
+                    config,
+                    allow_partial_fixture=True,
+                )
+            else:
+                records, fetch_meta, _ = records_from_source(args.source, config)
+        gen_kwargs = {"source": args.source}
+        if getattr(args, "include_raw_export", False):
+            gen_kwargs["include_raw_export"] = True
+        result = generate_dashboard(
+            replace(config, api_token=None),
+            records,
+            fetch_meta,
+            **gen_kwargs,
+        )
     except Exception as exc:
         return _report_error(exc)
     print(json.dumps(result, indent=2))
@@ -127,6 +150,23 @@ def build_parser():
         sub.add_argument("--output-dir", type=Path)
         sub.add_argument("--fixture-path", type=Path)
         sub.add_argument("--history-db", type=Path)
+        if command_name == "run":
+            sub.add_argument(
+                "--history-scope",
+                type=str,
+                default=None,
+                help="Optional nonsecret scope label separating trend history.",
+            )
+            sub.add_argument(
+                "--include-raw-export",
+                action="store_true",
+                help="Write raw API records to a separate restricted JSONL file.",
+            )
+            sub.add_argument(
+                "--allow-partial-fixture",
+                action="store_true",
+                help="Allow fixture files whose record count is below their declared total.",
+            )
         sub.set_defaults(func=inspect_command if command_name == "inspect" else run_command)
     desktop = subparsers.add_parser("desktop")
     desktop.add_argument("--settings", type=Path)

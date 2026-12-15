@@ -14,6 +14,7 @@ dist/
 *.egg-info/
 *.egg
 *.spec
+!packaging/WorkflowTransferDashboard.spec
 *.manifest
 
 # Tests, coverage, and static-analysis caches
@@ -47,6 +48,12 @@ local_settings.py
 *settings.toml
 preferences.json
 outputs/
+normalized_records_*.csv
+raw_records_*.jsonl
+*_????-??-??_??-??-??-*.html
+*_????-??-??_??-??-??-*.xlsx
+.workflow-run-*
+.workflow-publish.lock
 data/private/
 *.sqlite*
 *.db

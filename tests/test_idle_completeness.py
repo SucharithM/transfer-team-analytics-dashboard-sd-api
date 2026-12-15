@@ -95,7 +95,7 @@ def test_malformed_activity_is_normalized_and_flagged() -> None:
     assert pd.isna(normalized.iloc[0]["last_activity_at"])
     assert pd.isna(normalized.iloc[0]["idle_days"])
     assert analytics.exceptions.iloc[0]["exception_reasons"] == (
-        "Missing last activity"
+        "Unusable last activity date"
     )
 
 
@@ -125,7 +125,7 @@ def test_idle_completeness_threshold(
     assert analytics.snapshot_metrics["median_idle_days"] == expected_median
 
 
-def test_no_open_cases_reports_zero_coverage_without_terminal_exception() -> None:
+def test_no_open_cases_reports_zero_coverage_and_flags_undated_terminal() -> None:
     terminal = _case(1, idle_days=None)
     terminal.update(step_name="End", status="Completed", is_terminal=True)
     analytics = _analytics([terminal])
@@ -134,7 +134,10 @@ def test_no_open_cases_reports_zero_coverage_without_terminal_exception() -> Non
     assert _idle_kpi(analytics).warning_caption == "0/0 valid"
     assert analytics.snapshot_metrics["idle_valid_count"] == 0
     assert analytics.snapshot_metrics["idle_total_count"] == 0
-    assert analytics.exceptions.empty
+    assert analytics.presentation.undated_completed_count == 1
+    assert analytics.exceptions["exception_reasons"].tolist() == [
+        "Missing last activity"
+    ]
 
 
 def test_missing_activity_combines_with_other_open_case_reasons() -> None:

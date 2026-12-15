@@ -68,7 +68,7 @@ def test_configured_endpoint_is_matched_exactly():
 
 @pytest.mark.parametrize("endpoint", ["http://configured.example.test/packages", "https://user:pass@configured.example.test/packages", "https://configured.example.test:444/packages", "https://configured.example.test/packages?token=synthetic-secret", "https://configured.example.test/packages#fragment"])
 def test_insecure_endpoints_are_rejected_before_network_or_browser(monkeypatch, endpoint):
-    monkeypatch.setattr("requests.get", lambda *a, **kw: pytest.fail("No network request should occur"))
+    monkeypatch.setattr("requests.Session.get", lambda *a, **kw: pytest.fail("No network request should occur"))
     config = DashboardConfig(api_url=endpoint, api_token="synthetic-test-token")
     with pytest.raises(ApiConfigurationError):
         WorkflowApiClient(config).fetch_page()
@@ -128,10 +128,12 @@ def test_explicit_private_desktop_profile_preserves_history_namespace(tmp_path):
     {"records": [], "total": 0, "synthetic-test-token": "echo in key"},
 ])
 def test_api_rejects_credential_echoes_before_inspection_or_export(monkeypatch, payload):
-    response = SimpleNamespace(status_code=200, raise_for_status=lambda: None,
-                               json=lambda: payload, close=lambda: closed.append(True))
+    body = json.dumps(payload).encode("utf-8")
+    response = SimpleNamespace(status_code=200, headers={}, raise_for_status=lambda: None,
+                               iter_content=lambda chunk_size=65536: iter([body]),
+                               close=lambda: closed.append(True))
     closed = []
-    monkeypatch.setattr("requests.get", lambda *args, **kwargs: response)
+    monkeypatch.setattr("requests.Session.get", lambda self, *args, **kwargs: response)
     client = WorkflowApiClient(DashboardConfig(api_token="synthetic-test-token"))
 
     with pytest.raises(ApiCredentialDisclosureError) as error:

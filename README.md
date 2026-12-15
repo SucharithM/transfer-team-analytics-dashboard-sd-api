@@ -59,10 +59,11 @@ to an ignored `settings.toml` and set `api_url`, either in the per-user folder
 below or by passing `desktop --settings /path/to/settings.toml`. The desktop
 app reads only its own TOML settings and rejects credentials and custom headers.
 
-Each run opens a fresh browser session with a 10-minute sign-in timeout, a
-30-second default API request timeout, and a 30-minute fetch budget. Retry a
-`401` with a new run; a `403` means missing permissions. Cancelling sign-in or
-fetching leaves existing reports and history untouched, and closing during file
+Each run opens a fresh, sandboxed browser session (`chromium_sandbox=True`) with
+a 10-minute sign-in timeout, a 30-second default API request timeout, and a
+15-minute fetch budget (with configurable page, record, and response-size limits).
+Retry a `401` with a new run; a `403` means missing permissions. Cancelling sign-in
+or fetching leaves existing reports and history untouched, and closing during file
 generation waits for writes to finish.
 
 Verify sign-in under workplace browser policy before distribution, and use
@@ -79,10 +80,12 @@ for manual sharing. See [Security](SECURITY.md#diagnostics).
 
 ## Outputs
 
-The CLI writes timestamped HTML, Excel, and normalized CSV files to
+The CLI writes timestamped HTML, Excel, and allowlisted normalized CSV files to
 `outputs/YYYY-MM-DD_Weekday/`, with SQLite history at
-`outputs/history/workflow_history.sqlite`. Exports are standalone snapshots;
-regenerate them after code or style changes. See
+`outputs/history/workflow_history.sqlite`. Routine exports omit raw API payloads;
+pass `--include-raw-export` on the CLI to write a separate restricted
+`raw_records_*.jsonl` file when raw auditing is needed. Exports are standalone
+snapshots; regenerate them after code or style changes. See
 [historical trend definitions](docs/metrics.md#historical-trend-definitions) for
 history compatibility rules.
 

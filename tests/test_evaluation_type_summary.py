@@ -13,7 +13,10 @@ from workflow_dashboard.dashboard_html import (
     _evaluation_type_card,
     _evaluation_type_count_pill,
     _evaluation_type_summary_html,
+    render_dashboard,
 )
+from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_interactions import _settled
 
 
 def _packages() -> pd.DataFrame:
@@ -302,6 +305,9 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     card_html = _evaluation_type_card(analytics)
 
     assert 'id="evaluation-type-summary-table"' in card_html
+    assert 'class="eval-table-meta"' in card_html
+    assert 'class="eval-table-hint"' in card_html
+    assert 'class="eval-scope-note"' in card_html
     assert 'id="evaluation-type-drilldown"' in card_html
     assert 'data-eval-filter="all"' in card_html
     assert 'data-eval-filter="backlog"' in card_html
@@ -324,5 +330,75 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     )
     empty_card = _evaluation_type_card(empty_analytics)
     assert "No evaluation-type cases were identified for this run." in empty_card
+    assert 'class="eval-scope-note"' in empty_card
+    assert "Included statuses: Needs Review, In Progress, Completed" in empty_card
     assert 'id="evaluation-type-drilldown"' not in empty_card
     assert _evaluation_type_count_pill(pd.DataFrame()) == "0 cases"
+
+
+@pytest.mark.parametrize("width", [1440, 1024, 720, 390])
+def test_evaluation_type_meta_row_never_overlaps_across_viewports_and_print(
+    page, tmp_path, width
+) -> None:
+    df = _packages()
+    df["step_name"] = "Transcript Evaluator"
+    df["status"] = "InProgress"
+    df["owner"] = "Staff Member A"
+    df["idle_days"] = 2.0
+    df["submitted_at"] = pd.to_datetime(df["submitted_at"], utc=True)
+    df["last_activity_at"] = pd.to_datetime(df["last_activity_at"], utc=True)
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(),
+        generated_at=pd.Timestamp("2026-07-30T16:00:00Z"),
+    )
+    report_path = tmp_path / f"eval_meta_{width}.html"
+    render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=report_path,
+    )
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, report_path)
+    _select_tab(page, "evaluation-types-panel")
+    _settled(page)
+
+    geometry = page.locator("#evaluation-type-summary-table").evaluate(
+        """card => {
+          const header = card.querySelector('.table-card-header').getBoundingClientRect();
+          const hint = card.querySelector('.eval-table-hint').getBoundingClientRect();
+          const scope = card.querySelector('.eval-scope-note').getBoundingClientRect();
+          const table = card.querySelector('.table-scroll').getBoundingClientRect();
+          const overlaps = (a, b) =>
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          return {
+            hintOverlapsScope: overlaps(hint, scope),
+            headerOverlapsHint: overlaps(header, hint),
+            headerOverlapsScope: overlaps(header, scope),
+            hintOverlapsTable: overlaps(hint, table),
+            scopeOverlapsTable: overlaps(scope, table),
+          };
+        }"""
+    )
+    assert not any(geometry.values()), geometry
+
+    if width == 1440:
+        page.emulate_media(media="print")
+        print_state = page.locator("#evaluation-type-summary-table").evaluate(
+            """card => {
+              const hintStyle = getComputedStyle(card.querySelector('.eval-table-hint'));
+              const scopeStyle = getComputedStyle(card.querySelector('.eval-scope-note'));
+              const scopeRect = card.querySelector('.eval-scope-note').getBoundingClientRect();
+              const tableRect = card.querySelector('.table-scroll').getBoundingClientRect();
+              return {
+                hintHidden: hintStyle.display === 'none',
+                scopeVisible: scopeStyle.display !== 'none' && scopeRect.height > 0,
+                scopeAboveTable: scopeRect.bottom <= tableRect.top + 1,
+              };
+            }"""
+        )
+        assert print_state["hintHidden"]
+        assert print_state["scopeVisible"]
+        assert print_state["scopeAboveTable"]
