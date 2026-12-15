@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
+import math
 from collections.abc import Iterable
 from typing import Any
 
 import pandas as pd
 
 from .config import DashboardConfig
-from .time_utils import parse_source_time_series
+from .time_utils import is_minimum_date_sentinel, parse_source_time_series
 
 
 CANONICAL_COLUMNS = [
@@ -26,7 +26,6 @@ CANONICAL_COLUMNS = [
     "is_terminal",
     "age_days",
     "idle_days",
-    "source_payload",
 ]
 
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
@@ -42,36 +41,112 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "locked_by": ("locked_by", "lockedByName", "lockedBy", "locked_by_name"),
 }
 
+_CASE_INSENSITIVE_CONFLICT_FIELDS = frozenset({
+    "record_id",
+    "workflow_name",
+    "step_name",
+    "status",
+    "owner",
+    "task_id",
+    "locked_by",
+})
 
-def _first_present(record: dict[str, Any], aliases: Iterable[str], lowered: dict[str, str]) -> Any:
-    for alias in aliases:
-        if alias in record:
-            return record[alias]
-        actual = lowered.get(alias.lower())
-        if actual is not None:
-            return record[actual]
-    return None
 
+def _clean_scalar_text(value: Any, *, id_only: bool = False) -> tuple[str | None, bool]:
+    """Return (cleaned_text, invalid_type) accepting documented scalar values only."""
 
-def _clean_text(value: Any) -> str | None:
     if value is None:
-        return None
-    text = str(value).strip()
+        return None, False
+    if isinstance(value, bool):
+        return None, True
+    if isinstance(value, (list, dict, tuple, set, bytes, bytearray)):
+        return None, True
+    if isinstance(value, float):
+        if math.isnan(value):
+            return None, False
+        if id_only or not math.isfinite(value):
+            return None, True
+        text = str(value).strip()
+    elif isinstance(value, int):
+        text = str(value)
+    elif isinstance(value, str):
+        text = value.strip()
+    else:
+        if id_only:
+            return None, True
+        if pd.isna(value):
+            return None, False
+        text = str(value).strip()
+
     if text.lower() in {"", "none", "null", "nan"}:
-        return None
-    return text
+        return None, False
+    return text, False
+
+
+def _matching_keys(
+    record: dict[str, Any],
+    aliases: Iterable[str],
+    lowered_keys: dict[str, list[str]],
+) -> list[str]:
+    """Return all distinct matching keys in alias priority order."""
+
+    matched: list[str] = []
+    seen: set[str] = set()
+    for alias in aliases:
+        if alias in record and alias not in seen:
+            matched.append(alias)
+            seen.add(alias)
+        for candidate in lowered_keys.get(alias.casefold(), ()):
+            if candidate not in seen:
+                matched.append(candidate)
+                seen.add(candidate)
+    return matched
+
+
+def _resolve_field(
+    record: dict[str, Any],
+    aliases: Iterable[str],
+    lowered_keys: dict[str, list[str]],
+    *,
+    id_only: bool = False,
+    case_insensitive: bool = True,
+) -> tuple[str | None, bool, bool]:
+    """Return (first_populated_value, has_conflict, has_invalid_type)."""
+
+    populated: list[str] = []
+    normalized_values: set[str] = set()
+    has_invalid_type = False
+
+    for key in _matching_keys(record, aliases, lowered_keys):
+        cleaned, invalid_type = _clean_scalar_text(record[key], id_only=id_only)
+        if invalid_type:
+            has_invalid_type = True
+            continue
+        if cleaned is not None:
+            populated.append(cleaned)
+            normalized_values.add(cleaned.casefold() if case_insensitive else cleaned)
+
+    first = populated[0] if populated else None
+    has_conflict = len(normalized_values) > 1
+    return first, has_conflict, has_invalid_type
 
 
 def record_identity(record: dict[str, Any]) -> str | None:
-    """Select the same nonempty package ID for validation and exports."""
-    lowered = {str(key).casefold(): key for key in record}
-    for alias in FIELD_ALIASES["record_id"]:
-        actual = alias if alias in record else lowered.get(alias.casefold())
-        if actual is not None:
-            identity = _clean_text(record[actual])
-            if identity is not None:
-                return identity
-    return None
+    """Select one unambiguous scalar package ID for validation and exports."""
+
+    lowered_keys: dict[str, list[str]] = {}
+    for key in record:
+        lowered_keys.setdefault(str(key).casefold(), []).append(key)
+    identity, has_conflict, has_invalid_type = _resolve_field(
+        record,
+        FIELD_ALIASES["record_id"],
+        lowered_keys,
+        id_only=True,
+        case_insensitive=True,
+    )
+    if has_conflict or has_invalid_type:
+        return None
+    return identity
 
 
 class WorkflowPopulationError(RuntimeError):
@@ -135,6 +210,7 @@ def select_workflow_population(
                 )
             )
         selected = df.loc[matching].copy().reset_index(drop=True)
+        selected.attrs = dict(df.attrs)
         if selected.empty:
             discovered = _population_description(
                 workflow_names, includes_unnamed
@@ -147,7 +223,9 @@ def select_workflow_population(
         return selected
 
     if df.empty:
-        return df.copy().reset_index(drop=True)
+        out = df.copy().reset_index(drop=True)
+        out.attrs = dict(df.attrs)
+        return out
 
     discovered = _population_description(workflow_names, includes_unnamed)
     if len(workflow_names) != 1 or includes_unnamed:
@@ -156,7 +234,9 @@ def select_workflow_population(
             f"named workflow; discovered workflows: {discovered}",
             workflows=tuple(sorted(workflow_names.values(), key=str.casefold)),
         )
-    return df.copy().reset_index(drop=True)
+    out = df.copy().reset_index(drop=True)
+    out.attrs = dict(df.attrs)
+    return out
 
 
 def normalize_records(
@@ -165,26 +245,74 @@ def normalize_records(
     *,
     generated_at: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
-    """Convert arbitrary API records to the canonical dashboard schema."""
+    """Convert API records to the allowlisted canonical dashboard schema."""
 
     generated_at = generated_at or pd.Timestamp.now(tz="UTC")
     normalized: list[dict[str, Any]] = []
+    conflicting_fields_by_id: dict[str, tuple[str, ...]] = {}
+    raw_timing_candidates: list[tuple[str, str | None, str | None]] = []
 
     for index, record in enumerate(records, start=1):
         row: dict[str, Any] = {}
-        lowered = {key.lower(): key for key in record}
+        lowered_keys: dict[str, list[str]] = {}
+        for key in record:
+            lowered_keys.setdefault(str(key).casefold(), []).append(key)
+
+        conflicts: list[str] = []
         for field, aliases in FIELD_ALIASES.items():
-            row[field] = _clean_text(_first_present(record, aliases, lowered))
-        row["record_id"] = record_identity(record) or f"row-{index}"
+            if field == "record_id":
+                continue
+            value, has_conflict, has_invalid_type = _resolve_field(
+                record,
+                aliases,
+                lowered_keys,
+                id_only=False,
+                case_insensitive=field in _CASE_INSENSITIVE_CONFLICT_FIELDS,
+            )
+            row[field] = value
+            if has_conflict or has_invalid_type:
+                conflicts.append(field)
+
+        identity = record_identity(record)
+        row["record_id"] = identity or f"row-{index}"
+        row_key = row["record_id"].casefold()
+        if conflicts:
+            conflicting_fields_by_id[row_key] = tuple(conflicts)
+        raw_timing_candidates.append(
+            (row_key, row["submitted_at"], row["last_activity_at"])
+        )
         row["is_terminal"] = (row["step_name"] or "").lower() in config.terminal_steps
-        row["source_payload"] = json.dumps(record, ensure_ascii=False, sort_keys=True, default=str)
         normalized.append(row)
 
-    df = pd.DataFrame(normalized, columns=[column for column in CANONICAL_COLUMNS if column not in {"age_days", "idle_days"}])
+    df = pd.DataFrame(
+        normalized,
+        columns=[column for column in CANONICAL_COLUMNS if column not in {"age_days", "idle_days"}],
+    )
     df["submitted_at"] = parse_source_time_series(df["submitted_at"])
     df["last_activity_at"] = parse_source_time_series(df["last_activity_at"])
+
+    unusable_timestamps_by_id: dict[str, tuple[str, ...]] = {}
+    submitted_na = df["submitted_at"].isna().tolist()
+    activity_na = df["last_activity_at"].isna().tolist()
+    for (row_key, raw_sub, raw_act), sub_is_na, act_is_na in zip(
+        raw_timing_candidates, submitted_na, activity_na
+    ):
+        bad: list[str] = []
+        if raw_sub is not None and sub_is_na and not is_minimum_date_sentinel(raw_sub):
+            bad.append("submitted_at")
+        if raw_act is not None and act_is_na and not is_minimum_date_sentinel(raw_act):
+            bad.append("last_activity_at")
+        if bad:
+            unusable_timestamps_by_id[row_key] = tuple(bad)
+
     df["age_days"] = (generated_at - df["submitted_at"]).dt.total_seconds() / 86400
     df["idle_days"] = (generated_at - df["last_activity_at"]).dt.total_seconds() / 86400
     df.loc[df["submitted_at"].isna(), "age_days"] = pd.NA
     df.loc[df["last_activity_at"].isna(), "idle_days"] = pd.NA
-    return df[CANONICAL_COLUMNS]
+
+    out = df[CANONICAL_COLUMNS]
+    out.attrs = {
+        "conflicting_fields_by_id": conflicting_fields_by_id,
+        "unusable_timestamps_by_id": unusable_timestamps_by_id,
+    }
+    return out

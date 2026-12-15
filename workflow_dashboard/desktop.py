@@ -22,6 +22,7 @@ from .desktop_preferences import (
 )
 from .diagnostics import DiagnosticSession, capture, emit, operation
 from .diagnostics_ui import open_preview
+from .security_utils import check_windows_broad_access
 
 
 def application_directory() -> Path:
@@ -47,7 +48,8 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
         root = Path(data_directory)
     allowed = {"api_url", "dashboard_title", "workflow_filter", "api_take", "status_filters", "team_members",
                "backlog_age_days", "stale_idle_days", "old_age_days", "request_timeout_seconds",
-               "minimum_wait_completeness", "minimum_idle_completeness", "minimum_completion_completeness"}
+               "minimum_wait_completeness", "minimum_idle_completeness", "minimum_completion_completeness",
+               "history_scope", "max_response_bytes", "max_pages", "max_records", "fetch_timeout_seconds"}
     if set(values) - allowed:
         raise ValueError("Settings contain unsupported fields. Use only the fields in desktop_settings.toml.example.")
     for name in ("team_members", "status_filters"):
@@ -55,10 +57,11 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
             if not isinstance(values[name], list) or not all(isinstance(v, str) for v in values[name]):
                 raise ValueError(f"{name} must be a list of names")
             values[name] = tuple(values[name])
-    for name in ("api_take", "request_timeout_seconds", "stale_idle_days", "old_age_days"):
+    for name in ("api_take", "request_timeout_seconds", "stale_idle_days", "old_age_days",
+                 "max_response_bytes", "max_pages", "max_records", "fetch_timeout_seconds"):
         if name in values and (type(values[name]) is not int or values[name] < 1):
             raise ValueError(f"{name} must be a positive integer")
-    for name in ("dashboard_title", "workflow_filter"):
+    for name in ("dashboard_title", "workflow_filter", "history_scope"):
         if name in values and (not isinstance(values[name], str) or not values[name].strip()):
             raise ValueError(f"{name} must be nonempty text")
     if not values.get("workflow_filter"):
@@ -144,6 +147,7 @@ class DesktopApp:
         self.rendering = threading.Event()
         self.handoff_lock = threading.Lock()
         self.preference_warning = ""
+        self.privacy_warning = ""
         self.open_warning = ""
         self.fitting_content = False
         self.status = tk.StringVar(value="Ready to generate your dashboard.")
@@ -296,7 +300,17 @@ class DesktopApp:
         self.logs_button.configure(state='normal' if not self.active and not self.closing else 'disabled')
 
     def refresh_notice(self):
-        self.notice.set("\n".join(value for value in (self.preference_warning, self.open_warning) if value))
+        self.notice.set(
+            "\n".join(
+                value
+                for value in (
+                    self.preference_warning,
+                    self.privacy_warning,
+                    self.open_warning,
+                )
+                if value
+            )
+        )
         self.fit_content()
 
     def generate(self):
@@ -334,7 +348,7 @@ class DesktopApp:
             self.refresh_controls()
             self.generate_button.focus_set()
             return
-        self.preference_warning = self.open_warning = ""
+        self.preference_warning = self.privacy_warning = self.open_warning = ""
         self.refresh_notice()
         self.state = DesktopState.CHECKING
         self.status.set("Checking the selected folder…")
@@ -375,6 +389,12 @@ class DesktopApp:
         except Exception:
             remembered = False
         send("prepared", (directory, remembered))
+        if check_windows_broad_access(directory):
+            send(
+                "privacy_notice",
+                "This folder may be readable by other accounts on this device. "
+                "Choose a private folder for student reports when possible.",
+            )
         if cancel.is_set():
             send("cancelled", str(BrowserAuthError("cancelled")))
             return
@@ -494,6 +514,11 @@ class DesktopApp:
                     self.open_warning = value
                     self.refresh_notice()
                     self.logs_button.configure(state='normal' if self.diagnostics.has_reports() and not self.active else 'disabled')
+                continue
+            if kind == "privacy_notice":
+                if not self.closing:
+                    self.privacy_warning = value
+                    self.refresh_notice()
                 continue
             if kind == "prepared":
                 self.destination, remembered = value

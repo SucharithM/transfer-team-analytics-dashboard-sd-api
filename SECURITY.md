@@ -4,12 +4,19 @@ Keep credentials, live records, browser traces, and student or staff data out
 of public issues and releases. Put authorized HTTPS endpoints and staff names in
 ignored local settings, and use synthetic data for bundled examples.
 
-Browser sign-in runs in a fresh context and captures credentials only for the
-configured endpoint. Live API modes reject redirects and credential echoes.
-Keep browser and network tracing disabled during live authentication.
+Browser sign-in runs in a fresh, sandboxed context (`chromium_sandbox=True`) and
+captures credentials only for the configured endpoint. Live API modes bind Bearer
+auth ahead of `.netrc`, reject redirects and credential echoes, enforce response
+size/page/record/time limits, and reject mismatched `.env` token overrides. Keep
+browser and network tracing disabled during live authentication.
 
 HTML, CSV, Excel, and SQLite exports can contain student names and institutions.
-Restrict access to output folders and retain exports only as long as needed.
+Routine exports include only allowlisted canonical fields (omitting raw API
+payloads unless `--include-raw-export` is requested explicitly on the CLI). New
+private folders and files default to owner-only permissions on POSIX, and the
+Windows desktop app displays a non-blocking privacy notice if a selected export
+folder grants broad local read/write access. Restrict access to output folders
+and retain exports only as long as needed.
 
 HTML reports use SHA-256 hashed inline scripts with a Content Security Policy
 that blocks network connections, external scripts, objects, base URL changes,

@@ -86,10 +86,13 @@ def test_nonsecret_configuration_never_imports_credentials_into_environment(
 ):
     monkeypatch.delenv("WORKFLOW_API_TOKEN", raising=False)
     monkeypatch.delenv("ETRIEVE_API_TOKEN", raising=False)
+    monkeypatch.delenv("WORKFLOW_API_URL", raising=False)
     monkeypatch.delenv("WORKFLOW_DASHBOARD_TITLE", raising=False)
     env = tmp_path / ".env"
     env.write_text(
-        f"WORKFLOW_API_TOKEN={TOKEN}\nWORKFLOW_DASHBOARD_TITLE=Configured title\n"
+        f"WORKFLOW_API_URL={DEFAULT_API_URL}\n"
+        f"WORKFLOW_API_TOKEN={TOKEN}\n"
+        f"WORKFLOW_DASHBOARD_TITLE=Configured title\n"
     )
     config = load_config(env_file=env)
     assert config.api_token is None
@@ -289,23 +292,28 @@ def test_browser_closes_before_fetch_and_credentials_never_leave_worker(monkeypa
 
     class Response:
         status_code = 200
+        headers = {}
 
         def raise_for_status(self):
             pass
 
-        def json(self):
-            return {"total": 1, "records": [{"packageID": "case-one"}]}
+        def iter_content(self, chunk_size=65536):
+            yield json.dumps({"total": 1, "records": [{"packageID": "case-one"}]}).encode("utf-8")
 
         def close(self):
             lifecycle.append("response_closed")
 
-    def get(url, **kwargs):
+    def get(self, url, **kwargs):
         assert lifecycle == ["context_closed", "browser_closed", "driver_stopped"]
-        assert kwargs["headers"]["Authorization"] == f"Bearer {TOKEN}"
+        prepared = self.prepare_request(
+            requests.Request("GET", url, headers=kwargs.get("headers"), auth=kwargs.get("auth"))
+        )
+        assert prepared.headers["Authorization"] == f"Bearer {TOKEN}"
         assert kwargs["allow_redirects"] is False
+        assert kwargs["stream"] is True
         return Response()
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", get)
     messages = []
     result = auth._fetch_with_browser(
         DashboardConfig(),
@@ -793,11 +801,11 @@ def test_redirect_is_rejected_and_response_closed(monkeypatch):
     closed = []
     response = SimpleNamespace(status_code=302, close=lambda: closed.append(True))
 
-    def get(*args, **kwargs):
+    def get(self, *args, **kwargs):
         assert kwargs["allow_redirects"] is False
         return response
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", get)
     with pytest.raises(ApiConfigurationError, match="redirected"):
         WorkflowApiClient(DashboardConfig(), bearer_token=TOKEN).fetch_page()
     assert closed == [True]
@@ -886,17 +894,18 @@ def test_generated_artifacts_and_history_contain_no_bearer(monkeypatch, tmp_path
 
     class Response:
         status_code = 200
+        headers = {}
 
         def raise_for_status(self):
             pass
 
-        def json(self):
-            return {"total": 1, "records": [case]}
+        def iter_content(self, chunk_size=65536):
+            yield json.dumps({"total": 1, "records": [case]}).encode("utf-8")
 
         def close(self):
             pass
 
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(requests.Session, "get", lambda self, *args, **kwargs: Response())
     config = DashboardConfig(
         workflow_filter="Workflow A",
         output_dir=tmp_path / "outputs",
@@ -1077,7 +1086,7 @@ def test_edge_signin_restores_automation_launch_flag(monkeypatch, channel):
         DashboardConfig(), lambda _: None, threading.Event(),
         channel=channel, inspect_only=False, sign_in_timeout=600,
     )
-    expected = {"channel": channel, "headless": False}
+    expected = {"channel": channel, "headless": False, "chromium_sandbox": True}
     if channel == "msedge":
         expected["args"] = ["--enable-automation"]
     assert launches == [expected]

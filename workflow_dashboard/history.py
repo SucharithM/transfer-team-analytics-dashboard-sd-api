@@ -18,6 +18,7 @@ from . import __version__
 from .analytics import AnalyticsBundle
 from .config import DashboardConfig
 from .dashboard_content import MISSING_SUBMITTER
+from .security_utils import ensure_private_directory, set_private_file_permissions
 from .time_utils import (
     DASHBOARD_TIMEZONE,
     dashboard_time_series,
@@ -26,7 +27,7 @@ from .time_utils import (
 
 
 HISTORY_SCHEMA_VERSION = 4
-METRIC_DEFINITION_VERSION = 12
+METRIC_DEFINITION_VERSION = 13
 
 SNAPSHOT_COLUMNS = [
     "run_id",
@@ -128,6 +129,7 @@ def build_metric_definition(
     normalized_records: pd.DataFrame,
     *,
     source: str,
+    session_scope: str | None = None,
     metric_definition_version: int = METRIC_DEFINITION_VERSION,
 ) -> MetricDefinition:
     """Build a deterministic definition for the population and formulas in a run."""
@@ -151,6 +153,14 @@ def build_metric_definition(
     }
     if source == "api":
         population["status_filters"] = _sorted_unique(config.status_filters)
+    scope_parts: dict[str, str] = {}
+    if source == "api" and isinstance(session_scope, str) and session_scope.strip():
+        scope_parts["session"] = session_scope.strip()
+    configured_scope = (config.history_scope or "").strip().casefold()
+    if configured_scope:
+        scope_parts["configured"] = configured_scope
+    if scope_parts:
+        population["history_scope"] = scope_parts
 
     definition = {
         "metric_definition_version": int(metric_definition_version),
@@ -388,8 +398,15 @@ def _create_history_schema(connection: sqlite3.Connection) -> None:
 def connect_history(db_path: Path) -> sqlite3.Connection:
     """Open a compatible history database or initialize a new strict schema."""
 
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(db_path.parent)
+    created = not db_path.exists()
     connection = sqlite3.connect(db_path)
+    if created:
+        set_private_file_permissions(db_path)
+    for suffix in ("-wal", "-shm", "-journal"):
+        companion = Path(f"{db_path}{suffix}")
+        if companion.exists():
+            set_private_file_permissions(companion)
     connection.execute("PRAGMA foreign_keys = ON")
     tables = {
         row[0]
@@ -589,6 +606,29 @@ def store_prepared_snapshot(
         )
 
 
+def _parse_history_timestamps(
+    series: pd.Series, *, table_name: str
+) -> pd.Series:
+    """Parse stored ISO-8601 timestamps with optional fractional seconds."""
+
+    parsed = pd.to_datetime(series, format="ISO8601", utc=True, errors="coerce")
+    invalid = series.notna() & series.astype(str).str.strip().ne("") & parsed.isna()
+    if invalid.any():
+        raise HistorySchemaError(
+            f"History table {table_name} contains unparseable timestamps."
+        )
+    return parsed
+
+
+def _apply_parsed_history_dates(
+    frame: pd.DataFrame, *, table_name: str
+) -> None:
+    frame["generated_at"] = _parse_history_timestamps(
+        frame["generated_at"], table_name=table_name
+    )
+    frame["snapshot_date"] = dashboard_time_series(frame["generated_at"]).dt.date
+
+
 def load_history(
     db_path: Path,
     *,
@@ -706,25 +746,12 @@ def load_history(
         )
 
     if not snapshots.empty:
-        snapshots["generated_at"] = pd.to_datetime(
-            snapshots["generated_at"], errors="coerce", utc=True
-        )
-        snapshots["snapshot_date"] = dashboard_time_series(
-            snapshots["generated_at"]
-        ).dt.date
+        _apply_parsed_history_dates(snapshots, table_name="snapshot_metrics")
     if not owners.empty:
         owners["owner"] = owners["owner"].replace("Not recorded", MISSING_SUBMITTER)
-        owners["generated_at"] = pd.to_datetime(
-            owners["generated_at"], errors="coerce", utc=True
-        )
-        owners["snapshot_date"] = dashboard_time_series(
-            owners["generated_at"]
-        ).dt.date
+        _apply_parsed_history_dates(owners, table_name="owner_workload_history")
     if not monthly_completion.empty:
-        monthly_completion["generated_at"] = pd.to_datetime(
-            monthly_completion["generated_at"], errors="coerce", utc=True
+        _apply_parsed_history_dates(
+            monthly_completion, table_name="monthly_completion_history"
         )
-        monthly_completion["snapshot_date"] = dashboard_time_series(
-            monthly_completion["generated_at"]
-        ).dt.date
     return snapshots, owners, monthly_completion

@@ -25,6 +25,12 @@ DEFAULT_TEAM_MEMBERS = (
 )
 
 
+DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB per API page
+DEFAULT_MAX_PAGES = 250
+DEFAULT_MAX_RECORDS = 25_000
+DEFAULT_FETCH_TIMEOUT_SECONDS = 900  # 15 minutes
+
+
 def is_secure_api_url(url: str) -> bool:
     """Require an HTTPS endpoint without embedded credentials or URL secrets."""
     try:
@@ -35,6 +41,33 @@ def is_secure_api_url(url: str) -> bool:
                 and not parsed.query and not parsed.fragment)
     except (TypeError, ValueError):
         return False
+
+
+def _endpoint_identity(url: str) -> tuple[str, str, int, str] | None:
+    """Return canonical (scheme, host, port, path) for secure endpoints."""
+    if not is_secure_api_url(url):
+        return None
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme.lower(),
+        (parsed.hostname or "").lower(),
+        parsed.port or 443,
+        parsed.path,
+    )
+
+
+def _positive_int(name: str, raw_value: str | int | None, default: int) -> int:
+    if raw_value is None or raw_value == "":
+        return default
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    try:
+        parsed = int(raw_value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a positive integer") from None
+    if parsed < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return parsed
 
 
 def _team_members(value: str | None) -> tuple[str, ...]:
@@ -71,6 +104,11 @@ class DashboardConfig:
     minimum_wait_completeness: float = 0.95
     minimum_idle_completeness: float = 0.95
     minimum_completion_completeness: float = 0.95
+    history_scope: str | None = None
+    max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
+    max_pages: int = DEFAULT_MAX_PAGES
+    max_records: int = DEFAULT_MAX_RECORDS
+    fetch_timeout_seconds: int = DEFAULT_FETCH_TIMEOUT_SECONDS
     env_file: Path = Path(".env")
     headers: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -78,6 +116,23 @@ class DashboardConfig:
         value = self.backlog_age_days
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError("backlog_age_days must be a finite, non-negative number")
+        for name in (
+            "api_take",
+            "request_timeout_seconds",
+            "max_response_bytes",
+            "max_pages",
+            "max_records",
+            "fetch_timeout_seconds",
+        ):
+            int_val = getattr(self, name)
+            if type(int_val) is not int or int_val < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.history_scope is not None:
+            if not isinstance(self.history_scope, str):
+                raise ValueError("history_scope must be nonsecret text")
+            cleaned_scope = self.history_scope.strip()
+            if len(cleaned_scope) > 128 or any(ord(ch) < 32 for ch in cleaned_scope):
+                raise ValueError("history_scope must be clean printable text up to 128 characters")
         for name in (
             "minimum_wait_completeness",
             "minimum_idle_completeness",
@@ -122,7 +177,24 @@ def load_config(
     def get(name, default=None):
         return os.environ.get(name, values.get(name) or default)
 
-    token = (get("WORKFLOW_API_TOKEN") or get("ETRIEVE_API_TOKEN")) if include_credentials else None
+    token = None
+    if include_credentials:
+        env_token = os.environ.get("WORKFLOW_API_TOKEN") or os.environ.get("ETRIEVE_API_TOKEN")
+        file_token = values.get("WORKFLOW_API_TOKEN") or values.get("ETRIEVE_API_TOKEN")
+        if env_token:
+            token = env_token
+        elif file_token:
+            file_url = values.get("WORKFLOW_API_URL")
+            env_url = os.environ.get("WORKFLOW_API_URL")
+            if not file_url:
+                raise ValueError("A .env API token requires WORKFLOW_API_URL in the same .env file.")
+            file_identity = _endpoint_identity(file_url)
+            if file_identity is None:
+                raise ValueError("A .env API token requires a valid HTTPS WORKFLOW_API_URL in the same .env file.")
+            if env_url and _endpoint_identity(env_url) != file_identity:
+                raise ValueError("Cannot pair a .env API token with a different WORKFLOW_API_URL override.")
+            token = file_token
+
     status_filters = _split_csv(
         get("WORKFLOW_STATUS_FILTERS"), DEFAULT_STATUS_FILTERS
     )
@@ -147,6 +219,9 @@ def load_config(
         headers["Origin"] = origin
     if referer:
         headers["Referer"] = referer
+
+    raw_scope = get("WORKFLOW_HISTORY_SCOPE")
+    history_scope = raw_scope.strip() or None if isinstance(raw_scope, str) else None
 
     return DashboardConfig(
         api_url=get("WORKFLOW_API_URL", DEFAULT_API_URL),
@@ -177,12 +252,35 @@ def load_config(
                 )
             )
         ),
-        request_timeout_seconds=int(
-            get("WORKFLOW_REQUEST_TIMEOUT_SECONDS", "30")
+        request_timeout_seconds=_positive_int(
+            "WORKFLOW_REQUEST_TIMEOUT_SECONDS",
+            get("WORKFLOW_REQUEST_TIMEOUT_SECONDS", "30"),
+            30,
         ),
         minimum_wait_completeness=minimum_wait_completeness,
         minimum_idle_completeness=minimum_idle_completeness,
         minimum_completion_completeness=minimum_completion_completeness,
+        history_scope=history_scope,
+        max_response_bytes=_positive_int(
+            "WORKFLOW_MAX_RESPONSE_BYTES",
+            get("WORKFLOW_MAX_RESPONSE_BYTES"),
+            DEFAULT_MAX_RESPONSE_BYTES,
+        ),
+        max_pages=_positive_int(
+            "WORKFLOW_MAX_PAGES",
+            get("WORKFLOW_MAX_PAGES"),
+            DEFAULT_MAX_PAGES,
+        ),
+        max_records=_positive_int(
+            "WORKFLOW_MAX_RECORDS",
+            get("WORKFLOW_MAX_RECORDS"),
+            DEFAULT_MAX_RECORDS,
+        ),
+        fetch_timeout_seconds=_positive_int(
+            "WORKFLOW_FETCH_TIMEOUT_SECONDS",
+            get("WORKFLOW_FETCH_TIMEOUT_SECONDS"),
+            DEFAULT_FETCH_TIMEOUT_SECONDS,
+        ),
         env_file=env_path,
         headers=headers,
     )

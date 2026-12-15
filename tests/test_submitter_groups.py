@@ -36,7 +36,7 @@ def test_submitter_counts_keep_all_names_and_group_spelling_variants_and_missing
         'Missing Name Data': 8}
 
 
-def test_dated_staff_groups_include_and_zero_fill_only_submitters_with_eligible_dates():
+def test_dated_staff_groups_include_only_observed_eligible_pairs():
     date = GENERATED_AT - pd.Timedelta(days=1)
     df = pd.DataFrame({'owner': ['Team', 'Outside', None, 'Missing Date', 'Future Date'],
                        'submitted_at': [date, date - pd.Timedelta(days=1), date,
@@ -45,7 +45,8 @@ def test_dated_staff_groups_include_and_zero_fill_only_submitters_with_eligible_
     assert table.groupby('owner')['count'].sum().to_dict() == {
         'Team': 1, 'Outside': 1, 'Missing Name Data': 1}
     assert table['count'].sum() == 3
-    assert table['count'].eq(0).sum() == 3
+    assert table['count'].eq(0).sum() == 0
+    assert len(table) == 3
 
 
 def test_missing_submitter_color_is_fixed_and_named_submitters_get_colors():
@@ -69,7 +70,7 @@ def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_p
     config = DashboardConfig()
     analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
     definition = build_metric_definition(config, df, source='fixture')
-    assert definition.metric_definition_version == 12
+    assert definition.metric_definition_version == 13
     assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_not_recorded'
     db = tmp_path / 'history.sqlite'
     store_snapshot(db, analytics, definition, source='fixture')

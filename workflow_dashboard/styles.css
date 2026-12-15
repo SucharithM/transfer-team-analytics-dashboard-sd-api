@@ -135,6 +135,7 @@
   --chart-font-size: 13;
   --chart-label-size: 12;
   --chart-small-label-size: 11;
+  --chart-dense-label-size: 10;
   --chart-line-width: 2.5;
   --chart-point-size: 7;
   --chart-point-opacity: 0.78;
@@ -947,6 +948,9 @@ h2 {
   max-width: none;
   min-width: 720px;
 }
+.chart-container-wide .js-plotly-plot[data-min-width] {
+  min-width: var(--plot-min-width, 720px);
+}
 .chart-container-wide .card-heading {
   background: var(--surface);
   left: 0;
@@ -956,7 +960,7 @@ h2 {
 .action-matrix-coverage {
   color: var(--muted);
   font-size: var(--font-size-sm);
-  margin: 6px 0 0;
+  margin: 8px 0 0;
 }
 .action-matrix-scale {
   color: var(--muted);
@@ -1614,10 +1618,23 @@ button.trend-year-chip:disabled {
 .observation-status.status-unknown .observation-status-dot {
   background: var(--status-bar-other);
 }
-.eval-table-hint {
+.table-card-header:has(+ .eval-table-meta) {
+  margin-bottom: 8px;
+}
+.eval-table-meta {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: space-between;
+  margin: 0 0 12px;
+}
+.eval-table-hint,
+.eval-scope-note {
   color: var(--muted);
   font-size: var(--font-size-sm);
-  margin: -8px 0 12px;
+  line-height: 1.4;
+  margin: 0;
 }
 .table-sort-button {
   align-items: center;
@@ -3026,7 +3043,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .chart-container-wide .card-heading {
     position: static;
   }
-  .chart-container-wide .js-plotly-plot {
+  .chart-container-wide .js-plotly-plot,
+  .chart-container-wide .js-plotly-plot[data-min-width] {
     min-width: 0;
     max-width: 100%;
   }
@@ -3076,7 +3094,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .action-matrix-card {
     break-inside: auto;
   }
-  .action-matrix-coverage {
+  .action-matrix-coverage,
+  .eval-scope-note {
     break-after: avoid;
   }
   .dashboard-tabs .table-container {
@@ -3592,6 +3611,9 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .chart-container-wide .scrollable-chart .js-plotly-plot {
     min-width: 720px;
   }
+  .chart-container-wide .scrollable-chart .js-plotly-plot[data-min-width] {
+    min-width: var(--plot-min-width, 720px);
+  }
   .scrollable-chart::after,
   .risk-plot-scroll::after {
     content: "Scroll horizontally to view chart →";
@@ -3605,7 +3627,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .scrollable-chart {
     overflow: visible;
   }
-  .scrollable-chart .js-plotly-plot {
+  .scrollable-chart .js-plotly-plot,
+  .chart-container-wide .scrollable-chart .js-plotly-plot[data-min-width] {
     min-width: 0;
   }
   .scrollable-chart::after {

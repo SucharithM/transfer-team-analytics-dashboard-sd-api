@@ -6,6 +6,7 @@ import os
 import tempfile
 from pathlib import Path
 from .diagnostics import emit, operation
+from .security_utils import ensure_private_directory, set_private_file_permissions
 
 
 @operation('preferences.load')
@@ -32,7 +33,7 @@ def save_output_directory(preferences_file: Path, directory: Path) -> None:
     """Atomically replace the preference; no reporting settings or credentials."""
     if not directory.is_absolute():
         raise ValueError("Output directory must be absolute")
-    preferences_file.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(preferences_file.parent)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -44,7 +45,9 @@ def save_output_directory(preferences_file: Path, directory: Path) -> None:
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
+        set_private_file_permissions(temporary)
         os.replace(temporary, preferences_file)
+        set_private_file_permissions(preferences_file)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

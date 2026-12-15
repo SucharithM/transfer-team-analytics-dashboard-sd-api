@@ -290,23 +290,27 @@ def test_credential_capture_cleanup_and_http_status_have_safe_ordered_events(
 
     class Response:
         status_code = status
+        headers = {}
 
         def raise_for_status(self):
             if status != 200:
                 raise requests.HTTPError("|".join(PRIVATE_VALUES), response=self)
 
-        def json(self):
-            return {"total": 1, "records": [{"packageID": "private-package-id"}]}
+        def iter_content(self, chunk_size=65536):
+            yield json.dumps({"total": 1, "records": [{"packageID": "private-package-id"}]}).encode("utf-8")
 
         def close(self):
             pass
 
-    def get(*args, **kwargs):
+    def get(self, url, **kwargs):
         assert lifecycle == ["context_closed", "browser_closed", "driver_stopped"]
-        assert kwargs["headers"]["Authorization"] == f"Bearer {TOKEN}"
+        prepared = self.prepare_request(
+            requests.Request("GET", url, headers=kwargs.get("headers"), auth=kwargs.get("auth"))
+        )
+        assert prepared.headers["Authorization"] == f"Bearer {TOKEN}"
         return Response()
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", get)
     pipe = Pipe()
     ready = threading.Event()
     ready.set()

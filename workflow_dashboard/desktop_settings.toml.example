@@ -14,3 +14,10 @@ status_filters = ["NeedsReview", "InProgress", "Completed"]
 minimum_wait_completeness = 0.95
 minimum_idle_completeness = 0.95
 minimum_completion_completeness = 0.95
+# Optional nonsecret label to separate trend history when reporting visibility changes.
+# history_scope = "transfer-team-full"
+# Optional API fetch resource caps (defaults: 10 MiB/page, 250 pages, 25000 records, 900s).
+# max_response_bytes = 10485760
+# max_pages = 250
+# max_records = 25000
+# fetch_timeout_seconds = 900

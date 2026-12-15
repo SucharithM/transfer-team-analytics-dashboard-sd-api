@@ -48,11 +48,14 @@ class KpiContent:
 
 @dataclass(frozen=True)
 class PresentationContext:
-    """Thresholds for display copy; does not alter metric definitions."""
+    """Thresholds and scope context for display copy; does not alter metric definitions."""
 
     backlog_age_days: float = 7.0
     old_age_days: float = 14.0
     stale_idle_days: float = 3.0
+    status_filters: tuple[str, ...] = ()
+    source: str = "fixture"
+    undated_completed_count: int = 0
 
     def format(self, text: str) -> str:
         return text.format(
@@ -384,15 +387,15 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
         "owner_workload": ChartContent(
             title="Open cases by submitter",
             help_text=(
-                "Open cases grouped by the person who originally submitted them. "
+                "Open cases grouped by the person who originally submitted them, not the current assignee. "
                 f"{MISSING_SUBMITTER} means the submitter is missing."
             ),
         ),
         "submitted_by_workload": ChartContent(
             title="Submission volume by staff",
             help_text=(
-                "Open and completed cases in this report, grouped by submitter. "
-                "Open cases sit on the left so active workload is easy to compare across staff. "
+                "Open and completed cases in this report, grouped by original submitter rather than current assignee. "
+                "Open cases sit on the left to compare intake volume and remaining open cases across submitters. "
                 f"{MISSING_SUBMITTER} appears at the bottom when a submitter is missing. "
                 "Select a bar or choose a submitter to inspect open cases."
             ),
@@ -439,8 +442,8 @@ CHART_CONTENT: Mapping[ChartKey, ChartContent] = MappingProxyType(
         "recent_closures": ChartContent(
             title="Cases completed — last 7 days",
             help_text=(
-                "Completions over the seven days ending yesterday. A zero means no completions that "
-                "day; today is shown separately in Cases Completed Today."
+                "Completions over the seven days ending yesterday. A zero means no recorded completions "
+                "with a usable date that day; today is shown separately in Cases Completed Today."
             ),
         ),
     }
@@ -552,13 +555,14 @@ EVALUATION_TYPE_TABLE = EvaluationTypeTableContent(
     title="Evaluation progress",
     help_text=(
         "Compare volume, backlog, and timing across evaluation types. Completed cases have "
-        "reached End; backlog means open for more than {backlog_age_days:g} days since "
-        "submission. Median means the middle value. Open age runs from case submission to "
-        "this report. Completion time runs from case submission to the last recorded update "
-        "for completed cases; that update is our estimate of completion. Both include waiting "
-        "and inactivity. A dash means there are no cases in that group; Insufficient Data "
-        "appears when not enough dates are usable. Click any column header to sort, or select "
-        "an evaluation type to inspect its open cases."
+        "reached End; % completed is the completed share of cases returned under the active "
+        "status filters, not a fixed-cohort processing speed. Backlog means open for more than "
+        "{backlog_age_days:g} days since submission. Median means the middle value. Open age runs "
+        "from case submission to this report. Completion time runs from case submission to the "
+        "last recorded update for completed cases; that update is our estimate of completion. "
+        "Both include waiting and inactivity. A dash means there are no cases in that group; "
+        "Insufficient Data appears when not enough dates are usable. Click any column header to "
+        "sort, or select an evaluation type to inspect its open cases."
     ),
     empty_message="No evaluation-type cases were identified for this run.",
     header_labels=MappingProxyType(
@@ -606,12 +610,15 @@ EXCEPTION_REASON_TEXT: Mapping[str, str] = MappingProxyType(
         "activity_after_report": "Last activity after report generation",
         "activity_before_submission": "Last activity before case submission",
         "missing_activity": "Missing last activity",
+        "unusable_activity": "Unusable last activity date",
         "idle_at_least_days": "Idle >= {days} days",
         "age_at_least_days": "Case age >= {days} days",
         "missing_submission": "Missing case submission date",
+        "unusable_submission": "Unusable case submission date",
         "missing_owner": "Missing submitter",
         "missing_status": "Missing status",
         "missing_step": "Missing step",
+        "conflicting_fields": "Conflicting source field values",
     }
 )
 

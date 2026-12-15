@@ -152,6 +152,14 @@ def _valid_duration_mask(df: pd.DataFrame, column: str) -> pd.Series:
     return values.notna() & values.ge(0)
 
 
+def _utc_time_series(series: pd.Series) -> pd.Series:
+    """Convert a timestamp series to UTC without reparsing already-aware datetimes."""
+
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        return series.dt.tz_convert("UTC")
+    return pd.to_datetime(series, errors="coerce", utc=True, format="mixed")
+
+
 def _valid_idle_mask(df: pd.DataFrame, generated_at: pd.Timestamp) -> pd.Series:
     """Identify idle durations with valid values and timestamp chronology."""
 
@@ -159,9 +167,7 @@ def _valid_idle_mask(df: pd.DataFrame, generated_at: pd.Timestamp) -> pd.Series:
     if "last_activity_at" not in df.columns:
         return pd.Series(False, index=df.index, dtype=bool)
 
-    last_activity_at = pd.to_datetime(
-        df["last_activity_at"], errors="coerce", utc=True, format="mixed"
-    )
+    last_activity_at = _utc_time_series(df["last_activity_at"])
     generated_timestamp = pd.Timestamp(generated_at)
     if generated_timestamp.tzinfo is None:
         generated_timestamp = generated_timestamp.tz_localize("UTC")
@@ -172,9 +178,7 @@ def _valid_idle_mask(df: pd.DataFrame, generated_at: pd.Timestamp) -> pd.Series:
         generated_timestamp
     )
     if "submitted_at" in df.columns:
-        submitted_at = pd.to_datetime(
-            df["submitted_at"], errors="coerce", utc=True, format="mixed"
-        )
+        submitted_at = _utc_time_series(df["submitted_at"])
         valid_chronology &= submitted_at.isna() | last_activity_at.ge(submitted_at)
 
     return valid_duration & valid_chronology
@@ -208,6 +212,31 @@ def _preferred_step_label(values: pd.Series, fallback: str) -> str:
         str(value) for value, count in counts.items() if int(count) == highest_count
     ]
     return min(candidates, key=lambda value: (value.casefold(), value))
+
+
+def _normalized_step_series(df: pd.DataFrame) -> pd.Series:
+    """Map raw workflow steps to one shared canonical display label per normalized key."""
+
+    if df.empty:
+        return pd.Series(dtype="object", index=df.index)
+    raw = (
+        df["step_name"]
+        if "step_name" in df.columns
+        else pd.Series(COMMON.no_step, index=df.index, dtype="object")
+    )
+    displays = raw.map(_step_display)
+    keys = displays.map(_step_key)
+    canonical_fallbacks = {
+        _step_key(step_name): step_name for step_name in WORKFLOW_STEP_ORDER
+    }
+    no_step_key = _step_key(COMMON.no_step)
+    label_by_key: dict[str, str] = {no_step_key: COMMON.no_step}
+    for key, group in displays.groupby(keys, sort=False):
+        if key == no_step_key:
+            continue
+        fallback = canonical_fallbacks.get(key, COMMON.missing_value)
+        label_by_key[key] = _preferred_step_label(group, fallback)
+    return keys.map(label_by_key)
 
 
 def _workflow_aging_matrix(df: pd.DataFrame) -> pd.DataFrame:
@@ -330,9 +359,7 @@ def _age_idle_action_matrix(
     )
 
     if "submitted_at" in df.columns:
-        submitted_at = pd.to_datetime(
-            df["submitted_at"], errors="coerce", utc=True, format="mixed"
-        )
+        submitted_at = _utc_time_series(df["submitted_at"])
         generated_timestamp = pd.Timestamp(generated_at)
         if generated_timestamp.tzinfo is None:
             generated_timestamp = generated_timestamp.tz_localize("UTC")
@@ -344,9 +371,8 @@ def _age_idle_action_matrix(
     table = df.loc[eligible].copy()
     table["age_days"] = age_days.loc[eligible].astype(float)
     table["idle_days"] = idle_days.loc[eligible].astype(float)
-    table["step_name"] = table.get(
-        "step_name", pd.Series(index=table.index, dtype=object)
-    ).map(_step_display)
+    normalized_steps = _normalized_step_series(df)
+    table["step_name"] = normalized_steps.loc[eligible]
     if "record_id" not in table.columns:
         table["record_id"] = COMMON.missing_value
     table["record_id"] = table["record_id"].map(
@@ -409,12 +435,8 @@ def _completion_days(df: pd.DataFrame) -> pd.Series:
 
     if not {"submitted_at", "last_activity_at"}.issubset(df.columns):
         return pd.Series(float("nan"), index=df.index, dtype=float)
-    submitted_at = pd.to_datetime(
-        df["submitted_at"], errors="coerce", utc=True, format="mixed"
-    )
-    last_activity_at = pd.to_datetime(
-        df["last_activity_at"], errors="coerce", utc=True, format="mixed"
-    )
+    submitted_at = _utc_time_series(df["submitted_at"])
+    last_activity_at = _utc_time_series(df["last_activity_at"])
     return (last_activity_at - submitted_at).dt.total_seconds() / 86400
 
 
@@ -528,6 +550,19 @@ def _evaluation_type_summary(
         .value_counts()
     )
 
+    open_age_medians = (
+        open_packages.loc[open_packages["_valid_open_age"]]
+        .groupby("evaluation_type", observed=True)["_open_age_days"]
+        .median()
+        .to_dict()
+    )
+    completion_medians = (
+        completed.loc[completed["_valid_completion"]]
+        .groupby("evaluation_type", observed=True)["completion_days"]
+        .median()
+        .to_dict()
+    )
+
     rows: list[dict[str, object]] = []
     for evaluation_type, total_count in total_counts.items():
         in_progress_count = int(open_counts.get(evaluation_type, 0))
@@ -549,13 +584,9 @@ def _evaluation_type_summary(
             open_age_valid_count
             and open_age_coverage is not None
             and open_age_coverage >= minimum_wait_completeness
+            and evaluation_type in open_age_medians
         ):
-            valid_open_ages = open_packages.loc[
-                open_packages["evaluation_type"].eq(evaluation_type)
-                & open_packages["_valid_open_age"],
-                "_open_age_days",
-            ]
-            median_open_age_days = float(valid_open_ages.median())
+            median_open_age_days = float(open_age_medians[evaluation_type])
 
         median_completion_days: object = pd.NA
         completion_coverage = (
@@ -567,13 +598,9 @@ def _evaluation_type_summary(
             completion_valid_count
             and completion_coverage is not None
             and completion_coverage >= minimum_completion_completeness
+            and evaluation_type in completion_medians
         ):
-            valid_completion_days = completed.loc[
-                completed["evaluation_type"].eq(evaluation_type)
-                & completed["_valid_completion"],
-                "completion_days",
-            ]
-            median_completion_days = float(valid_completion_days.median())
+            median_completion_days = float(completion_medians[evaluation_type])
         rows.append(
             {
                 "evaluation_type": evaluation_type,
@@ -837,14 +864,10 @@ def _submitted_by_date_activity(
             "submitted_date": submitted_at.loc[eligible].dt.date,
         }
     )
-    counts = metric.groupby(["owner", "submitted_date"]).size().rename("count")
-    dates = sorted(metric["submitted_date"].unique())
-    complete_index = pd.MultiIndex.from_product(
-        [metric["owner"].unique(), dates], names=["owner", "submitted_date"]
-    )
     return (
-        counts.reindex(complete_index, fill_value=0)
-        .reset_index()
+        metric.groupby(["owner", "submitted_date"], as_index=False)
+        .size()
+        .rename(columns={"size": "count"})
         .sort_values(["submitted_date", "owner"])
         .reset_index(drop=True)
     )
@@ -992,54 +1015,124 @@ def add_exception_reasons(
         out["exception_reasons"] = pd.Series(dtype=str)
         return out
 
-    reasons: list[list[str]] = []
-    completion_days = _completion_days(df)
-    for (_, row), completion_days_value, valid_idle in zip(
-        df.iterrows(),
-        completion_days.tolist(),
-        valid_idle_mask.tolist(),
-    ):
-        row_reasons: list[str] = []
-        age_days = pd.to_numeric(row.get("age_days"), errors="coerce")
-        idle_days = pd.to_numeric(row.get("idle_days"), errors="coerce")
-        if pd.notna(age_days) and float(age_days) < 0:
-            row_reasons.append(EXCEPTION_REASON_TEXT["submitted_after_report"])
-        if pd.notna(idle_days) and float(idle_days) < 0:
-            row_reasons.append(EXCEPTION_REASON_TEXT["activity_after_report"])
-        if pd.notna(completion_days_value) and float(completion_days_value) < 0:
-            row_reasons.append(EXCEPTION_REASON_TEXT["activity_before_submission"])
+    row_count = len(df)
+    completion_days = _completion_days(df).tolist()
+    age_values = _duration_values(df, "age_days").tolist()
+    idle_values = _duration_values(df, "idle_days").tolist()
+    valid_idle_list = valid_idle_mask.reindex(df.index, fill_value=False).tolist()
+    terminal_list = (
+        df["is_terminal"].fillna(False).astype(bool).tolist()
+        if "is_terminal" in df.columns
+        else [False] * row_count
+    )
+    submitted_na = (
+        df["submitted_at"].isna().tolist()
+        if "submitted_at" in df.columns
+        else [True] * row_count
+    )
+    activity_na = (
+        df["last_activity_at"].isna().tolist()
+        if "last_activity_at" in df.columns
+        else [True] * row_count
+    )
+    owners = (
+        df["owner"].tolist() if "owner" in df.columns else [None] * row_count
+    )
+    statuses = (
+        df["status"].tolist() if "status" in df.columns else [None] * row_count
+    )
+    steps = (
+        df["step_name"].tolist() if "step_name" in df.columns else [None] * row_count
+    )
+    record_ids = (
+        df["record_id"].tolist() if "record_id" in df.columns else [""] * row_count
+    )
 
-        if not row.get("is_terminal", False):
-            if pd.isna(row.get("last_activity_at")):
-                row_reasons.append(EXCEPTION_REASON_TEXT["missing_activity"])
+    conflicting_by_id = df.attrs.get("conflicting_fields_by_id") or {}
+    unusable_by_id = df.attrs.get("unusable_timestamps_by_id") or {}
+    idle_label = EXCEPTION_REASON_TEXT["idle_at_least_days"].format(
+        days=config.stale_idle_days
+    )
+    age_label = EXCEPTION_REASON_TEXT["age_at_least_days"].format(
+        days=config.old_age_days
+    )
+    sub_after = EXCEPTION_REASON_TEXT["submitted_after_report"]
+    act_after = EXCEPTION_REASON_TEXT["activity_after_report"]
+    act_before = EXCEPTION_REASON_TEXT["activity_before_submission"]
+    missing_act = EXCEPTION_REASON_TEXT["missing_activity"]
+    unusable_act = EXCEPTION_REASON_TEXT["unusable_activity"]
+    missing_sub = EXCEPTION_REASON_TEXT["missing_submission"]
+    unusable_sub = EXCEPTION_REASON_TEXT["unusable_submission"]
+    missing_owner = EXCEPTION_REASON_TEXT["missing_owner"]
+    missing_status = EXCEPTION_REASON_TEXT["missing_status"]
+    missing_step = EXCEPTION_REASON_TEXT["missing_step"]
+    conflicting_label = EXCEPTION_REASON_TEXT["conflicting_fields"]
+
+    reasons_text: list[str] = []
+    for idx in range(row_count):
+        row_reasons: list[str] = []
+        age_days = age_values[idx]
+        idle_days = idle_values[idx]
+        completion_days_value = completion_days[idx]
+        raw_id = record_ids[idx]
+        row_key = (
+            ""
+            if raw_id is None or pd.isna(raw_id)
+            else str(raw_id).strip().casefold()
+        )
+        unusable_fields = unusable_by_id.get(row_key, ())
+
+        if pd.notna(age_days) and float(age_days) < 0:
+            row_reasons.append(sub_after)
+        if pd.notna(idle_days) and float(idle_days) < 0:
+            row_reasons.append(act_after)
+        if pd.notna(completion_days_value) and float(completion_days_value) < 0:
+            row_reasons.append(act_before)
+
+        if terminal_list[idx]:
+            if activity_na[idx]:
+                row_reasons.append(
+                    unusable_act
+                    if "last_activity_at" in unusable_fields
+                    else missing_act
+                )
+            if submitted_na[idx] and "submitted_at" in unusable_fields:
+                row_reasons.append(unusable_sub)
+        else:
+            if activity_na[idx]:
+                row_reasons.append(
+                    unusable_act
+                    if "last_activity_at" in unusable_fields
+                    else missing_act
+                )
             if (
-                valid_idle
+                valid_idle_list[idx]
                 and pd.notna(idle_days)
                 and float(idle_days) >= config.stale_idle_days
             ):
-                row_reasons.append(
-                    EXCEPTION_REASON_TEXT["idle_at_least_days"].format(
-                        days=config.stale_idle_days
-                    )
-                )
+                row_reasons.append(idle_label)
             if pd.notna(age_days) and float(age_days) >= config.old_age_days:
+                row_reasons.append(age_label)
+            if submitted_na[idx]:
                 row_reasons.append(
-                    EXCEPTION_REASON_TEXT["age_at_least_days"].format(
-                        days=config.old_age_days
-                    )
+                    unusable_sub
+                    if "submitted_at" in unusable_fields
+                    else missing_sub
                 )
-            if pd.isna(row.get("submitted_at")):
-                row_reasons.append(EXCEPTION_REASON_TEXT["missing_submission"])
-            if not _has_text(row.get("owner")):
-                row_reasons.append(EXCEPTION_REASON_TEXT["missing_owner"])
-            if not _has_text(row.get("status")):
-                row_reasons.append(EXCEPTION_REASON_TEXT["missing_status"])
-            if not _has_text(row.get("step_name")):
-                row_reasons.append(EXCEPTION_REASON_TEXT["missing_step"])
-        reasons.append(row_reasons)
+            if not _has_text(owners[idx]):
+                row_reasons.append(missing_owner)
+            if not _has_text(statuses[idx]):
+                row_reasons.append(missing_status)
+            if not _has_text(steps[idx]):
+                row_reasons.append(missing_step)
+
+        if row_key in conflicting_by_id:
+            row_reasons.append(conflicting_label)
+
+        reasons_text.append("; ".join(row_reasons))
 
     out = df.copy()
-    out["exception_reasons"] = ["; ".join(values) for values in reasons]
+    out["exception_reasons"] = reasons_text
     return out[out["exception_reasons"].str.len() > 0].copy()
 
 
@@ -1061,6 +1154,7 @@ def build_analytics(
     *,
     config: DashboardConfig,
     generated_at: pd.Timestamp,
+    source: str = "fixture",
 ) -> AnalyticsBundle:
     """Build all current-state metrics and chart-ready tables."""
 
@@ -1070,9 +1164,7 @@ def build_analytics(
         else pd.DataFrame(columns=df.columns)
     )
     if "submitted_at" in in_the_works.columns:
-        submitted_at = pd.to_datetime(
-            in_the_works["submitted_at"], errors="coerce", utc=True
-        )
+        submitted_at = _utc_time_series(in_the_works["submitted_at"])
         cutoff = pd.Timestamp(generated_at)
         if cutoff.tzinfo is None:
             cutoff = cutoff.tz_localize("UTC")
@@ -1090,6 +1182,18 @@ def build_analytics(
         if not df.empty
         else pd.DataFrame(columns=df.columns)
     )
+    if not fully_processed.empty and "last_activity_at" in fully_processed.columns:
+        closed_at_utc = _utc_time_series(fully_processed["last_activity_at"])
+        generated_utc = pd.Timestamp(generated_at)
+        if generated_utc.tzinfo is None:
+            generated_utc = generated_utc.tz_localize("UTC")
+        else:
+            generated_utc = generated_utc.tz_convert("UTC")
+        undated_completed_count = int(
+            (closed_at_utc.isna() | closed_at_utc.gt(generated_utc)).sum()
+        )
+    else:
+        undated_completed_count = int(len(fully_processed))
     reached_end_today = (
         int(_is_today(fully_processed["last_activity_at"], generated_at).sum())
         if not fully_processed.empty
@@ -1198,9 +1302,15 @@ def build_analytics(
         ),
     ]
 
+    normalized_open_steps = in_the_works.copy()
+    if not normalized_open_steps.empty:
+        normalized_open_steps["step_name"] = _normalized_step_series(
+            normalized_open_steps
+        )
+
     chart_tables = {
         "in_the_works_by_step": _ranked_count(
-            in_the_works, "step_name", label=COMMON.no_step
+            normalized_open_steps, "step_name", label=COMMON.no_step
         ),
         "status_mix": _status_mix(df),
         "evaluation_type_summary": _evaluation_type_summary(
@@ -1215,7 +1325,7 @@ def build_analytics(
             ),
         ),
         "aging_by_step": _median_by(
-            in_the_works,
+            normalized_open_steps,
             "step_name",
             "age_days",
             label=COMMON.no_step,
@@ -1271,5 +1381,8 @@ def build_analytics(
             backlog_age_days=config.backlog_age_days,
             old_age_days=config.old_age_days,
             stale_idle_days=config.stale_idle_days,
+            status_filters=tuple(config.status_filters),
+            source=source,
+            undated_completed_count=undated_completed_count,
         ),
     )

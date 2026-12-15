@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import requests
+from requests.auth import AuthBase
 
 from .config import DashboardConfig, is_secure_api_url
-from .normalization import record_identity
 from .diagnostics import emit, operation
+from .normalization import record_identity
 
 
 RECORD_LIST_KEYS = ("Item2", "items", "records", "results", "data", "packages", "value")
-TOTAL_KEYS = ("Item1", "total", "totalCount", "count", "recordsTotal")
+# Explicit overall-total keys only; ambiguous "count" is excluded.
+TOTAL_KEYS = ("Item1", "total", "totalCount", "recordsTotal")
+_JWT_SCOPE_CLAIMS = ("iss", "tid", "oid", "sub", "aud")
 
 
 class ApiConfigurationError(RuntimeError):
@@ -30,12 +36,96 @@ class PaginationIntegrityError(RuntimeError):
     """Raised when paginated API records cannot be proven complete and unique."""
 
 
+class ApiResourceLimitError(PaginationIntegrityError):
+    """Raised when an API response or pagination pass exceeds configured limits."""
+
+
 @dataclass(frozen=True)
 class PagePayload:
     records: list[dict[str, Any]]
     total: int | None
     raw: Any
     schema_recognized: bool = False
+
+
+class _BearerAuth(AuthBase):
+    """Explicit Bearer auth taking precedence over .netrc while keeping trust_env."""
+
+    def __init__(self, token: str):
+        self._token: str | None = token
+
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        if self._token is not None:
+            request.headers["Authorization"] = f"Bearer {self._token}"
+        return request
+
+    def clear(self) -> None:
+        self._token = None
+
+
+def derive_session_scope(token: str | None) -> str | None:
+    """Derive a stable, irreversible nonsecret scope hash from JWT identity claims.
+
+    Returns None for opaque (non-JWT) tokens or tokens lacking stable subject claims
+    so rotating session tokens never fragment trend history.
+    """
+
+    if not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        claims = json.loads(decoded.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(claims, dict):
+        return None
+
+    identity: dict[str, Any] = {}
+    for key in _JWT_SCOPE_CLAIMS:
+        value = claims.get(key)
+        if isinstance(value, str) and value.strip():
+            identity[key] = value.strip()
+        elif (
+            key == "aud"
+            and isinstance(value, list)
+            and all(isinstance(item, str) and item.strip() for item in value)
+            and value
+        ):
+            identity[key] = sorted(item.strip() for item in value)
+
+    if "oid" not in identity and "sub" not in identity:
+        return None
+
+    canonical = json.dumps(
+        identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    digest = hashlib.sha256(f"jwt-scope-v1:{canonical}".encode("utf-8")).hexdigest()
+    return f"jwt:{digest}"
+
+
+def contains_secret(value: Any, secret: str) -> bool:
+    """Iteratively check decoded JSON values and keys for an echoed credential."""
+
+    if not secret:
+        return False
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if secret in item:
+                return True
+        elif isinstance(item, dict):
+            for key, entry in item.items():
+                if isinstance(key, str) and secret in key:
+                    return True
+                stack.append(entry)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
 
 
 def load_fixture(path: Path) -> Any:
@@ -46,7 +136,7 @@ def load_fixture(path: Path) -> Any:
 
 
 def _extract_total(raw: dict[str, Any]) -> tuple[int | None, bool]:
-    """Return a consistent supported total and whether declared totals are valid."""
+    """Return a consistent explicit overall total and whether declared totals are valid."""
 
     totals: list[int] = []
     for key in TOTAL_KEYS:
@@ -104,10 +194,14 @@ def extract_page_payload(raw: Any) -> PagePayload:
             records=[], total=None, raw=raw, schema_recognized=False
         )
 
-    for key in RECORD_LIST_KEYS:
-        if key not in raw:
-            continue
-        value = raw[key]
+    matched_keys = [key for key in RECORD_LIST_KEYS if key in raw]
+    if len(matched_keys) > 1:
+        return PagePayload(
+            records=[], total=None, raw=raw, schema_recognized=False
+        )
+
+    if len(matched_keys) == 1:
+        value = raw[matched_keys[0]]
         if isinstance(value, list):
             records = _validated_records(value)
             return PagePayload(
@@ -161,53 +255,145 @@ def inspect_payload(raw: Any, *, source: str) -> dict[str, Any]:
     }
 
 
-class WorkflowApiClient:
-    """Small client for offset/take workflow APIs."""
+def _read_bounded_json(
+    response: requests.Response,
+    *,
+    max_bytes: int,
+    deadline: float | None = None,
+) -> Any:
+    """Read a streamed HTTP response within byte and deadline limits and decode JSON."""
 
-    def __init__(self, config: DashboardConfig, *, bearer_token: str | None = None, before_request=None):
+    headers = getattr(response, "headers", None)
+    if headers and isinstance(headers, dict) or hasattr(headers, "get"):
+        content_length = headers.get("Content-Length") or headers.get("content-length")
+        if isinstance(content_length, str) and content_length.strip().isdigit():
+            if int(content_length.strip()) > max_bytes:
+                raise ApiResourceLimitError(
+                    f"API response Content-Length exceeds the {max_bytes}-byte limit."
+                )
+
+    chunks: list[bytes] = []
+    total_bytes = 0
+    for chunk in response.iter_content(chunk_size=65536):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("API fetch deadline exceeded while reading response.")
+        if not chunk:
+            continue
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise ApiResourceLimitError(
+                f"API page response exceeded the {max_bytes}-byte limit."
+            )
+        chunks.append(chunk)
+
+    body = b"".join(chunks)
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise requests.exceptions.JSONDecodeError(
+            "Invalid JSON response body", "", 0
+        ) from exc
+
+
+class WorkflowApiClient:
+    """Reusable keep-alive client for offset/take workflow APIs."""
+
+    def __init__(
+        self,
+        config: DashboardConfig,
+        *,
+        bearer_token: str | None = None,
+        before_request=None,
+        deadline: float | None = None,
+    ):
         self.config = config
         self._bearer_token = bearer_token or config.api_token
+        self._session_scope = derive_session_scope(self._bearer_token)
         self._before_request = before_request
+        self._deadline = deadline
+        self._auth = _BearerAuth(self._bearer_token) if self._bearer_token else None
+        self._session: requests.Session | None = None
 
-    @operation('api.request')
-    def fetch_page(self, *, offset: int = 0, take: int | None = None) -> PagePayload:
+    def _get_session(self) -> requests.Session:
+        if self._session is None:
+            self._session = requests.Session()
+        return self._session
+
+    @operation("api.request")
+    def fetch_page(
+        self,
+        *,
+        offset: int = 0,
+        take: int | None = None,
+    ) -> PagePayload:
         if not is_secure_api_url(self.config.api_url):
-            raise ApiConfigurationError("Configure an HTTPS API endpoint without credentials, query parameters, or fragments.")
+            raise ApiConfigurationError(
+                "Configure an HTTPS API endpoint without credentials, query parameters, or fragments."
+            )
         if self._before_request is not None:
             self._before_request()
         if not self._bearer_token:
             raise ApiConfigurationError("WORKFLOW_API_TOKEN is required for --source api")
 
+        deadline = self._deadline
+        timeout: float = float(self.config.request_timeout_seconds)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("API fetch deadline exceeded before request.")
+            timeout = min(timeout, remaining)
+
         page_size = take or self.config.api_take
         params: list[tuple[str, Any]] = [("offset", offset), ("take", page_size)]
         params.extend(("statusFilters", status) for status in self.config.status_filters)
-        headers = dict(self.config.headers)
-        headers["Authorization"] = f"Bearer {self._bearer_token}"
+        headers = {
+            k: v
+            for k, v in self.config.headers.items()
+            if k.casefold() != "authorization"
+        }
+        if self._auth is None:
+            self._auth = _BearerAuth(self._bearer_token)
 
-        response = requests.get(
+        session = self._get_session()
+        response = session.get(
             self.config.api_url,
             headers=headers,
             params=params,
-            timeout=self.config.request_timeout_seconds,
+            auth=self._auth,
+            timeout=timeout,
             allow_redirects=False,
+            stream=True,
         )
         try:
             if type(response.status_code) is int and 100 <= response.status_code <= 599:
-                emit('api.response', http_status=response.status_code)
+                emit("api.response", http_status=response.status_code)
             if 300 <= response.status_code < 400:
-                raise ApiConfigurationError("API redirected instead of returning records; sign in again.")
+                raise ApiConfigurationError(
+                    "API redirected instead of returning records; sign in again."
+                )
             response.raise_for_status()
-            raw = response.json()
-            # Check the entire envelope before inspection or export can consume it.
-            serialized_token = json.dumps(self._bearer_token, ensure_ascii=True)[1:-1]
-            if serialized_token in json.dumps(raw, ensure_ascii=True):
-                raise ApiCredentialDisclosureError("The API response contained authentication material and was rejected.")
+            raw = _read_bounded_json(
+                response,
+                max_bytes=self.config.max_response_bytes,
+                deadline=deadline,
+            )
+            # Check the entire decoded envelope before inspection or export can consume it.
+            if contains_secret(raw, self._bearer_token):
+                raise ApiCredentialDisclosureError(
+                    "The API response contained authentication material and was rejected."
+                )
             return extract_page_payload(raw)
         finally:
             response.close()
 
     def close(self) -> None:
-        """Release the credential reference; worker exit releases remaining copies."""
+        """Release the session and credential references."""
+        if self._auth is not None:
+            self._auth.clear()
+            self._auth = None
+        if self._session is not None:
+            self._session.close()
+            self._session = None
         self._bearer_token = None
 
     @staticmethod
@@ -221,7 +407,7 @@ class WorkflowApiClient:
     def _validate_page_payload(
         cls, page: PagePayload, *, page_number: int
     ) -> None:
-        """Reject unrecognized schemas and records without package identities."""
+        """Reject unrecognized schemas and records without unambiguous scalar package IDs."""
 
         if not page.schema_recognized:
             raise PaginationIntegrityError(
@@ -238,9 +424,9 @@ class WorkflowApiClient:
                 )
 
     def _fetch_all_records_once(
-        self, *, attempt: int
+        self, *, attempt: int, deadline: float
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Fetch and validate one complete pagination pass."""
+        """Fetch and validate one complete pagination pass within configured bounds."""
 
         offset = 0
         take = self.config.api_take
@@ -251,6 +437,13 @@ class WorkflowApiClient:
         previous_last_id: str | None = None
 
         while True:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("API fetch deadline exceeded.")
+            if pages >= self.config.max_pages:
+                raise ApiResourceLimitError(
+                    f"Pagination exceeded the configured limit of {self.config.max_pages} pages"
+                )
+
             page = self.fetch_page(offset=offset, take=take)
             pages += 1
             self._validate_page_payload(page, page_number=pages)
@@ -258,6 +451,11 @@ class WorkflowApiClient:
                 if page.total < 0:
                     raise PaginationIntegrityError(
                         f"Page {pages} reported a negative total ({page.total})"
+                    )
+                if page.total > self.config.max_records:
+                    raise ApiResourceLimitError(
+                        f"Reported total ({page.total}) exceeds configured limit "
+                        f"of {self.config.max_records} records"
                     )
                 if total is None:
                     total = page.total
@@ -274,6 +472,11 @@ class WorkflowApiClient:
                         f"reported total is {total}"
                     )
                 break
+
+            if len(records) + len(page.records) > self.config.max_records:
+                raise ApiResourceLimitError(
+                    f"Retrieved records exceeded configured limit of {self.config.max_records}"
+                )
 
             page_ids: list[str] = []
             page_seen: set[str] = set()
@@ -330,19 +533,35 @@ class WorkflowApiClient:
             "unique_records": len(record_ids),
             "duplicate_records": 0,
             "pagination_validated": total is not None,
+            "session_scope": self._session_scope,
         }
 
-    @operation('api.fetch')
+    @operation("api.fetch")
     def fetch_all_records(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Fetch all records, retrying one failed integrity check from offset zero."""
 
+        previous_deadline = self._deadline
+        effective_deadline = (
+            previous_deadline
+            if previous_deadline is not None
+            else time.monotonic() + self.config.fetch_timeout_seconds
+        )
+        self._deadline = effective_deadline
         last_error: PaginationIntegrityError | None = None
-        for attempt in (1, 2):
-            try:
-                return self._fetch_all_records_once(attempt=attempt)
-            except PaginationIntegrityError as exc:
-                emit('api.validate.failed')
-                last_error = exc
+        try:
+            for attempt in (1, 2):
+                try:
+                    return self._fetch_all_records_once(
+                        attempt=attempt, deadline=effective_deadline
+                    )
+                except ApiResourceLimitError:
+                    emit("api.validate.failed")
+                    raise
+                except PaginationIntegrityError as exc:
+                    emit("api.validate.failed")
+                    last_error = exc
+        finally:
+            self._deadline = previous_deadline
 
         assert last_error is not None
         raise PaginationIntegrityError(
@@ -350,21 +569,45 @@ class WorkflowApiClient:
         ) from last_error
 
 
-def records_from_source(source: str, config: DashboardConfig) -> tuple[list[dict[str, Any]], dict[str, Any], Any]:
-    """Load records from fixture or live API."""
+def records_from_source(
+    source: str,
+    config: DashboardConfig,
+    *,
+    allow_partial_fixture: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, Any], Any]:
+    """Load and validate records from fixture or live API."""
 
     if source == "fixture":
         raw = load_fixture(config.fixture_path)
         page = extract_page_payload(raw)
         WorkflowApiClient._validate_page_payload(page, page_number=1)
+        seen_ids: set[str] = set()
+        for record in page.records:
+            record_id = WorkflowApiClient._record_id(record)
+            assert record_id is not None
+            if record_id in seen_ids:
+                raise PaginationIntegrityError(
+                    f"Fixture contains duplicate package ID {record_id}"
+                )
+            seen_ids.add(record_id)
+        if page.total is not None:
+            if page.total < 0:
+                raise PaginationIntegrityError(
+                    f"Fixture reported a negative total ({page.total})"
+                )
+            if not allow_partial_fixture and len(page.records) != page.total:
+                raise PaginationIntegrityError(
+                    f"Fixture contains {len(page.records)} unique records; "
+                    f"declared total is {page.total}"
+                )
         meta = {
             "pages": 1,
             "attempts": 1,
             "requested_take": None,
             "reported_total": page.total,
             "retrieved_records": len(page.records),
-            "unique_records": None,
-            "duplicate_records": None,
+            "unique_records": len(seen_ids),
+            "duplicate_records": 0,
             "pagination_validated": False,
         }
         return page.records, meta, raw
