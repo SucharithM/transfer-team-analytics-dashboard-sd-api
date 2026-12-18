@@ -322,3 +322,61 @@ def test_filtered_population_reaches_every_artifact_and_history(
         "workflow_filter": "workflow a",
         "workflow_names": ["workflow a"],
     }
+
+
+def test_missing_script_asset_preserves_prior_report_and_history(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from workflow_dashboard import dashboard_assets
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_html_path = Path(first_result["outputs"]["html"])
+    prior_html_bytes = prior_html_path.read_bytes()
+    prior_files = sorted(_output_files(args.output_dir))
+    assert _snapshot_count(args.history_db) == 1
+
+    # Point asset lookup at an empty directory so scripts/categories.js is missing.
+    empty_pkg = tmp_path / "missing-assets-pkg"
+    empty_pkg.mkdir()
+    monkeypatch.setattr(dashboard_assets, "PACKAGE_ROOT", empty_pkg)
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    assert str(empty_pkg) not in error_output
+
+    # Previous report files remain intact, staging dirs are cleaned up, and history is unchanged.
+    assert prior_html_path.read_bytes() == prior_html_bytes
+    assert sorted(_output_files(args.output_dir)) == prior_files
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1
+
+
+def test_generation_from_different_working_directory_embeds_assets(
+    monkeypatch, tmp_path
+) -> None:
+    fixture = Path("data/sample_api_response.json").resolve()
+    foreign_cwd = tmp_path / "elsewhere"
+    foreign_cwd.mkdir()
+    monkeypatch.chdir(foreign_cwd)
+
+    config = DashboardConfig(
+        output_dir=tmp_path / "out",
+        fixture_path=fixture,
+        history_db_path=tmp_path / "history.sqlite",
+    )
+    rows = json.loads(fixture.read_text(encoding="utf-8"))["Item2"]
+    result = generation.generate_dashboard(
+        config,
+        rows,
+        _fixture_fetch_meta(len(rows)),
+        source="fixture",
+        generated_at=pd.Timestamp("2026-11-03T17:00:00Z"),
+    )
+    html_text = Path(result["outputs"]["html"]).read_text(encoding="utf-8")
+    assert "category-toggle" in html_text
+    assert 'src=' not in html_text.split("<script", 1)[1].split("</script>", 1)[0]

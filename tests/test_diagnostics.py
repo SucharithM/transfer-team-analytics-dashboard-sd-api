@@ -202,6 +202,26 @@ def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
     assert logs.code_fingerprint() == "unavailable"
 
 
+def test_code_files_includes_all_script_assets_and_matches_frozen_manifest(
+    tmp_path, monkeypatch
+):
+    from workflow_dashboard.dashboard_assets import SCRIPT_ASSETS
+
+    assert set(SCRIPT_ASSETS).issubset(set(logs.CODE_FILES))
+    source_fp = logs.code_fingerprint()
+    assert len(source_fp) == 64
+
+    frozen_root = tmp_path / "frozen_pkg"
+    frozen_root.mkdir()
+    (frozen_root / "build_identity.json").write_text(
+        json.dumps({"schema": logs.SCHEMA, "fingerprint": source_fp}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(logs, "__file__", str(frozen_root / "diagnostics.py"))
+    monkeypatch.setattr(logs.sys, "frozen", True, raising=False)
+    assert logs.code_fingerprint() == source_fp
+
+
 def test_logging_sink_failure_does_not_change_generation(tmp_path):
     def fail(event):
         raise RuntimeError(TOKEN)
