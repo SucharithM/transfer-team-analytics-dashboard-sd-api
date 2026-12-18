@@ -25,6 +25,7 @@ from .dashboard_views import (
     StaffActivityView,
     StaffVolumeView,
     TimeSeriesView,
+    build_staff_volume_rows,
     canonical_submitter_map,
     latest_daily_history,
     ordered_submitters,
@@ -477,36 +478,40 @@ def _workload_bar_chart(
     value_label: str = content.CHART_LABELS.records,
     color_dimension: str = "generic",
     category_order: tuple[str, ...] = (),
+    preordered: bool = False,
 ) -> go.Figure:
     """Direct-labeled horizontal bar chart showing counts and shares."""
     if table.empty:
         return _empty_figure(title)
 
-    ordered = table.copy()
-    ordered["_sort_label"] = ordered[label_col].astype(str).str.casefold()
-    if color_dimension in ("staff", "staff_uniform"):
-        ordered["_is_missing"] = ordered[label_col].astype(str).eq(
-            content.MISSING_SUBMITTER
-        )
-        ordered = (
-            ordered.sort_values(
-                ["_is_missing", value_col, "_sort_label"],
-                ascending=[True, False, True],
-                kind="stable",
-            )
-            .drop(columns=["_is_missing", "_sort_label"])
-            .reset_index(drop=True)
-        )
+    if preordered:
+        ordered = table.reset_index(drop=True)
     else:
-        ordered = (
-            ordered.sort_values(
-                [value_col, "_sort_label"],
-                ascending=[False, True],
-                kind="stable",
+        ordered = table.copy()
+        ordered["_sort_label"] = ordered[label_col].astype(str).str.casefold()
+        if color_dimension in ("staff", "staff_uniform"):
+            ordered["_is_missing"] = ordered[label_col].astype(str).eq(
+                content.MISSING_SUBMITTER
             )
-            .drop(columns="_sort_label")
-            .reset_index(drop=True)
-        )
+            ordered = (
+                ordered.sort_values(
+                    ["_is_missing", value_col, "_sort_label"],
+                    ascending=[True, False, True],
+                    kind="stable",
+                )
+                .drop(columns=["_is_missing", "_sort_label"])
+                .reset_index(drop=True)
+            )
+        else:
+            ordered = (
+                ordered.sort_values(
+                    [value_col, "_sort_label"],
+                    ascending=[False, True],
+                    kind="stable",
+                )
+                .drop(columns="_sort_label")
+                .reset_index(drop=True)
+            )
     raw_labels = [str(value) for value in ordered[label_col]]
     values = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
     total = float(values.sum())
@@ -1312,49 +1317,19 @@ def _submitted_by_workload_chart(
 ) -> go.Figure:
     """Stacked horizontal bar chart: Open anchored left, Completed stacked right."""
     title = content.CHART_CONTENT["submitted_by_workload"].title
-    if staff_volume is not None:
-        if not staff_volume.rows:
-            return _empty_figure(title)
-        order = [row.owner for row in staff_volume.rows]
-        totals = [row.total for row in staff_volume.rows]
-        open_counts = [row.open_count for row in staff_volume.rows]
-        completed_counts = [row.completed_count for row in staff_volume.rows]
-        backlogs = [row.backlog_count for row in staff_volume.rows]
-        shares = [row.share_label for row in staff_volume.rows]
-    else:
-        if table.empty or not {"owner", "count"}.issubset(table.columns):
-            return _empty_figure(title)
-
-        order = _ordered_submitters(table)
-        if not order:
-            return _empty_figure(title)
-
-        totals_map = dict(
-            zip(
-                table["owner"].astype(str),
-                pd.to_numeric(table["count"], errors="coerce").fillna(0).astype(int),
-            )
-        )
-        open_map = (
-            dict(
-                zip(
-                    open_table["owner"].astype(str),
-                    pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
-                )
-            )
-            if open_table is not None
-            and not open_table.empty
-            and {"owner", "count"}.issubset(open_table.columns)
-            else {}
-        )
-        backlog_map = backlog_counts or {}
-
-        totals = [int(totals_map.get(owner, 0)) for owner in order]
-        open_counts = [min(total, int(open_map.get(owner, 0))) for owner, total in zip(order, totals)]
-        completed_counts = [max(0, total - open_count) for total, open_count in zip(totals, open_counts)]
-        backlogs = [int(backlog_map.get(owner, 0)) for owner in order]
-        grand_total = sum(totals)
-        shares = [f"{(total / grand_total if grand_total else 0):.1%}" for total in totals]
+    rows = (
+        staff_volume.rows
+        if staff_volume is not None
+        else build_staff_volume_rows(table, open_table, backlog_counts)
+    )
+    if not rows:
+        return _empty_figure(title)
+    order = [row.owner for row in rows]
+    totals = [row.total for row in rows]
+    open_counts = [row.open_count for row in rows]
+    completed_counts = [row.completed_count for row in rows]
+    backlogs = [row.backlog_count for row in rows]
+    shares = [row.share_label for row in rows]
     y_labels = [_wrap_label(owner, 24) for owner in order]
 
     customdata = [
@@ -2710,13 +2685,19 @@ def _plot_components(
             analytics.chart_tables["age_idle_action_matrix"]
         ),
         "owner_workload": _workload_bar_chart(
-            analytics.chart_tables["owner_workload"],
+            pd.DataFrame(
+                {
+                    "owner": [row.owner for row in volume_view.open_rows],
+                    "count": [row.count for row in volume_view.open_rows],
+                }
+            ),
             "owner",
             "count",
             chart_content["owner_workload"].title,
             value_label=content.CHART_LABELS.open_cases,
             color_dimension="staff_uniform",
             category_order=analytics.team_members,
+            preordered=True,
         ),
         "submitted_by_workload": _submitted_by_workload_chart(
             analytics.chart_tables["submitted_by_workload"],

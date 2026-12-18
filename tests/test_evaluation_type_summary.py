@@ -438,9 +438,12 @@ def test_prepare_evaluation_summary_and_observations_preserve_inputs_and_coverag
     assert eval_view.totals.completion_valid_count == 3
     assert eval_view.totals.median_completion_days is None
 
-    # Single-type summary omits footer totals; empty summary returns empty view.
-    single_view = prepare_evaluation_summary(summary.iloc[:1].copy())
+    # Single-type sliced summary uses sliced row counts (not stale attrs) and omits footer totals.
+    sliced_single = summary.iloc[:1].copy()
+    single_view = prepare_evaluation_summary(sliced_single)
     assert single_view.type_count == 1
+    assert single_view.total_cases == int(sliced_single["total_count"].iloc[0])
+    assert _evaluation_type_count_pill(sliced_single) == f"1 type · {single_view.total_cases:,} cases"
     assert single_view.totals is None
     empty_view = prepare_evaluation_summary(summary.iloc[:0].copy())
     assert empty_view.type_count == 0

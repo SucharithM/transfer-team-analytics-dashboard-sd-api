@@ -118,6 +118,58 @@ def _ordered_open_rows(open_table: pd.DataFrame) -> tuple[StaffOpenRow, ...]:
     )
 
 
+def build_staff_volume_rows(
+    workload: pd.DataFrame,
+    open_table: pd.DataFrame | None = None,
+    backlog_counts: dict[str, int] | None = None,
+) -> tuple[StaffSummaryRow, ...]:
+    """Build ordered total/open/completed/backlog/share rows once for charts and tables."""
+    if workload.empty or not {"owner", "count"}.issubset(workload.columns):
+        return ()
+    order = ordered_submitters(workload)
+    if not order:
+        return ()
+
+    totals_map = dict(
+        zip(
+            workload["owner"].astype(str),
+            pd.to_numeric(workload["count"], errors="coerce").fillna(0).astype(int),
+        )
+    )
+    open_map = (
+        dict(
+            zip(
+                open_table["owner"].astype(str),
+                pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
+            )
+        )
+        if open_table is not None
+        and not open_table.empty
+        and {"owner", "count"}.issubset(open_table.columns)
+        else {}
+    )
+    backlog_map = backlog_counts or {}
+    grand_total = sum(int(totals_map.get(owner, 0)) for owner in order)
+    rows: list[StaffSummaryRow] = []
+    for owner in order:
+        total = int(totals_map.get(owner, 0))
+        open_count = min(total, int(open_map.get(owner, 0)))
+        completed_count = max(0, total - open_count)
+        backlog_count = int(backlog_map.get(owner, 0))
+        share_label = f"{(total / grand_total if grand_total else 0):.1%}"
+        rows.append(
+            StaffSummaryRow(
+                owner=owner,
+                total=total,
+                open_count=open_count,
+                completed_count=completed_count,
+                backlog_count=backlog_count,
+                share_label=share_label,
+            )
+        )
+    return tuple(rows)
+
+
 def prepare_staff_volume(
     analytics: AnalyticsBundle,
     df: pd.DataFrame | None = None,
@@ -144,8 +196,8 @@ def prepare_staff_volume(
             canonical = canonical_submitter(raw_owner, canonical_owners)
             backlog_counts[canonical] = backlog_counts.get(canonical, 0) + 1
 
-    order = ordered_submitters(workload)
-    if not order:
+    rows = build_staff_volume_rows(workload, open_table, backlog_counts)
+    if not rows:
         return StaffVolumeView(
             canonical_owners=canonical_owners,
             rows=(),
@@ -157,38 +209,14 @@ def prepare_staff_volume(
             has_missing_submitter=False,
         )
 
-    totals_map = dict(
-        zip(
-            workload["owner"].astype(str),
-            pd.to_numeric(workload["count"], errors="coerce").fillna(0).astype(int),
-        )
-    )
-    grand_total = sum(int(totals_map.get(owner, 0)) for owner in order)
-    rows: list[StaffSummaryRow] = []
-    for owner in order:
-        total = int(totals_map.get(owner, 0))
-        open_count = min(total, int(open_map.get(owner, 0)))
-        completed_count = max(0, total - open_count)
-        backlog_count = int(backlog_counts.get(owner, 0))
-        share_label = f"{(total / grand_total if grand_total else 0):.1%}"
-        rows.append(
-            StaffSummaryRow(
-                owner=owner,
-                total=total,
-                open_count=open_count,
-                completed_count=completed_count,
-                backlog_count=backlog_count,
-                share_label=share_label,
-            )
-        )
-
-    open_total = sum(int(open_map.get(owner, 0)) for owner in order)
+    grand_total = sum(row.total for row in rows)
+    open_total = sum(int(open_map.get(row.owner, 0)) for row in rows)
     completed_total = max(0, grand_total - open_total)
     has_missing = any(row.owner == content.MISSING_SUBMITTER for row in rows)
     named_count = sum(1 for row in rows if row.owner != content.MISSING_SUBMITTER)
     return StaffVolumeView(
         canonical_owners=canonical_owners,
-        rows=tuple(rows),
+        rows=rows,
         open_rows=open_rows,
         total_cases=grand_total,
         open_total=open_total,
@@ -700,12 +728,11 @@ def prepare_evaluation_summary(summary: pd.DataFrame) -> EvaluationSummaryView:
 
     type_count = int(len(summary))
     attrs = summary.attrs
-    overall_total_attr = _optional_int(attrs.get("overall_total_count"))
-    total_cases = (
-        overall_total_attr
-        if overall_total_attr is not None
-        else int(pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum())
+    total_cases = int(
+        pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum()
     )
+    overall_total_attr = _optional_int(attrs.get("overall_total_count"))
+    attrs_match = overall_total_attr is None or overall_total_attr == total_cases
     if not _EVALUATION_REQUIRED_COLUMNS.issubset(summary.columns):
         return EvaluationSummaryView(
             rows=(),
@@ -734,24 +761,9 @@ def prepare_evaluation_summary(summary: pd.DataFrame) -> EvaluationSummaryView:
     totals: EvaluationTotals | None = None
     if len(rows) > 1:
         overall_total = total_cases
-        overall_open_attr = _optional_int(attrs.get("overall_open_count"))
-        overall_open = (
-            overall_open_attr
-            if overall_open_attr is not None
-            else sum(row.in_progress_count for row in rows)
-        )
-        overall_completed_attr = _optional_int(attrs.get("overall_completed_count"))
-        overall_completed = (
-            overall_completed_attr
-            if overall_completed_attr is not None
-            else sum(row.completed_count for row in rows)
-        )
-        overall_backlog_attr = _optional_int(attrs.get("overall_backlog_count"))
-        overall_backlog = (
-            overall_backlog_attr
-            if overall_backlog_attr is not None
-            else sum(row.backlog_count for row in rows)
-        )
+        overall_open = sum(row.in_progress_count for row in rows)
+        overall_completed = sum(row.completed_count for row in rows)
+        overall_backlog = sum(row.backlog_count for row in rows)
         overall_rate = (overall_completed / overall_total) if overall_total else None
         totals = EvaluationTotals(
             total_count=overall_total,
@@ -759,10 +771,26 @@ def prepare_evaluation_summary(summary: pd.DataFrame) -> EvaluationSummaryView:
             completed_count=overall_completed,
             completion_rate=overall_rate,
             backlog_count=overall_backlog,
-            open_age_valid_count=_optional_int(attrs.get("overall_open_age_valid_count")),
-            median_open_age_days=_optional_float(attrs.get("overall_median_open_age_days")),
-            completion_valid_count=_optional_int(attrs.get("overall_completion_valid_count")),
-            median_completion_days=_optional_float(attrs.get("overall_median_completion_days")),
+            open_age_valid_count=(
+                _optional_int(attrs.get("overall_open_age_valid_count"))
+                if attrs_match
+                else None
+            ),
+            median_open_age_days=(
+                _optional_float(attrs.get("overall_median_open_age_days"))
+                if attrs_match
+                else None
+            ),
+            completion_valid_count=(
+                _optional_int(attrs.get("overall_completion_valid_count"))
+                if attrs_match
+                else None
+            ),
+            median_completion_days=(
+                _optional_float(attrs.get("overall_median_completion_days"))
+                if attrs_match
+                else None
+            ),
         )
 
     return EvaluationSummaryView(

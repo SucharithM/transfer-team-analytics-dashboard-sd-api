@@ -141,12 +141,14 @@ def test_ordered_submitters_pins_missing_name_data_at_bottom() -> None:
 
 
 def test_stacked_volume_chart_anchors_open_left_and_pins_missing() -> None:
+    from workflow_dashboard.dashboard_views import prepare_staff_volume
+
     df = _multi_year_cases()
     analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+    staff_volume = prepare_staff_volume(analytics, df)
     fig = _submitted_by_workload_chart(
         analytics.chart_tables["submitted_by_workload"],
-        open_table=analytics.chart_tables["owner_workload"],
-        backlog_counts={"Staff Member A": 1, MISSING_SUBMITTER: 1},
+        staff_volume=staff_volume,
     )
 
     assert fig.layout.barmode == "stack"
@@ -159,6 +161,11 @@ def test_stacked_volume_chart_anchors_open_left_and_pins_missing() -> None:
     assert list(fig.data[0].y) == ["Staff Member A", "Staff Member B", MISSING_SUBMITTER]
     assert list(fig.data[0].x) == [2, 0, 1]
     assert list(fig.data[1].x) == [1, 2, 3]
+    assert [list(row) for row in fig.data[0].customdata] == [
+        ["Staff Member A", "3", "2", "1", "1", "33.3%"],
+        ["Staff Member B", "2", "0", "2", "0", "22.2%"],
+        [MISSING_SUBMITTER, "4", "1", "3", "1", "44.4%"],
+    ]
     assert fig.layout.yaxis.autorange == "reversed"
     annotation_texts = [ann.text for ann in fig.layout.annotations]
     assert annotation_texts == ["3 · 33.3%", "2 · 22.2%", "4 · 44.4%"]
