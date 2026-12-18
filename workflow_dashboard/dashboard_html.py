@@ -20,6 +20,12 @@ from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
+from .dashboard_views import (
+    StaffVolumeView,
+    canonical_submitter_map,
+    ordered_submitters,
+    prepare_staff_volume,
+)
 from .dashboard_responsive import RESPONSIVE_SCRIPT
 from .dashboard_observations import (
     OBSERVATION_SCRIPT,
@@ -1321,19 +1327,7 @@ def _closed_by_month_trend(table: pd.DataFrame) -> go.Figure:
 
 def _ordered_submitters(table: pd.DataFrame) -> list[str]:
     """Return submitters sorted by volume descending with Missing Name Data pinned last."""
-    if table.empty or not {"owner", "count"}.issubset(table.columns):
-        return []
-    ordered = table[["owner", "count"]].copy()
-    ordered["owner"] = ordered["owner"].astype(str)
-    ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0)
-    ordered["_is_missing"] = ordered["owner"].eq(content.MISSING_SUBMITTER)
-    ordered["_sort_label"] = ordered["owner"].str.casefold()
-    ordered = ordered.sort_values(
-        ["_is_missing", "count", "_sort_label"],
-        ascending=[True, False, True],
-        kind="stable",
-    )
-    return ordered["owner"].tolist()
+    return ordered_submitters(table)
 
 
 def _canonical_submitter_map(
@@ -1341,19 +1335,7 @@ def _canonical_submitter_map(
     df: pd.DataFrame,
 ) -> dict[str, str]:
     """Build the full-population canonical submitter display map."""
-    mapping = (
-        submitter_display_map(df)
-        if not df.empty
-        else {"": content.MISSING_SUBMITTER}
-    )
-    workload = analytics.chart_tables.get("submitted_by_workload")
-    if workload is not None and not workload.empty and "owner" in workload.columns:
-        for owner in workload["owner"].astype(str):
-            if owner == content.MISSING_SUBMITTER:
-                continue
-            mapping.setdefault(owner.casefold(), owner)
-    mapping[""] = content.MISSING_SUBMITTER
-    return mapping
+    return canonical_submitter_map(analytics, df)
 
 
 def _submitted_by_workload_chart(
@@ -1361,42 +1343,53 @@ def _submitted_by_workload_chart(
     *,
     open_table: pd.DataFrame | None = None,
     backlog_counts: dict[str, int] | None = None,
+    staff_volume: StaffVolumeView | None = None,
 ) -> go.Figure:
     """Stacked horizontal bar chart: Open anchored left, Completed stacked right."""
     title = content.CHART_CONTENT["submitted_by_workload"].title
-    if table.empty or not {"owner", "count"}.issubset(table.columns):
-        return _empty_figure(title)
+    if staff_volume is not None:
+        if not staff_volume.rows:
+            return _empty_figure(title)
+        order = [row.owner for row in staff_volume.rows]
+        totals = [row.total for row in staff_volume.rows]
+        open_counts = [row.open_count for row in staff_volume.rows]
+        completed_counts = [row.completed_count for row in staff_volume.rows]
+        backlogs = [row.backlog_count for row in staff_volume.rows]
+        shares = [row.share_label for row in staff_volume.rows]
+    else:
+        if table.empty or not {"owner", "count"}.issubset(table.columns):
+            return _empty_figure(title)
 
-    order = _ordered_submitters(table)
-    if not order:
-        return _empty_figure(title)
+        order = _ordered_submitters(table)
+        if not order:
+            return _empty_figure(title)
 
-    totals_map = dict(
-        zip(
-            table["owner"].astype(str),
-            pd.to_numeric(table["count"], errors="coerce").fillna(0).astype(int),
-        )
-    )
-    open_map = (
-        dict(
+        totals_map = dict(
             zip(
-                open_table["owner"].astype(str),
-                pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
+                table["owner"].astype(str),
+                pd.to_numeric(table["count"], errors="coerce").fillna(0).astype(int),
             )
         )
-        if open_table is not None
-        and not open_table.empty
-        and {"owner", "count"}.issubset(open_table.columns)
-        else {}
-    )
-    backlog_map = backlog_counts or {}
+        open_map = (
+            dict(
+                zip(
+                    open_table["owner"].astype(str),
+                    pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
+                )
+            )
+            if open_table is not None
+            and not open_table.empty
+            and {"owner", "count"}.issubset(open_table.columns)
+            else {}
+        )
+        backlog_map = backlog_counts or {}
 
-    totals = [int(totals_map.get(owner, 0)) for owner in order]
-    open_counts = [min(total, int(open_map.get(owner, 0))) for owner, total in zip(order, totals)]
-    completed_counts = [max(0, total - open_count) for total, open_count in zip(totals, open_counts)]
-    backlogs = [int(backlog_map.get(owner, 0)) for owner in order]
-    grand_total = sum(totals)
-    shares = [f"{(total / grand_total if grand_total else 0):.1%}" for total in totals]
+        totals = [int(totals_map.get(owner, 0)) for owner in order]
+        open_counts = [min(total, int(open_map.get(owner, 0))) for owner, total in zip(order, totals)]
+        completed_counts = [max(0, total - open_count) for total, open_count in zip(totals, open_counts)]
+        backlogs = [int(backlog_map.get(owner, 0)) for owner in order]
+        grand_total = sum(totals)
+        shares = [f"{(total / grand_total if grand_total else 0):.1%}" for total in totals]
     y_labels = [_wrap_label(owner, 24) for owner in order]
 
     customdata = [
@@ -2808,26 +2801,19 @@ def _plot_components(
     history: pd.DataFrame,
     *,
     df: pd.DataFrame | None = None,
+    staff_volume: StaffVolumeView | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
         for key, value in content.CHART_CONTENT.items()
     }
     backlog_days = analytics.presentation.backlog_age_days
-    staff_order = _ordered_submitters(analytics.chart_tables["submitted_by_workload"])
-    canonical_owners = _canonical_submitter_map(
-        analytics, df if df is not None else pd.DataFrame()
+    volume_view = (
+        staff_volume
+        if staff_volume is not None
+        else prepare_staff_volume(analytics, df)
     )
-    backlog_counts: dict[str, int] = {}
-    if not analytics.backlog.empty:
-        raw_backlog_owners = (
-            analytics.backlog["owner"].tolist()
-            if "owner" in analytics.backlog.columns
-            else [None] * len(analytics.backlog)
-        )
-        for raw_owner in raw_backlog_owners:
-            canonical = canonical_submitter(raw_owner, canonical_owners)
-            backlog_counts[canonical] = backlog_counts.get(canonical, 0) + 1
+    staff_order = volume_view.staff_order
     staff_activity_views, staff_activity_summaries, staff_activity_default = (
         _submitted_by_date_activity_views(
             analytics.chart_tables["submitted_by_date_activity"],
@@ -2866,8 +2852,7 @@ def _plot_components(
         ),
         "submitted_by_workload": _submitted_by_workload_chart(
             analytics.chart_tables["submitted_by_workload"],
-            open_table=analytics.chart_tables["owner_workload"],
-            backlog_counts=backlog_counts,
+            staff_volume=volume_view,
         ),
         "submitted_by_date_activity": staff_activity_views[staff_activity_default],
         "backlog_trend": _line_chart(
@@ -2994,7 +2979,9 @@ def _plot_components(
         if key in TREND_KEYS or key == "submitted_by_date_activity":
             divs[key] = meta_html + '<div class="trend-plot">' + divs[key] + '</div>' + controls_script
         title = 'Open cases by workflow step' if key == 'overview_steps' else chart_content.get(key, chart_content['recent_closures']).title
-        divs[key] += chart_data(key, title, analytics, data_history, fig)
+        divs[key] += chart_data(
+            key, title, analytics, data_history, fig, staff_volume=volume_view
+        )
         include_plotlyjs = False
     divs["status_mix"] = (
         _status_mix_visual(analytics.chart_tables["status_mix"])
@@ -4169,14 +4156,25 @@ def _evaluation_type_card(analytics: AnalyticsBundle) -> str:
     """
 
 
-def _staff_volume_count_pill(table: pd.DataFrame) -> str:
-    if table.empty or not {"owner", "count"}.issubset(table.columns):
-        return _count_pill_text(0, "case", "cases")
-    owners = table["owner"].astype(str)
-    is_missing = owners.eq(content.MISSING_SUBMITTER)
-    has_missing = bool(is_missing.any())
-    named_count = int((~is_missing).sum())
-    total_cases = int(pd.to_numeric(table["count"], errors="coerce").fillna(0).sum())
+def _staff_volume_count_pill(
+    table: pd.DataFrame,
+    *,
+    staff_volume: StaffVolumeView | None = None,
+) -> str:
+    if staff_volume is not None:
+        if not staff_volume.rows:
+            return _count_pill_text(0, "case", "cases")
+        named_count = staff_volume.named_submitter_count
+        has_missing = staff_volume.has_missing_submitter
+        total_cases = staff_volume.total_cases
+    else:
+        if table.empty or not {"owner", "count"}.issubset(table.columns):
+            return _count_pill_text(0, "case", "cases")
+        owners = table["owner"].astype(str)
+        is_missing = owners.eq(content.MISSING_SUBMITTER)
+        has_missing = bool(is_missing.any())
+        named_count = int((~is_missing).sum())
+        total_cases = int(pd.to_numeric(table["count"], errors="coerce").fillna(0).sum())
     if has_missing:
         staff_label = "named submitter" if named_count == 1 else "named submitters"
     else:
@@ -4189,41 +4187,32 @@ def _staff_volume_card(
     div: str,
     analytics: AnalyticsBundle,
     df: pd.DataFrame,
+    *,
+    staff_volume: StaffVolumeView | None = None,
 ) -> str:
     """Render the stacked Submission volume by staff card with inline open-case drilldown."""
     chart_copy = content.CHART_CONTENT["submitted_by_workload"].formatted(
         analytics.presentation
     )
     workload = analytics.chart_tables["submitted_by_workload"]
-    open_table = analytics.chart_tables["owner_workload"]
-    count_pill = _staff_volume_count_pill(workload)
+    volume_view = (
+        staff_volume
+        if staff_volume is not None
+        else prepare_staff_volume(analytics, df)
+    )
+    count_pill = _staff_volume_count_pill(workload, staff_volume=volume_view)
     backlog_days = f"{analytics.presentation.backlog_age_days:g}"
 
-    staff_order = _ordered_submitters(workload)
-    canonical_owners = _canonical_submitter_map(analytics, df)
-    total_cases = (
-        int(pd.to_numeric(workload["count"], errors="coerce").fillna(0).sum())
-        if not workload.empty and "count" in workload.columns
-        else 0
-    )
-    open_map = (
-        dict(
-            zip(
-                open_table["owner"].astype(str),
-                pd.to_numeric(open_table["count"], errors="coerce").fillna(0).astype(int),
-            )
-        )
-        if not open_table.empty and {"owner", "count"}.issubset(open_table.columns)
-        else {}
-    )
-    open_total = sum(int(open_map.get(owner, 0)) for owner in staff_order)
-    completed_total = max(0, total_cases - open_total)
+    canonical_owners = volume_view.canonical_owners
+    total_cases = volume_view.total_cases
+    open_total = volume_view.open_total
+    completed_total = volume_view.completed_total
 
     inspect_options = "".join(
-        f'<option value="{html.escape(owner, quote=True)}">'
-        f"{html.escape(owner)} ({int(open_map[owner]):,} open)</option>"
-        for owner in staff_order
-        if int(open_map.get(owner, 0)) > 0
+        f'<option value="{html.escape(row.owner, quote=True)}">'
+        f"{html.escape(row.owner)} ({row.open_count:,} open)</option>"
+        for row in volume_view.rows
+        if row.open_count > 0
     )
     inspect_html = (
         '<div class="staff-inspect-control">'
@@ -4802,13 +4791,16 @@ def render_dashboard(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generated = _format_generated_at(analytics.generated_at)
-    divs, trend_controls = _plot_components(analytics, history, df=df)
+    staff_volume = prepare_staff_volume(analytics, df)
+    divs, trend_controls = _plot_components(
+        analytics, history, df=df, staff_volume=staff_volume
+    )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
     )
     evaluation_type_card = _evaluation_type_card(analytics)
     staff_volume_card = _staff_volume_card(
-        divs["submitted_by_workload"], analytics, df
+        divs["submitted_by_workload"], analytics, df, staff_volume=staff_volume
     )
     print_script = export_script(_json_for_script)
     # Hash known script fragments before any report tables are rendered.
@@ -4900,16 +4892,7 @@ def render_dashboard(
         .fillna(0)
         .sum()
     )
-    submitter_open_total = int(
-        pd.to_numeric(
-            analytics.chart_tables["owner_workload"].get(
-                "count", pd.Series(dtype=float)
-            ),
-            errors="coerce",
-        )
-        .fillna(0)
-        .sum()
-    )
+    submitter_open_total = sum(row.count for row in staff_volume.open_rows)
     open_role_legend = _role_legend_html(open_step_labels)
     aging_role_legend = _role_legend_html(aging_step_labels)
     total_report_cases = int(analytics.snapshot_metrics.get("total_records", 0))
@@ -4940,7 +4923,7 @@ def render_dashboard(
         lead_html=staff_date_exclusion_html,
         context=analytics.presentation,
     )
-    submitter_display_names = _canonical_submitter_map(analytics, df)
+    submitter_display_names = staff_volume.canonical_owners
     exceptions_table_df = analytics.exceptions.copy(deep=False)
     exceptions_table_df.attrs = {
         **analytics.exceptions.attrs,

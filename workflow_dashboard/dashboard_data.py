@@ -4,6 +4,7 @@ import html
 import pandas as pd
 
 from .dashboard_content import COMMON, MISSING_SUBMITTER
+from .dashboard_views import StaffVolumeView, prepare_staff_volume
 from .number_format import format_one_decimal
 from .time_utils import dashboard_timestamp
 
@@ -41,58 +42,49 @@ def data_disclosure(plot_id, title, headers, rows, *, numeric_columns=()):
             + table + '</div></details>')
 
 
-def chart_data(key, title, analytics, history=None, fig=None):
+def chart_data(
+    key,
+    title,
+    analytics,
+    history=None,
+    fig=None,
+    *,
+    staff_volume: StaffVolumeView | None = None,
+):
     categorical = {
         'overview_steps': ('in_the_works_by_step', 'step_name', 'Workflow step'),
         'in_the_works_by_step': ('in_the_works_by_step', 'step_name', 'Workflow step'),
         'status_mix': ('status_mix', 'status', 'Status'),
-        'owner_workload': ('owner_workload', 'owner', 'Submitter'),
     }
     numeric_columns: tuple[int, ...] = ()
     if key in categorical:
         source, column, heading = categorical[key]
         table = analytics.chart_tables[source]
-        if key == 'owner_workload' and not table.empty:
-            ordered = table.copy()
-            ordered['count'] = pd.to_numeric(ordered['count'], errors='coerce').fillna(0).astype(int)
-            ordered['_is_missing'] = ordered[column].astype(str).eq(MISSING_SUBMITTER)
-            ordered['_sort_label'] = ordered[column].astype(str).str.casefold()
-            table = ordered.sort_values(
-                ['_is_missing', 'count', '_sort_label'],
-                ascending=[True, False, True],
-                kind='stable',
-            )
         rows = [([str(row[column]), f"{int(row['count']):,}"], '', str(row[column]))
                 for _, row in table.iterrows()]
         headers = [heading, 'Cases']
         numeric_columns = (1,)
+    elif key == 'owner_workload':
+        view = staff_volume if staff_volume is not None else prepare_staff_volume(analytics)
+        rows = [([row.owner, f"{row.count:,}"], '', row.owner) for row in view.open_rows]
+        headers = ['Submitter', 'Cases']
+        numeric_columns = (1,)
     elif key == 'submitted_by_workload':
-        table = analytics.chart_tables['submitted_by_workload']
-        open_table = analytics.chart_tables.get('owner_workload', pd.DataFrame(columns=['owner', 'count']))
-        open_map = (
-            dict(zip(open_table['owner'].astype(str), pd.to_numeric(open_table['count'], errors='coerce').fillna(0).astype(int)))
-            if not open_table.empty and {'owner', 'count'}.issubset(open_table.columns)
-            else {}
-        )
-        ordered = table.copy()
-        if not ordered.empty:
-            ordered['count'] = pd.to_numeric(ordered['count'], errors='coerce').fillna(0).astype(int)
-            ordered['_is_missing'] = ordered['owner'].astype(str).eq(MISSING_SUBMITTER)
-            ordered['_sort_label'] = ordered['owner'].astype(str).str.casefold()
-            ordered = ordered.sort_values(
-                ['_is_missing', 'count', '_sort_label'],
-                ascending=[True, False, True],
-                kind='stable',
+        view = staff_volume if staff_volume is not None else prepare_staff_volume(analytics)
+        rows = [
+            (
+                [
+                    row.owner,
+                    f"{row.total:,}",
+                    f"{row.open_count:,}",
+                    f"{row.completed_count:,}",
+                    row.share_label,
+                ],
+                '',
+                row.owner,
             )
-        total_all = int(ordered['count'].sum()) if not ordered.empty else 0
-        rows = []
-        for _, row in ordered.iterrows():
-            owner = str(row['owner'])
-            total = int(row['count'])
-            open_count = int(open_map.get(owner, 0))
-            completed = max(0, total - open_count)
-            share = f"{(total / total_all if total_all else 0):.1%}"
-            rows.append(([owner, f"{total:,}", f"{open_count:,}", f"{completed:,}", share], '', owner))
+            for row in view.rows
+        ]
         headers = ['Submitter', 'Total cases', 'Open', 'Completed', 'Share']
         numeric_columns = (1, 2, 3, 4)
     elif key == 'aging_by_step':
