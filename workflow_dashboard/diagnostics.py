@@ -65,9 +65,9 @@ DEPENDENCIES = ('playwright', 'requests', 'pandas', 'plotly', 'openpyxl', 'pyins
 CODE_FILES = ('__init__.py', 'diagnostics.py', 'diagnostics_ui.py', 'build_identity.py',
     'desktop.py', 'desktop_preferences.py', 'browser_auth.py', 'process_guard.py',
     'api_client.py', 'generation.py', 'config.py', 'normalization.py', 'analytics.py',
-    'history.py', 'dashboard_html.py', 'dashboard_content.py', 'dashboard_data.py',
-    'dashboard_views.py', 'dashboard_observations.py', 'dashboard_responsive.py',
-    'excel_export.py',
+    'history.py', 'dashboard_html.py', 'dashboard_assets.py', 'dashboard_content.py',
+    'dashboard_data.py', 'dashboard_views.py', 'dashboard_observations.py',
+    'dashboard_responsive.py', 'excel_export.py',
     'dashboard_navigation.py', 'dashboard_print.py', 'dashboard_tooltips.py',
     'security_utils.py', 'theme.py', 'styles.css', 'number_format.py',
     'time_utils.py', '__main__.py')

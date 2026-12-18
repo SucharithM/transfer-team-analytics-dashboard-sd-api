@@ -16,6 +16,11 @@ import plotly.graph_objects as go
 from plotly.io import to_html
 
 from . import dashboard_content as content
+from .dashboard_assets import (
+    ScriptRegistry,
+    content_security_policy_for_markup,
+    json_for_script,
+)
 from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
@@ -2632,6 +2637,7 @@ def _plot_components(
     staff_volume: StaffVolumeView | None = None,
     staff_activity: StaffActivityView | None = None,
     time_series: TimeSeriesView | None = None,
+    scripts: ScriptRegistry | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
@@ -2793,7 +2799,7 @@ def _plot_components(
                     staff_activity_summaries.get(staff_activity_default, ""),
                     _staff_heatmap_scale_html(),
                 )
-        divs[key] = to_html(
+        plot_html = to_html(
             fig,
             include_plotlyjs=include_plotlyjs,
             full_html=False,
@@ -2809,6 +2815,11 @@ def _plot_components(
                 "modeBarButtonsToRemove": ["lasso2d", "select2d", "sendChartToCloud"],
             },
         )
+        if scripts is not None:
+            scripts.register_fragment(plot_html)
+            if controls_script:
+                scripts.register_fragment(controls_script)
+        divs[key] = plot_html
         if key in TREND_KEYS or key in {
             "overview_steps",
             "overview_completions",
@@ -3154,18 +3165,14 @@ def _chart_card(
 
 def _json_for_script(value: object) -> str:
     """Serialize JSON without allowing source values to close a script tag."""
-
-    return (
-        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-        .replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-    )
+    return json_for_script(value)
 
 
 def _age_idle_action_matrix_card(
     div: str,
     table: pd.DataFrame,
+    *,
+    scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render action controls and an initially hidden case drilldown."""
 
@@ -3255,7 +3262,7 @@ def _age_idle_action_matrix_card(
         )
     ]
     matrix_data = _json_for_script(rows)
-    return f"""
+    card_body = f"""
       <div class="chart-container action-matrix-card"
            role="region" aria-label="{html.escape(chart_copy.title)}">
         <div class="card-heading">
@@ -3298,7 +3305,8 @@ def _age_idle_action_matrix_card(
               <tbody id="age-idle-action-rows"></tbody>
             </table>
           </div>
-        </section>
+        </section>"""
+    card_scripts = f"""
         <script type="application/json" id="age-idle-action-data">{matrix_data}</script>
         <script>
           (() => {{
@@ -3412,9 +3420,10 @@ def _age_idle_action_matrix_card(
               }});
             }});
           }})();
-        </script>
-      </div>
-    """
+        </script>"""
+    if scripts is not None:
+        scripts.register_fragment(card_scripts)
+    return card_body + card_scripts + "\n      </div>\n    "
 
 
 def _evaluation_type_count_pill(
@@ -3652,6 +3661,7 @@ def _evaluation_type_card(
     analytics: AnalyticsBundle,
     *,
     evaluation_view: EvaluationSummaryView | None = None,
+    scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the Evaluation progress card with sorting and open-case drilldown."""
     table_copy = content.EVALUATION_TYPE_TABLE
@@ -3753,7 +3763,7 @@ def _evaluation_type_card(
                 }
             )
     drilldown_json = _json_for_script(drilldown_rows)
-    return f"""
+    card_body = f"""
       <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(table_copy.title)}">
         <div class="table-card-header">
           <div class="card-heading">
@@ -3804,7 +3814,8 @@ def _evaluation_type_card(
               <tbody id="evaluation-type-drilldown-rows"></tbody>
             </table>
           </div>
-        </section>
+        </section>"""
+    card_scripts = f"""
         <script type="application/json" id="evaluation-type-drilldown-data">{drilldown_json}</script>
         <script>
           (() => {{
@@ -4006,9 +4017,10 @@ def _evaluation_type_card(
               clearButton.addEventListener("click", () => closeDrilldown(true));
             }}
           }})();
-        </script>
-      </div>
-    """
+        </script>"""
+    if scripts is not None:
+        scripts.register_fragment(card_scripts)
+    return card_body + card_scripts + "\n      </div>\n    "
 
 
 def _staff_volume_count_pill(
@@ -4044,6 +4056,7 @@ def _staff_volume_card(
     df: pd.DataFrame,
     *,
     staff_volume: StaffVolumeView | None = None,
+    scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the stacked Submission volume by staff card with inline open-case drilldown."""
     chart_copy = content.CHART_CONTENT["submitted_by_workload"].formatted(
@@ -4172,7 +4185,7 @@ def _staff_volume_card(
             )
     drilldown_json = _json_for_script(drilldown_rows)
 
-    return f"""
+    card_body = f"""
       <div class="chart-container staff-volume-card" id="staff-volume-card"
            role="region" aria-label="{html.escape(chart_copy.title)}">
         <div class="card-heading">
@@ -4218,7 +4231,8 @@ def _staff_volume_card(
               <tbody id="staff-volume-drilldown-rows"></tbody>
             </table>
           </div>
-        </section>
+        </section>"""
+    card_scripts = f"""
         <script type="application/json" id="staff-volume-drilldown-data">{drilldown_json}</script>
         <script>
           (() => {{
@@ -4356,9 +4370,10 @@ def _staff_volume_card(
               clearButton.addEventListener("click", () => closeDrilldown(true));
             }}
           }})();
-        </script>
-      </div>
-    """
+        </script>"""
+    if scripts is not None:
+        scripts.register_fragment(card_scripts)
+    return card_body + card_scripts + "\n      </div>\n    "
 
 
 _OBSERVATION_SORT_SPECS: dict[str, tuple[str, str, str]] = {
@@ -4610,28 +4625,7 @@ def _table_html(
 
 
 def _content_security_policy(markup: str) -> str:
-    scripts = re.findall(
-        r"<script\b[^>]*>(.*?)</script(?=[\t\n\f\r />])[^>]*>",
-        markup,
-        re.DOTALL | re.IGNORECASE,
-    )
-    # Browsers normalize line endings before checking inline script hashes.
-    hashes = [
-        "'sha256-"
-        + base64.b64encode(
-            hashlib.sha256(
-                script.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
-            ).digest()
-        ).decode("ascii")
-        + "'"
-        for script in scripts
-    ]
-    return (
-        "default-src 'none'; script-src "
-        + " ".join(hashes)
-        + "; style-src 'unsafe-inline'; img-src data: blob:; "
-        "object-src 'none'; base-uri 'none'; form-action 'none'"
-    )
+    return content_security_policy_for_markup(markup)
 
 
 def render_dashboard(
@@ -4654,6 +4648,7 @@ def render_dashboard(
         total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
     )
     time_series = prepare_time_series(analytics, history)
+    scripts = ScriptRegistry()
     divs, trend_controls = _plot_components(
         analytics,
         history,
@@ -4661,6 +4656,7 @@ def render_dashboard(
         staff_volume=staff_volume,
         staff_activity=staff_activity,
         time_series=time_series,
+        scripts=scripts,
     )
     evaluation_view = prepare_evaluation_summary(
         analytics.chart_tables["evaluation_type_summary"]
@@ -4669,33 +4665,36 @@ def render_dashboard(
         analytics, staff_volume=staff_volume, df=df
     )
     matrix_card = _age_idle_action_matrix_card(
-        divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
+        divs["age_idle_action_matrix"],
+        analytics.chart_tables["age_idle_action_matrix"],
+        scripts=scripts,
     )
     evaluation_type_card = _evaluation_type_card(
-        analytics, evaluation_view=evaluation_view
+        analytics, evaluation_view=evaluation_view, scripts=scripts
     )
     staff_volume_card = _staff_volume_card(
-        divs["submitted_by_workload"], analytics, df, staff_volume=staff_volume
+        divs["submitted_by_workload"],
+        analytics,
+        df,
+        staff_volume=staff_volume,
+        scripts=scripts,
     )
     print_script = export_script(_json_for_script)
-    # Hash known script fragments before any report tables are rendered.
-    policy = html.escape(
-        _content_security_policy(
-            "".join(divs.values())
-            + matrix_card
-            + evaluation_type_card
-            + staff_volume_card
-            + TOOLTIP_SCRIPT
-            + NAVIGATION_SCRIPT
-            + CATEGORY_SCRIPT
-            + TREND_SCRIPT
-            + DATA_SCRIPT
-            + RESPONSIVE_SCRIPT
-            + OBSERVATION_SCRIPT
-            + print_script
-        ),
-        quote=True,
+    application_scripts = (
+        TOOLTIP_SCRIPT,
+        NAVIGATION_SCRIPT,
+        CATEGORY_SCRIPT,
+        TREND_SCRIPT,
+        DATA_SCRIPT,
+        RESPONSIVE_SCRIPT,
+        OBSERVATION_SCRIPT,
+        print_script,
     )
+    application_scripts_html = "\n  ".join(
+        scripts.register_fragment(script) for script in application_scripts
+    )
+    # Build CSP strictly from explicitly registered scripts before any report tables are rendered.
+    policy = html.escape(scripts.policy(), quote=True)
     shown_exceptions = observations_view.shown_count
     page_copy = content.PAGE
     sections = content.SECTION_CONTENT
@@ -4970,14 +4969,7 @@ def render_dashboard(
     </div>
     {_process_guide_html(analytics.presentation)}
   </main>
-  {TOOLTIP_SCRIPT}
-  {NAVIGATION_SCRIPT}
-  {CATEGORY_SCRIPT}
-  {TREND_SCRIPT}
-  {DATA_SCRIPT}
-  {RESPONSIVE_SCRIPT}
-  {OBSERVATION_SCRIPT}
-  {print_script}
+  {application_scripts_html}
 </body>
 </html>
 """

@@ -138,9 +138,27 @@ def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
     assert markup.count('http-equiv="Content-Security-Policy"') == 1
     directives, scripts = _parse_report_policy(markup)
     expected = {_script_hash(script) for script in scripts}
-    assert set(directives["script-src"]) == expected
+    policy_hashes = directives["script-src"]
+    assert len(policy_hashes) == len(set(policy_hashes))
+    assert len(policy_hashes) == len(expected)
+    assert set(policy_hashes) == expected
     for name in ("default-src", "object-src", "base-uri", "form-action"):
         assert directives[name] == ["'none'"]
+
+
+def test_content_security_policy_deduplicates_hashes_in_deterministic_order():
+    from workflow_dashboard.dashboard_assets import content_security_policy
+
+    first = "const a = 1;\r\n"
+    first_lf = "const a = 1;\n"
+    second = "const b = 2;\r"
+    policy = content_security_policy([first, second, first_lf, second])
+    directives = {
+        parts[0]: parts[1:]
+        for directive in policy.split(";")
+        if (parts := directive.split())
+    }
+    assert directives["script-src"] == [_script_hash(first), _script_hash(second)]
 
 
 def test_report_policy_blocks_added_scripts_and_connections(
