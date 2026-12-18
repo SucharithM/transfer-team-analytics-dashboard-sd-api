@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import ast
+import json
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from playwright.sync_api import expect
@@ -18,7 +18,6 @@ from .test_dashboard_pdf import _open, _report, _select_tab, browser, page  # no
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = REPO_ROOT / "packaging" / "WorkflowTransferDashboard.spec"
-ASSETS_MODULE_PATH = REPO_ROOT / "workflow_dashboard" / "dashboard_assets.py"
 
 
 def test_unregistered_missing_escaping_and_closing_tag_assets_are_rejected(tmp_path):
@@ -47,40 +46,67 @@ def test_unregistered_missing_escaping_and_closing_tag_assets_are_rejected(tmp_p
 
 
 def test_packaging_spec_reads_same_script_inventory_without_importing_dashboard():
-    # Execute only the spec's _read_script_assets helper in a clean subprocess and verify
-    # workflow_dashboard is never imported.
-    spec_source = SPEC_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(spec_source, filename=str(SPEC_PATH))
-    helper_node = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_read_script_assets"
-    )
-    helper_src = ast.get_source_segment(spec_source, helper_node)
-    assert helper_src is not None
+    # Execute the full PyInstaller spec in a clean subprocess with stubbed PyInstaller
+    # builders so we verify both zero dashboard imports and actual app_datas/Analysis datas.
+    probe = f"""
+import json, sys, types
+from pathlib import Path
 
-    probe = (
-        "import ast, json, sys\n"
-        "from pathlib import Path\n"
-        f"{helper_src}\n"
-        f"assets = _read_script_assets(Path({str(ASSETS_MODULE_PATH)!r}))\n"
-        "imported = [m for m in sys.modules if m == 'workflow_dashboard' or m.startswith('workflow_dashboard.')]\n"
-        "print(json.dumps({'assets': list(assets), 'imported': imported}))\n"
-    )
+captured = {{}}
+hooks = types.ModuleType('PyInstaller.utils.hooks')
+hooks.collect_all = lambda name: ([], [], [])
+hooks.collect_data_files = lambda name, excludes=None: []
+hooks.collect_submodules = lambda name, filter=None: []
+hooks.copy_metadata = lambda name: []
+pyi = types.ModuleType('PyInstaller')
+utils = types.ModuleType('PyInstaller.utils')
+sys.modules['PyInstaller'] = pyi
+sys.modules['PyInstaller.utils'] = utils
+sys.modules['PyInstaller.utils.hooks'] = hooks
+
+class _Analysis:
+    def __init__(self, scripts, **kwargs):
+        captured['datas'] = list(kwargs.get('datas', []))
+        self.pure = self.scripts = self.binaries = self.datas = []
+
+ns = {{
+    'SPECPATH': {str(SPEC_PATH.parent)!r},
+    'Analysis': _Analysis,
+    'PYZ': lambda *a, **k: None,
+    'EXE': lambda *a, **k: None,
+    'COLLECT': lambda *a, **k: None,
+}}
+exec(Path({str(SPEC_PATH)!r}).read_text(encoding='utf-8'), ns)
+imported = [
+    m for m in sys.modules
+    if m == 'workflow_dashboard' or m.startswith('workflow_dashboard.')
+]
+print(json.dumps({{
+    'script_assets': list(ns['script_assets']),
+    'app_datas': [list(pair) for pair in ns['app_datas']],
+    'analysis_datas': [list(pair) for pair in captured['datas']],
+    'imported': imported,
+}}))
+"""
     out = subprocess.check_output([sys.executable, "-c", probe], text=True)
-    import json
-
     result = json.loads(out)
     assert result["imported"] == []
-    assert tuple(result["assets"]) == SCRIPT_ASSETS
+    assert tuple(result["script_assets"]) == SCRIPT_ASSETS
 
-    # Every registered asset exists on disk, is in CODE_FILES, and excludes private files.
+    app_datas = [tuple(pair) for pair in result["app_datas"]]
+    analysis_datas = [tuple(pair) for pair in result["analysis_datas"]]
     for rel_path in SCRIPT_ASSETS:
         full_path = dashboard_assets.PACKAGE_ROOT / rel_path
         assert full_path.is_file(), f"Missing asset on disk: {rel_path}"
         assert rel_path in diagnostics.CODE_FILES
         assert not rel_path.startswith(".")
         assert ".env" not in rel_path and ".sqlite" not in rel_path
+        expected_entry = (
+            str(REPO_ROOT / "workflow_dashboard" / rel_path),
+            str(PurePosixPath("workflow_dashboard") / PurePosixPath(rel_path).parent),
+        )
+        assert expected_entry in app_datas
+        assert expected_entry in analysis_datas
 
 
 def test_copied_standalone_html_from_foreign_cwd_runs_bundled_category_script_offline(

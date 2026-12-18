@@ -377,6 +377,14 @@ def test_generation_from_different_working_directory_embeds_assets(
         source="fixture",
         generated_at=pd.Timestamp("2026-11-03T17:00:00Z"),
     )
+    from workflow_dashboard.dashboard_assets import (
+        SCRIPT_ASSETS,
+        extract_script_bodies,
+        load_script_asset,
+    )
+
     html_text = Path(result["outputs"]["html"]).read_text(encoding="utf-8")
-    assert "category-toggle" in html_text
-    assert 'src=' not in html_text.split("<script", 1)[1].split("</script>", 1)[0]
+    script_bodies = extract_script_bodies(html_text)
+    for rel_path in SCRIPT_ASSETS:
+        assert script_bodies.count(load_script_asset(rel_path)) == 1
+    assert "<script src=" not in html_text.lower()
