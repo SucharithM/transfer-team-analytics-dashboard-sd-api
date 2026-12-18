@@ -7,11 +7,13 @@ accessible data disclosures all read the same reconciled rows.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import pandas as pd
 
 from . import dashboard_content as content
 from .analytics import AnalyticsBundle, canonical_submitter, submitter_display_map
+from .time_utils import dashboard_timestamp
 
 
 @dataclass(frozen=True)
@@ -193,4 +195,334 @@ def prepare_staff_volume(
         completed_total=completed_total,
         named_submitter_count=named_count,
         has_missing_submitter=has_missing,
+    )
+
+
+@dataclass(frozen=True)
+class StaffActivityPeriod:
+    """Prepared heatmap period matrix and summary shared across views."""
+
+    key: str
+    label: str
+    granularity: str
+    x_title: str
+    col_labels: tuple[str, ...]
+    col_hover_labels: tuple[str, ...]
+    count_rows: tuple[tuple[int, ...], ...]
+    tick_indices: tuple[int, ...] | None
+    summary: str
+
+
+@dataclass(frozen=True)
+class StaffActivityTableRow:
+    """Nonzero-only row for the Cases submitted by staff and date disclosure."""
+
+    period_display: str
+    owner: str
+    count: int
+    year: str
+    period_kind: str
+
+
+@dataclass(frozen=True)
+class StaffActivityView:
+    """Single prepared staff × date activity view for charts, summaries, and disclosures."""
+
+    staff_order: tuple[str, ...]
+    periods: dict[str, StaffActivityPeriod]
+    default_key: str
+    disclosure_rows: tuple[StaffActivityTableRow, ...]
+    dated_submissions: int
+    excluded_dated: int
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.periods
+
+
+def _format_month_day(value: pd.Timestamp) -> str:
+    """Format abbreviated month and day without POSIX-only strftime flags."""
+    return f"{value.strftime('%b')} {value.day}"
+
+
+def staff_activity_summary(
+    count_rows: list[list[int]] | tuple[tuple[int, ...], ...],
+    col_hover_labels: list[str] | tuple[str, ...],
+    *,
+    period_key: str,
+    staff_order: list[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Summarize total submissions, active named submitters, and peak column for a period."""
+    total = sum(sum(row) for row in count_rows)
+    if total <= 0:
+        if period_key == "recent_30d":
+            return "0 submissions in the last 30 days"
+        return "No dated submissions in this period"
+    if staff_order is not None and len(staff_order) == len(count_rows):
+        active_staff = sum(
+            1
+            for owner, row in zip(staff_order, count_rows)
+            if owner != content.MISSING_SUBMITTER and sum(row) > 0
+        )
+        has_missing_activity = any(
+            owner == content.MISSING_SUBMITTER and sum(row) > 0
+            for owner, row in zip(staff_order, count_rows)
+        )
+    else:
+        active_staff = sum(1 for row in count_rows if sum(row) > 0)
+        has_missing_activity = False
+    if has_missing_activity:
+        staff_label = (
+            "active named submitter" if active_staff == 1 else "active named submitters"
+        )
+    else:
+        staff_label = "active submitter" if active_staff == 1 else "active submitters"
+    sub_label = "submission" if total == 1 else "submissions"
+    col_totals = [
+        sum(row[col_idx] for row in count_rows)
+        for col_idx in range(len(col_hover_labels))
+    ]
+    parts = [f"{total:,} {sub_label}", f"{active_staff:,} {staff_label}"]
+    if col_totals:
+        peak_idx = max(range(len(col_totals)), key=lambda idx: col_totals[idx])
+        peak_val = col_totals[peak_idx]
+        if peak_val > 0:
+            parts.append(f"Peak {col_hover_labels[peak_idx]} ({peak_val:,})")
+    return " · ".join(parts)
+
+
+def prepare_staff_activity(
+    table: pd.DataFrame,
+    *,
+    staff_order: list[str] | tuple[str, ...] | None = None,
+    generated_at: pd.Timestamp | None = None,
+    total_report_cases: int | None = None,
+) -> StaffActivityView:
+    """Prepare monthly and last-30-day staff activity once for charts, summaries, and tables."""
+    raw_dated_total = (
+        int(pd.to_numeric(table.get("count", pd.Series(dtype=float)), errors="coerce").fillna(0).sum())
+        if not table.empty and "count" in table.columns
+        else 0
+    )
+    excluded_dated = (
+        max(0, int(total_report_cases) - raw_dated_total)
+        if total_report_cases is not None
+        else 0
+    )
+    if table.empty or not {"owner", "submitted_date", "count"}.issubset(table.columns):
+        return StaffActivityView(
+            staff_order=tuple(staff_order or ()),
+            periods={},
+            default_key="all",
+            disclosure_rows=(),
+            dated_submissions=raw_dated_total,
+            excluded_dated=excluded_dated,
+        )
+
+    frame = table[["owner", "submitted_date", "count"]].copy()
+    frame["owner"] = frame["owner"].astype(str)
+    frame["count"] = pd.to_numeric(frame["count"], errors="coerce").fillna(0).astype(int)
+    frame["_date"] = pd.to_datetime(frame["submitted_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["_date"])
+    if frame.empty or frame["count"].sum() <= 0:
+        return StaffActivityView(
+            staff_order=tuple(staff_order or ()),
+            periods={},
+            default_key="all",
+            disclosure_rows=(),
+            dated_submissions=raw_dated_total,
+            excluded_dated=excluded_dated,
+        )
+
+    if staff_order:
+        observed = set(frame["owner"].unique())
+        rows = list(staff_order) + sorted(
+            observed - set(staff_order), key=lambda name: name.casefold()
+        )
+    else:
+        totals = frame.groupby("owner", as_index=False)["count"].sum()
+        rows = ordered_submitters(totals)
+
+    nonzero = frame.loc[frame["count"].gt(0)].copy()
+    years = sorted({int(year) for year in nonzero["_date"].dt.year.unique()}, reverse=True)
+    if not years:
+        return StaffActivityView(
+            staff_order=tuple(rows),
+            periods={},
+            default_key="all",
+            disclosure_rows=(),
+            dated_submissions=raw_dated_total,
+            excluded_dated=excluded_dated,
+        )
+
+    end_date = (
+        dashboard_timestamp(generated_at).tz_localize(None).normalize()
+        if generated_at is not None
+        else pd.Timestamp(nonzero["_date"].max()).normalize()
+    )
+
+    # Compute monthly grouping once and reuse for all/year chart views and the monthly disclosure.
+    nonzero["_month"] = nonzero["_date"].dt.to_period("M")
+    monthly_grouped = nonzero.groupby(["_month", "owner"], as_index=False)["count"].sum()
+    monthly_lookup = {
+        (owner, month): int(count)
+        for month, owner, count in zip(
+            monthly_grouped["_month"].tolist(),
+            monthly_grouped["owner"].tolist(),
+            monthly_grouped["count"].tolist(),
+        )
+    }
+
+    def _build_monthly_period(
+        months: pd.DatetimeIndex,
+        *,
+        key: str,
+        multi_year: bool,
+    ) -> StaffActivityPeriod:
+        col_labels = tuple(
+            month.strftime("%b %y") if multi_year else month.strftime("%b")
+            for month in months
+        )
+        col_hover = tuple(month.strftime("%b %Y") for month in months)
+        month_periods = [month.to_period("M") for month in months]
+        count_rows = tuple(
+            tuple(int(monthly_lookup.get((owner, period), 0)) for period in month_periods)
+            for owner in rows
+        )
+        tick_indices: tuple[int, ...] | None = None
+        if len(col_labels) > 18:
+            step = max(2, math.ceil(len(col_labels) / 12))
+            ticks = list(range(0, len(col_labels), step))
+            if ticks[-1] != len(col_labels) - 1:
+                ticks.append(len(col_labels) - 1)
+            tick_indices = tuple(ticks)
+        summary = staff_activity_summary(
+            count_rows, col_hover, period_key=key, staff_order=rows
+        )
+        return StaffActivityPeriod(
+            key=key,
+            label="All years" if key == "all" else key,
+            granularity="monthly",
+            x_title="Submission month",
+            col_labels=col_labels,
+            col_hover_labels=col_hover,
+            count_rows=count_rows,
+            tick_indices=tick_indices,
+            summary=summary,
+        )
+
+    periods: dict[str, StaffActivityPeriod] = {}
+    if len(years) > 1:
+        all_months = pd.date_range(
+            monthly_grouped["_month"].min().to_timestamp(),
+            monthly_grouped["_month"].max().to_timestamp(),
+            freq="MS",
+        )
+        periods["all"] = _build_monthly_period(all_months, key="all", multi_year=True)
+    for year in years:
+        year_key = str(year)
+        year_months_series = monthly_grouped.loc[
+            monthly_grouped["_month"].dt.year.eq(year), "_month"
+        ]
+        year_months = pd.date_range(
+            year_months_series.min().to_timestamp(),
+            year_months_series.max().to_timestamp(),
+            freq="MS",
+        )
+        periods[year_key] = _build_monthly_period(
+            year_months, key=year_key, multi_year=False
+        )
+
+    # Compute last-30-days daily grouping once and reuse for chart view and disclosure.
+    days = pd.date_range(end=end_date, periods=30, freq="D")
+    start_date = days[0]
+    recent_slice = nonzero.loc[
+        nonzero["_date"].ge(start_date) & nonzero["_date"].le(end_date)
+    ]
+    recent_grouped = recent_slice.groupby(["_date", "owner"], as_index=False)["count"].sum()
+    recent_lookup = {
+        (owner, day): int(count)
+        for day, owner, count in zip(
+            recent_grouped["_date"].tolist(),
+            recent_grouped["owner"].tolist(),
+            recent_grouped["count"].tolist(),
+        )
+    }
+    recent_labels = tuple(_format_month_day(day) for day in days)
+    recent_hover = tuple(day.strftime("%Y-%m-%d") for day in days)
+    recent_rows = tuple(
+        tuple(int(recent_lookup.get((owner, day), 0)) for day in days)
+        for owner in rows
+    )
+    periods["recent_30d"] = StaffActivityPeriod(
+        key="recent_30d",
+        label="Last 30 days",
+        granularity="daily",
+        x_title=content.CHART_LABELS.submitted_date,
+        col_labels=recent_labels,
+        col_hover_labels=recent_hover,
+        count_rows=recent_rows,
+        tick_indices=(0, 5, 10, 15, 20, 25, 29),
+        summary=staff_activity_summary(
+            recent_rows, recent_hover, period_key="recent_30d", staff_order=rows
+        ),
+    )
+
+    # Build nonzero-only disclosure rows from the exact same grouped tables.
+    monthly_sorted = monthly_grouped.copy()
+    monthly_sorted["_is_missing"] = monthly_sorted["owner"].eq(content.MISSING_SUBMITTER)
+    monthly_sorted["_sort_label"] = monthly_sorted["owner"].str.casefold()
+    monthly_sorted = monthly_sorted.sort_values(
+        ["_month", "_is_missing", "count", "_sort_label"],
+        ascending=[True, True, False, True],
+        kind="stable",
+    )
+    disclosure_rows: list[StaffActivityTableRow] = []
+    for month_period, owner, count in zip(
+        monthly_sorted["_month"].tolist(),
+        monthly_sorted["owner"].tolist(),
+        monthly_sorted["count"].tolist(),
+    ):
+        month_ts = month_period.to_timestamp()
+        disclosure_rows.append(
+            StaffActivityTableRow(
+                period_display=month_ts.strftime("%b %Y"),
+                owner=str(owner),
+                count=int(count),
+                year=str(month_ts.year),
+                period_kind="monthly",
+            )
+        )
+
+    recent_sorted = recent_grouped.copy()
+    if not recent_sorted.empty:
+        recent_sorted["_is_missing"] = recent_sorted["owner"].eq(content.MISSING_SUBMITTER)
+        recent_sorted["_sort_label"] = recent_sorted["owner"].str.casefold()
+        recent_sorted = recent_sorted.sort_values(
+            ["_date", "_is_missing", "count", "_sort_label"],
+            ascending=[True, True, False, True],
+            kind="stable",
+        )
+        for day_ts, owner, count in zip(
+            recent_sorted["_date"].tolist(),
+            recent_sorted["owner"].tolist(),
+            recent_sorted["count"].tolist(),
+        ):
+            disclosure_rows.append(
+                StaffActivityTableRow(
+                    period_display=day_ts.strftime("%Y-%m-%d"),
+                    owner=str(owner),
+                    count=int(count),
+                    year="recent_30d",
+                    period_kind="recent_30d",
+                )
+            )
+
+    return StaffActivityView(
+        staff_order=tuple(rows),
+        periods=periods,
+        default_key=str(years[0]),
+        disclosure_rows=tuple(disclosure_rows),
+        dated_submissions=raw_dated_total,
+        excluded_dated=excluded_dated,
     )

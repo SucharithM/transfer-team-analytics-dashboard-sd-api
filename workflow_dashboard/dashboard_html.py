@@ -21,10 +21,13 @@ from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_views import (
+    StaffActivityView,
     StaffVolumeView,
     canonical_submitter_map,
     ordered_submitters,
+    prepare_staff_activity,
     prepare_staff_volume,
+    staff_activity_summary,
 )
 from .dashboard_responsive import RESPONSIVE_SCRIPT
 from .dashboard_observations import (
@@ -1727,41 +1730,12 @@ def _staff_activity_summary(
     period_key: str,
     staff_order: list[str] | None = None,
 ) -> str:
-    total = sum(sum(row) for row in count_rows)
-    if total <= 0:
-        if period_key == "recent_30d":
-            return "0 submissions in the last 30 days"
-        return "No dated submissions in this period"
-    if staff_order is not None and len(staff_order) == len(count_rows):
-        active_staff = sum(
-            1
-            for owner, row in zip(staff_order, count_rows)
-            if owner != content.MISSING_SUBMITTER and sum(row) > 0
-        )
-        has_missing_activity = any(
-            owner == content.MISSING_SUBMITTER and sum(row) > 0
-            for owner, row in zip(staff_order, count_rows)
-        )
-    else:
-        active_staff = sum(1 for row in count_rows if sum(row) > 0)
-        has_missing_activity = False
-    if has_missing_activity:
-        staff_label = (
-            "active named submitter" if active_staff == 1 else "active named submitters"
-        )
-    else:
-        staff_label = "active submitter" if active_staff == 1 else "active submitters"
-    sub_label = "submission" if total == 1 else "submissions"
-    col_totals = [
-        sum(row[col_idx] for row in count_rows) for col_idx in range(len(col_hover_labels))
-    ]
-    parts = [f"{total:,} {sub_label}", f"{active_staff:,} {staff_label}"]
-    if col_totals:
-        peak_idx = max(range(len(col_totals)), key=lambda idx: col_totals[idx])
-        peak_val = col_totals[peak_idx]
-        if peak_val > 0:
-            parts.append(f"Peak {col_hover_labels[peak_idx]} ({peak_val:,})")
-    return " · ".join(parts)
+    return staff_activity_summary(
+        count_rows,
+        col_hover_labels,
+        period_key=period_key,
+        staff_order=staff_order,
+    )
 
 
 def _submitted_by_date_activity_views(
@@ -1769,121 +1743,38 @@ def _submitted_by_date_activity_views(
     *,
     staff_order: list[str] | None = None,
     generated_at: pd.Timestamp | None = None,
+    staff_activity: StaffActivityView | None = None,
 ) -> tuple[dict[str, go.Figure], dict[str, str], str]:
     """Build period-sliced staff × date heatmap views, summaries, and default key."""
     title = content.CHART_CONTENT["submitted_by_date_activity"].title
-    if table.empty or not {"owner", "submitted_date", "count"}.issubset(table.columns):
-        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
-
-    frame = table[["owner", "submitted_date", "count"]].copy()
-    frame["owner"] = frame["owner"].astype(str)
-    frame["count"] = pd.to_numeric(frame["count"], errors="coerce").fillna(0).astype(int)
-    frame["_date"] = pd.to_datetime(frame["submitted_date"], errors="coerce").dt.normalize()
-    frame = frame.dropna(subset=["_date"])
-    if frame.empty or frame["count"].sum() <= 0:
-        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
-
-    if staff_order:
-        observed = set(frame["owner"].unique())
-        rows = list(staff_order) + sorted(
-            observed - set(staff_order), key=lambda name: name.casefold()
+    activity = (
+        staff_activity
+        if staff_activity is not None
+        else prepare_staff_activity(
+            table,
+            staff_order=staff_order,
+            generated_at=generated_at,
         )
-    else:
-        totals = frame.groupby("owner", as_index=False)["count"].sum()
-        rows = _ordered_submitters(totals)
-
-    nonzero = frame.loc[frame["count"].gt(0)].copy()
-    years = sorted({int(year) for year in nonzero["_date"].dt.year.unique()}, reverse=True)
-    if not years:
-        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
-
-    end_date = (
-        dashboard_timestamp(generated_at).tz_localize(None).normalize()
-        if generated_at is not None
-        else pd.Timestamp(nonzero["_date"].max()).normalize()
     )
+    if activity.is_empty:
+        return {"all": _empty_figure(title)}, {"all": "No dated submissions in this period"}, "all"
 
-    def _monthly_view(slice_df: pd.DataFrame, *, key: str, multi_year: bool) -> tuple[go.Figure, str]:
-        slice_months = slice_df.copy()
-        slice_months["_month"] = slice_months["_date"].dt.to_period("M")
-        first_month = slice_months["_month"].min().to_timestamp()
-        last_month = slice_months["_month"].max().to_timestamp()
-        months = pd.date_range(first_month, last_month, freq="MS")
-        grouped = (
-            slice_months.groupby(["owner", "_month"])["count"].sum().to_dict()
-        )
-        col_labels = [
-            month.strftime("%b %y") if multi_year else month.strftime("%b")
-            for month in months
-        ]
-        col_hover = [month.strftime("%b %Y") for month in months]
-        count_rows = [
-            [int(grouped.get((owner, month.to_period("M")), 0)) for month in months]
-            for owner in rows
-        ]
-        tick_indices = None
-        if len(col_labels) > 18:
-            step = max(2, math.ceil(len(col_labels) / 12))
-            tick_indices = list(range(0, len(col_labels), step))
-            if tick_indices[-1] != len(col_labels) - 1:
-                tick_indices.append(len(col_labels) - 1)
-        fig = _build_staff_heatmap_figure(
-            count_rows,
-            col_labels,
-            col_hover,
-            rows,
-            period_label="All years" if key == "all" else key,
-            granularity="monthly",
-            x_title="Submission month",
-            tick_indices=tick_indices,
-        )
-        summary = _staff_activity_summary(
-            count_rows, col_hover, period_key=key, staff_order=rows
-        )
-        return fig, summary
-
-    def _recent_30d_view() -> tuple[go.Figure, str]:
-        days = pd.date_range(end=end_date, periods=30, freq="D")
-        start_date = days[0]
-        recent_df = nonzero.loc[
-            nonzero["_date"].ge(start_date) & nonzero["_date"].le(end_date)
-        ]
-        grouped = recent_df.groupby(["owner", "_date"])["count"].sum().to_dict()
-        col_labels = [_format_month_day(day) for day in days]
-        col_hover = [day.strftime("%Y-%m-%d") for day in days]
-        count_rows = [
-            [int(grouped.get((owner, day), 0)) for day in days]
-            for owner in rows
-        ]
-        tick_indices = [0, 5, 10, 15, 20, 25, 29]
-        fig = _build_staff_heatmap_figure(
-            count_rows,
-            col_labels,
-            col_hover,
-            rows,
-            period_label="Last 30 days",
-            granularity="daily",
-            x_title=content.CHART_LABELS.submitted_date,
-            tick_indices=tick_indices,
-        )
-        summary = _staff_activity_summary(
-            count_rows, col_hover, period_key="recent_30d", staff_order=rows
-        )
-        return fig, summary
-
+    rows = list(activity.staff_order)
     views: dict[str, go.Figure] = {}
     summaries: dict[str, str] = {}
-    if len(years) > 1:
-        views["all"], summaries["all"] = _monthly_view(nonzero, key="all", multi_year=True)
-    for year in years:
-        year_key = str(year)
-        year_df = nonzero.loc[nonzero["_date"].dt.year.eq(year)]
-        views[year_key], summaries[year_key] = _monthly_view(
-            year_df, key=year_key, multi_year=False
+    for key, period in activity.periods.items():
+        views[key] = _build_staff_heatmap_figure(
+            [list(row) for row in period.count_rows],
+            list(period.col_labels),
+            list(period.col_hover_labels),
+            rows,
+            period_label=period.label,
+            granularity=period.granularity,
+            x_title=period.x_title,
+            tick_indices=list(period.tick_indices) if period.tick_indices is not None else None,
         )
-    views["recent_30d"], summaries["recent_30d"] = _recent_30d_view()
-    default_key = str(years[0])
-    return views, summaries, default_key
+        summaries[key] = period.summary
+    return views, summaries, activity.default_key
 
 
 def _submitted_by_date_heatmap(
@@ -2802,6 +2693,7 @@ def _plot_components(
     *,
     df: pd.DataFrame | None = None,
     staff_volume: StaffVolumeView | None = None,
+    staff_activity: StaffActivityView | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
@@ -2813,12 +2705,20 @@ def _plot_components(
         if staff_volume is not None
         else prepare_staff_volume(analytics, df)
     )
-    staff_order = volume_view.staff_order
+    activity_view = (
+        staff_activity
+        if staff_activity is not None
+        else prepare_staff_activity(
+            analytics.chart_tables["submitted_by_date_activity"],
+            staff_order=volume_view.staff_order,
+            generated_at=analytics.generated_at,
+            total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
+        )
+    )
     staff_activity_views, staff_activity_summaries, staff_activity_default = (
         _submitted_by_date_activity_views(
             analytics.chart_tables["submitted_by_date_activity"],
-            staff_order=staff_order,
-            generated_at=analytics.generated_at,
+            staff_activity=activity_view,
         )
     )
     figures = {
@@ -2980,7 +2880,13 @@ def _plot_components(
             divs[key] = meta_html + '<div class="trend-plot">' + divs[key] + '</div>' + controls_script
         title = 'Open cases by workflow step' if key == 'overview_steps' else chart_content.get(key, chart_content['recent_closures']).title
         divs[key] += chart_data(
-            key, title, analytics, data_history, fig, staff_volume=volume_view
+            key,
+            title,
+            analytics,
+            data_history,
+            fig,
+            staff_volume=volume_view,
+            staff_activity=activity_view,
         )
         include_plotlyjs = False
     divs["status_mix"] = (
@@ -4792,8 +4698,18 @@ def render_dashboard(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generated = _format_generated_at(analytics.generated_at)
     staff_volume = prepare_staff_volume(analytics, df)
+    staff_activity = prepare_staff_activity(
+        analytics.chart_tables["submitted_by_date_activity"],
+        staff_order=staff_volume.staff_order,
+        generated_at=analytics.generated_at,
+        total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
+    )
     divs, trend_controls = _plot_components(
-        analytics, history, df=df, staff_volume=staff_volume
+        analytics,
+        history,
+        df=df,
+        staff_volume=staff_volume,
+        staff_activity=staff_activity,
     )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
@@ -4895,18 +4811,7 @@ def render_dashboard(
     submitter_open_total = sum(row.count for row in staff_volume.open_rows)
     open_role_legend = _role_legend_html(open_step_labels)
     aging_role_legend = _role_legend_html(aging_step_labels)
-    total_report_cases = int(analytics.snapshot_metrics.get("total_records", 0))
-    dated_submissions = int(
-        pd.to_numeric(
-            analytics.chart_tables["submitted_by_date_activity"].get(
-                "count", pd.Series(dtype=float)
-            ),
-            errors="coerce",
-        )
-        .fillna(0)
-        .sum()
-    )
-    excluded_dated = max(0, total_report_cases - dated_submissions)
+    excluded_dated = staff_activity.excluded_dated
     staff_date_exclusion_html = (
         '<p class="action-matrix-coverage">'
         f"{excluded_dated:,} {'case' if excluded_dated == 1 else 'cases'} "

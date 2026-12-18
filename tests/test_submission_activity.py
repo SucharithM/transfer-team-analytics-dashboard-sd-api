@@ -498,3 +498,53 @@ def test_five_case_acceptance_reproducer_and_all_missing_end_to_end(page, tmp_pa
     expect(page.locator("#staff-volume-drilldown-rows tr")).to_have_count(3)
     _select_tab(page, "exceptions-panel")
     expect(page.locator(".observation-table tbody tr:visible")).to_have_count(3)
+
+
+def test_prepared_staff_views_reconcile_periods_and_preserve_inputs() -> None:
+    from workflow_dashboard.dashboard_views import (
+        prepare_staff_activity,
+        prepare_staff_volume,
+    )
+
+    df = _multi_year_cases()
+    # Use a filtered, nonconsecutive index to ensure row identity is preserved.
+    df.index = pd.Index([10, 25, 31, 44, 58, 70, 81, 92, 105])
+    df.attrs["source_tag"] = "preserved"
+    original_df = df.copy(deep=True)
+    analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+
+    volume = prepare_staff_volume(analytics, df)
+    activity = prepare_staff_activity(
+        analytics.chart_tables["submitted_by_date_activity"],
+        staff_order=volume.staff_order,
+        generated_at=AS_OF,
+        total_report_cases=int(analytics.snapshot_metrics["total_records"]),
+    )
+
+    assert volume.staff_order == ["Staff Member A", "Staff Member B", MISSING_SUBMITTER]
+    assert volume.total_cases == 9
+    assert volume.open_total == 3
+    assert volume.completed_total == 6
+    assert volume.named_submitter_count == 2
+    assert volume.has_missing_submitter is True
+    assert activity.dated_submissions == 8
+    assert activity.excluded_dated == 1
+
+    # Reconcile every period's matrix totals with the corresponding nonzero disclosure rows.
+    for key, period in activity.periods.items():
+        matrix_total = sum(sum(row) for row in period.count_rows)
+        if key == "recent_30d":
+            table_rows = [r for r in activity.disclosure_rows if r.period_kind == "recent_30d"]
+        elif key == "all":
+            table_rows = [r for r in activity.disclosure_rows if r.period_kind == "monthly"]
+        else:
+            table_rows = [
+                r
+                for r in activity.disclosure_rows
+                if r.period_kind == "monthly" and r.year == key
+            ]
+        assert sum(r.count for r in table_rows) == matrix_total
+        assert f"{matrix_total:,} submission" in period.summary
+
+    pd.testing.assert_frame_equal(df, original_df)
+    assert df.attrs == {"source_tag": "preserved"}

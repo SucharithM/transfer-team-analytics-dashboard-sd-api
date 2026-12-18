@@ -4,7 +4,12 @@ import html
 import pandas as pd
 
 from .dashboard_content import COMMON, MISSING_SUBMITTER
-from .dashboard_views import StaffVolumeView, prepare_staff_volume
+from .dashboard_views import (
+    StaffActivityView,
+    StaffVolumeView,
+    prepare_staff_activity,
+    prepare_staff_volume,
+)
 from .number_format import format_one_decimal
 from .time_utils import dashboard_timestamp
 
@@ -50,6 +55,7 @@ def chart_data(
     fig=None,
     *,
     staff_volume: StaffVolumeView | None = None,
+    staff_activity: StaffActivityView | None = None,
 ):
     categorical = {
         'overview_steps': ('in_the_works_by_step', 'step_name', 'Workflow step'),
@@ -137,53 +143,23 @@ def chart_data(
         headers = ['Workflow step', 'Aging band', 'Open cases', 'Step total', 'Excluded age']
         numeric_columns = (2, 3, 4)
     elif key == 'submitted_by_date_activity':
-        table = analytics.chart_tables[key]
-        rows = []
-        if not table.empty and {'submitted_date', 'owner', 'count'}.issubset(table.columns):
-            frame = table.copy()
-            frame['count'] = pd.to_numeric(frame['count'], errors='coerce').fillna(0).astype(int)
-            frame = frame.loc[frame['count'].gt(0)].copy()
-            if not frame.empty:
-                frame['_date'] = pd.to_datetime(frame['submitted_date'], errors='coerce').dt.normalize()
-                frame = frame.dropna(subset=['_date'])
-                if not frame.empty:
-                    frame['_month'] = frame['_date'].dt.to_period('M')
-                    monthly = (
-                        frame.groupby(['_month', 'owner'], as_index=False)['count']
-                        .sum()
-                    )
-                    monthly['_is_missing'] = monthly['owner'].astype(str).eq(MISSING_SUBMITTER)
-                    monthly['_sort_label'] = monthly['owner'].astype(str).str.casefold()
-                    monthly = monthly.sort_values(
-                        ['_month', '_is_missing', 'count', '_sort_label'],
-                        ascending=[True, True, False, True],
-                        kind='stable',
-                    )
-                    for _, row in monthly.iterrows():
-                        month_ts = row['_month'].to_timestamp()
-                        rows.append((
-                            [month_ts.strftime('%b %Y'), str(row['owner']), f"{int(row['count']):,}"],
-                            str(month_ts.year),
-                            str(row['owner']),
-                            'monthly',
-                        ))
-                    end_date = dashboard_timestamp(analytics.generated_at).tz_localize(None).normalize()
-                    start_date = end_date - pd.Timedelta(days=29)
-                    recent = frame.loc[frame['_date'].ge(start_date) & frame['_date'].le(end_date)].copy()
-                    recent['_is_missing'] = recent['owner'].astype(str).eq(MISSING_SUBMITTER)
-                    recent['_sort_label'] = recent['owner'].astype(str).str.casefold()
-                    recent = recent.sort_values(
-                        ['_date', '_is_missing', 'count', '_sort_label'],
-                        ascending=[True, True, False, True],
-                        kind='stable',
-                    )
-                    for _, row in recent.iterrows():
-                        rows.append((
-                            [row['_date'].strftime('%Y-%m-%d'), str(row['owner']), f"{int(row['count']):,}"],
-                            'recent_30d',
-                            str(row['owner']),
-                            'recent_30d',
-                        ))
+        activity_view = (
+            staff_activity
+            if staff_activity is not None
+            else prepare_staff_activity(
+                analytics.chart_tables[key],
+                generated_at=analytics.generated_at,
+            )
+        )
+        rows = [
+            (
+                [row.period_display, row.owner, f"{row.count:,}"],
+                row.year,
+                row.owner,
+                row.period_kind,
+            )
+            for row in activity_view.disclosure_rows
+        ]
         headers = ['Period', 'Submitter', 'Cases']
         numeric_columns = (2,)
     else:
