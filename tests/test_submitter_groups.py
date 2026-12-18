@@ -372,3 +372,22 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     assert options == ["", "MISSING NAME DATA", "Missing Name Data"]
     assert "1 named submitter · 2 cases" in markup
     assert "2 submissions · 1 active named submitter" in markup
+
+    # Chart tooltip backlog counts must reconcile with drilldown backlog counts for both groups.
+    import json
+    from workflow_dashboard.dashboard_html import _plot_components
+
+    staff_payload = json.loads(
+        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+    )
+    drilldown_backlog = {
+        owner: sum(1 for row in staff_payload if row["owner"] == owner and row["is_backlog"])
+        for owner in ("MISSING NAME DATA", "Missing Name Data")
+    }
+    assert drilldown_backlog == {"MISSING NAME DATA": 1, "Missing Name Data": 1}
+
+    divs, _ = _plot_components(analytics, pd.DataFrame())
+    workload_div = divs["submitted_by_workload"]
+    # customdata entries: [owner, total, open, completed, backlog, share]
+    assert '["MISSING NAME DATA","1","1","0","1","50.0%"]' in workload_div
+    assert '["Missing Name Data","1","1","0","1","50.0%"]' in workload_div

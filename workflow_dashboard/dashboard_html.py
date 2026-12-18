@@ -2806,6 +2806,8 @@ def _staff_activity_controls_parts(
 def _plot_components(
     analytics: AnalyticsBundle,
     history: pd.DataFrame,
+    *,
+    df: pd.DataFrame | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
@@ -2813,7 +2815,9 @@ def _plot_components(
     }
     backlog_days = analytics.presentation.backlog_age_days
     staff_order = _ordered_submitters(analytics.chart_tables["submitted_by_workload"])
-    canonical_owners = {owner.casefold(): owner for owner in staff_order}
+    canonical_owners = _canonical_submitter_map(
+        analytics, df if df is not None else pd.DataFrame()
+    )
     backlog_counts: dict[str, int] = {}
     if not analytics.backlog.empty:
         raw_backlog_owners = (
@@ -4798,7 +4802,7 @@ def render_dashboard(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generated = _format_generated_at(analytics.generated_at)
-    divs, trend_controls = _plot_components(analytics, history)
+    divs, trend_controls = _plot_components(analytics, history, df=df)
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
     )
