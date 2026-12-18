@@ -2869,21 +2869,6 @@ def _plot_divs(
     return divs
 
 
-CATEGORY_SCRIPT = """
-<script>
-document.addEventListener('click', async event => {
-  const button = event.target.closest('.category-toggle');
-  if (!button) return;
-  const plot = document.getElementById(button.getAttribute('aria-controls'));
-  const visible = button.getAttribute('aria-pressed') === 'true';
-  button.setAttribute('aria-pressed', String(!visible));
-  await Plotly.restyle(plot, {visible: visible ? 'legendonly' : true}, [Number(button.dataset.categoryIndex)]);
-  document.dispatchEvent(new CustomEvent('dashboard-chart-data-change', {detail: plot.id}));
-});
-</script>
-"""
-
-
 def _risk_swatch_svg(symbol: str, color: str) -> str:
     """Render a crisp vector swatch matching Plotly's marker shape and color."""
     escaped_color = html.escape(color, quote=True)
@@ -4680,18 +4665,17 @@ def render_dashboard(
         scripts=scripts,
     )
     print_script = export_script(_json_for_script)
-    application_scripts = (
-        TOOLTIP_SCRIPT,
-        NAVIGATION_SCRIPT,
-        CATEGORY_SCRIPT,
-        TREND_SCRIPT,
-        DATA_SCRIPT,
-        RESPONSIVE_SCRIPT,
-        OBSERVATION_SCRIPT,
-        print_script,
-    )
     application_scripts_html = "\n  ".join(
-        scripts.register_fragment(script) for script in application_scripts
+        (
+            scripts.register_fragment(TOOLTIP_SCRIPT),
+            scripts.register_fragment(NAVIGATION_SCRIPT),
+            scripts.register_script_asset("scripts/categories.js"),
+            scripts.register_fragment(TREND_SCRIPT),
+            scripts.register_fragment(DATA_SCRIPT),
+            scripts.register_fragment(RESPONSIVE_SCRIPT),
+            scripts.register_fragment(OBSERVATION_SCRIPT),
+            scripts.register_fragment(print_script),
+        )
     )
     # Build CSP strictly from explicitly registered scripts before any report tables are rendered.
     policy = html.escape(scripts.policy(), quote=True)

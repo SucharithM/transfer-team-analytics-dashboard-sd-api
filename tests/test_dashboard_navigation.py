@@ -615,3 +615,34 @@ def test_noscript_report_exposes_kpis_status_visual_disclosures_and_rows(browser
         expect(value.locator('#plot-status-mix')).to_be_visible()
         assert value.locator('[data-chart-data]').count() >= 10
         assert value.locator('#problem-rows-table tbody tr:visible').count() > 0
+
+
+def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(page, tmp_path):
+    _open(page, _report(tmp_path / 'category-keyboard.html'))
+    _select_tab(page, 'risk-panel')
+    button = page.locator('.action-matrix-card .chart-category-list button').first
+    expect(button).to_have_attribute('aria-pressed', 'true')
+    page.evaluate("""() => {
+      window._categoryChangeEvents = [];
+      document.addEventListener('dashboard-chart-data-change', e => {
+        window._categoryChangeEvents.push(e.detail);
+      });
+    }""")
+
+    button.focus()
+    page.keyboard.press('Enter')
+    expect(button).to_have_attribute('aria-pressed', 'false')
+    page.wait_for_function(
+        "() => document.getElementById('plot-age-idle-action-matrix').data[0].visible === 'legendonly'"
+    )
+    assert page.evaluate("window._categoryChangeEvents") == ['plot-age-idle-action-matrix']
+
+    page.keyboard.press('Space')
+    expect(button).to_have_attribute('aria-pressed', 'true')
+    page.wait_for_function(
+        "() => document.getElementById('plot-age-idle-action-matrix').data[0].visible === true"
+    )
+    assert page.evaluate("window._categoryChangeEvents") == [
+        'plot-age-idle-action-matrix',
+        'plot-age-idle-action-matrix',
+    ]

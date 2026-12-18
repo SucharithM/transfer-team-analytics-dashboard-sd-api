@@ -170,6 +170,7 @@ def test_runtime_metadata_has_only_approved_technical_fields(monkeypatch):
 
 @pytest.mark.parametrize("changed_file", [
     "desktop.py", "dashboard_navigation.py", "dashboard_print.py", "dashboard_tooltips.py",
+    "dashboard_assets.py", "dashboard_views.py", "scripts/categories.js",
     "theme.py", "styles.css",
 ])
 def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
@@ -178,13 +179,16 @@ def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
     root = tmp_path / "workflow_dashboard"
     root.mkdir()
     for name in logs.CODE_FILES:
-        (root / name).write_text("code", encoding="utf-8")
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("code", encoding="utf-8")
     (tmp_path / "desktop_launcher.py").write_text("launcher", encoding="utf-8")
     monkeypatch.setattr(logs, "__file__", str(root / "diagnostics.py"))
     first = logs.code_fingerprint()
     (root / "desktop_settings.toml").write_text(TOKEN, encoding="utf-8")
     (root / ".env").write_text(TOKEN, encoding="utf-8")
     (root / "records.json").write_text(TOKEN, encoding="utf-8")
+    (root / "scripts" / "unrelated.js").write_text(TOKEN, encoding="utf-8")
     assert logs.code_fingerprint() == first
     (root / changed_file).write_text("changed code", encoding="utf-8")
     second = logs.code_fingerprint()

@@ -7,12 +7,42 @@ from collections.abc import Iterable
 import hashlib
 import html
 import json
+from pathlib import Path
 import re
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+
+# Explicit package-relative offline JavaScript assets.
+# Packaging parses this literal tuple without importing the dashboard.
+SCRIPT_ASSETS: tuple[str, ...] = (
+    "scripts/categories.js",
+)
 
 _SCRIPT_TAG_RE = re.compile(
     r"<script\b[^>]*>(.*?)</script(?=[\t\n\f\r />])[^>]*>",
     re.DOTALL | re.IGNORECASE,
 )
+_CLOSING_SCRIPT_RE = re.compile(r"</script(?=[\t\n\f\r />])", re.IGNORECASE)
+
+
+def load_script_asset(
+    rel_path: str,
+    *,
+    package_root: Path | None = None,
+) -> str:
+    """Load one explicitly registered UTF-8 JavaScript asset relative to the package."""
+    if rel_path not in SCRIPT_ASSETS:
+        raise ValueError(f"Unregistered dashboard script asset: {rel_path}")
+    root = (package_root or PACKAGE_ROOT).resolve()
+    asset_path = (root / rel_path).resolve()
+    if not asset_path.is_relative_to(root):
+        raise ValueError(f"Script asset escapes package root: {rel_path}")
+    if not asset_path.is_file():
+        raise FileNotFoundError(f"Missing required dashboard script asset: {rel_path}")
+    content = asset_path.read_text(encoding="utf-8")
+    if _CLOSING_SCRIPT_RE.search(content):
+        raise ValueError(f"Script asset contains closing script tag: {rel_path}")
+    return content
 
 
 def json_for_script(value: object) -> str:
@@ -70,6 +100,15 @@ class ScriptRegistry:
     def register_inline_script(self, body: str) -> str:
         self.register_body(body)
         return f"<script>{body}</script>"
+
+    def register_script_asset(
+        self,
+        rel_path: str,
+        *,
+        package_root: Path | None = None,
+    ) -> str:
+        body = load_script_asset(rel_path, package_root=package_root)
+        return self.register_inline_script(body)
 
     def register_json_script(self, script_id: str, payload: object) -> str:
         serialized = json_for_script(payload)

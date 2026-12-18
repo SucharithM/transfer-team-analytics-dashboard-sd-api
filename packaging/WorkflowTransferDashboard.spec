@@ -7,7 +7,8 @@ Plotly submodules (express, figure_factory, matplotlylib), playwright.async_api,
 and test packages.
 """
 
-from pathlib import Path
+import ast
+from pathlib import Path, PurePosixPath
 
 from PyInstaller.utils.hooks import (
     collect_all,
@@ -52,6 +53,27 @@ metadata_datas = []
 for package in ("playwright", "requests", "pandas", "plotly", "openpyxl"):
     metadata_datas += copy_metadata(package)
 
+def _read_script_assets(path: Path) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in tree.body:
+        target = None
+        value = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target, value = node.target.id, node.value
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            target, value = node.targets[0].id, node.value
+        if target == "SCRIPT_ASSETS" and value is not None:
+            items = ast.literal_eval(value)
+            if isinstance(items, tuple) and all(isinstance(item, str) for item in items):
+                return items
+    raise RuntimeError(f"Could not read SCRIPT_ASSETS from {path}")
+
+
+script_assets = _read_script_assets(ROOT / "workflow_dashboard" / "dashboard_assets.py")
 app_datas = [
     (str(ROOT / "workflow_dashboard" / "styles.css"), "workflow_dashboard"),
     (
@@ -59,6 +81,13 @@ app_datas = [
         "workflow_dashboard",
     ),
     (str(ROOT / "build" / "build_identity.json"), "workflow_dashboard"),
+    *[
+        (
+            str(ROOT / "workflow_dashboard" / rel_path),
+            str(PurePosixPath("workflow_dashboard") / PurePosixPath(rel_path).parent),
+        )
+        for rel_path in script_assets
+    ],
 ]
 
 a = Analysis(

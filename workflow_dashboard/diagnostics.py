@@ -69,6 +69,7 @@ CODE_FILES = ('__init__.py', 'diagnostics.py', 'diagnostics_ui.py', 'build_ident
     'dashboard_data.py', 'dashboard_views.py', 'dashboard_observations.py',
     'dashboard_responsive.py', 'excel_export.py',
     'dashboard_navigation.py', 'dashboard_print.py', 'dashboard_tooltips.py',
+    'scripts/categories.js',
     'security_utils.py', 'theme.py', 'styles.css', 'number_format.py',
     'time_utils.py', '__main__.py')
 _current = ContextVar('safe_diagnostic_emitter', default=None)
