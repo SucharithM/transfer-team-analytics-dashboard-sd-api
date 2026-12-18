@@ -1390,7 +1390,7 @@ def _submitted_by_workload_chart(
             name="Open",
             orientation="h",
             marker=dict(
-                color=theme.value("status-bar-progress"),
+                color=theme.value("workload-staff"),
                 line=dict(width=0),
             ),
             customdata=customdata,
@@ -3103,31 +3103,96 @@ def _overview_actions_html(analytics: AnalyticsBundle) -> str:
     """
 
 
-def _process_guide_html() -> str:
+def _process_guide_html(
+    context: content.PresentationContext = content.PresentationContext(),
+) -> str:
     legend = content.WORKFLOW_LEGEND
-    items = "\n".join(f"""
-        <div class="legend-item">
-          <span class="legend-number">{index}.</span>
-          <div>
-            <h3>{html.escape(item.title)}</h3>
-            <p>{html.escape(item.description)}</p>
+    role_key = _role_legend_html([item.title for item in legend.items])
+    phases_html = []
+    for phase in content.WORKFLOW_PHASES:
+        step_items = []
+        for idx in phase.step_indices:
+            item = legend.items[idx]
+            role = _workflow_step_role(item.title)
+            step_items.append(f"""
+              <li class="legend-item" data-role="{html.escape(role)}">
+                <span class="legend-number" aria-hidden="true">{idx + 1}</span>
+                <div class="legend-step-body">
+                  <h3>{html.escape(item.title)}</h3>
+                  <p>{html.escape(item.description)}</p>
+                </div>
+              </li>
+            """)
+        phases_html.append(f"""
+          <div class="legend-phase">
+            <div class="legend-phase-header">
+              <h3 class="legend-phase-title">{html.escape(phase.title)}</h3>
+              <span class="legend-phase-range">{html.escape(phase.step_range)}</span>
+            </div>
+            <ol class="legend-steps">{"".join(step_items)}</ol>
+            <div class="legend-phase-outcome">
+              <span class="legend-outcome-node" aria-hidden="true">
+                <svg class="legend-outcome-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M20 6 9 17l-5-5"/>
+                </svg>
+              </span>
+              <div class="legend-outcome-body">
+                <strong>{html.escape(phase.outcome_label)}</strong>
+                <span>{html.escape(phase.outcome_note)}</span>
+              </div>
+            </div>
           </div>
-        </div>
-        """ for index, item in enumerate(legend.items, start=1))
+        """)
+    definitions_html = "\n".join(
+        f"""
+          <div class="guide-definition">
+            <dt>{html.escape(definition.term)}</dt>
+            <dd>{html.escape(definition.description_template)}</dd>
+          </div>
+        """
+        for definition in (
+            item.formatted(context) for item in content.PROCESS_GUIDE_DEFINITIONS
+        )
+    )
+    eyebrow_html = (
+        f'<span class="eyebrow">{html.escape(legend.eyebrow)}</span>'
+        if legend.eyebrow
+        else ""
+    )
     return f"""
     <dialog class="workflow-guide" id="workflow-guide" aria-labelledby="workflow-legend-title">
-        <div class="legend-heading">
-          <div>
-            <span class="eyebrow">{html.escape(legend.eyebrow)}</span>
-            <h2 class="section-title" id="workflow-legend-title">{html.escape(legend.title)}</h2>
-          </div>
-          <button type="button" class="guide-button" id="close-workflow-guide" autofocus>Close</button>
+      <div class="guide-header">
+        <div class="guide-header-copy">
+          {eyebrow_html}
+          <h2 class="section-title" id="workflow-legend-title">{html.escape(legend.title)}</h2>
+          <p class="guide-subtitle">{html.escape(legend.description)}</p>
         </div>
-        <p class="section-copy">{html.escape(legend.description)}</p>
-        <div class="legend-grid">{items}</div>
-        <section class="report-about"><h3>About this report</h3>
-          {"".join(f"<p>{html.escape(paragraph)}</p>" for paragraph in content.PAGE.intro_paragraphs)}
+        <button type="button" class="guide-button guide-close-button" id="close-workflow-guide" autofocus>
+          <svg class="guide-close-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="m6 6 12 12M6 18 18 6"/>
+          </svg>
+          <span>Close</span>
+        </button>
+      </div>
+      <div class="guide-body">
+        <section class="guide-workflow" aria-label="Workflow steps">
+          {role_key}
+          <div class="legend-phases">{"".join(phases_html)}</div>
         </section>
+        <section class="guide-definitions" aria-labelledby="guide-definitions-title">
+          <h3 id="guide-definitions-title">Key definitions</h3>
+          <dl class="guide-definitions-grid">{definitions_html}</dl>
+        </section>
+        <section class="report-about" aria-labelledby="report-about-title">
+          <div class="report-about-heading">
+            <h3 id="report-about-title">About this report</h3>
+            <span class="report-about-meta">{html.escape(content.PAGE.office_team)}</span>
+          </div>
+          <div class="report-about-body">
+            {"".join(f"<p>{html.escape(paragraph)}</p>" for paragraph in content.PAGE.intro_paragraphs)}
+          </div>
+        </section>
+      </div>
     </dialog>
     """
 
@@ -4422,11 +4487,7 @@ def _observation_cell(column: str, value: object) -> str:
         "needsreview": "review",
         "completed": "completed",
     }.get("".join(str(value).casefold().split()), "unknown")
-    return (
-        f'<span class="observation-status status-{kind}">'
-        f'<span class="observation-status-dot" aria-hidden="true"></span>'
-        f"<span>{label}</span></span>"
-    )
+    return f'<span class="observation-status status-{kind}">{label}</span>'
 
 
 def _table_html(
@@ -4834,7 +4895,12 @@ def render_dashboard(
           </div>
         </div>
         <button type="button" class="guide-button" id="show-workflow-guide"
-                aria-haspopup="dialog" aria-controls="workflow-guide">Process guide</button>
+                aria-haspopup="dialog" aria-controls="workflow-guide">
+          <svg class="guide-trigger-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>
+          </svg>
+          <span>Process guide</span>
+        </button>
         <p class="authorship-credit"><span>{html.escape(page_copy.authorship_prefix)} </span><strong>{html.escape(page_copy.author_name)}</strong></p>
         <p class="sidebar-generated-at">{html.escape(page_copy.generated_prefix)} {html.escape(generated)}</p>
       </div>
@@ -4934,6 +5000,12 @@ def render_dashboard(
         <h2 class="section-title" id="staff-title">{html.escape(sections["staff"].title)}</h2>
         <p class="section-copy">{html.escape(sections["staff"].description or "")}</p>
       </div>
+      <div class="staff-metric-note" role="note" aria-label="Submission activity metric scope">
+        <svg class="staff-metric-note-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/>
+        </svg>
+        <p>{html.escape(content.SUBMISSION_ACTIVITY_NOTE)}</p>
+      </div>
       <div class="staff-grid">
         {staff_volume_card}
         {staff_date_card}
@@ -4966,7 +5038,7 @@ def render_dashboard(
       <a class="jump-to-top" href="#dashboard-top">{html.escape(page_copy.jump_to_top)}</a>
     </footer>
     </div>
-    {_process_guide_html()}
+    {_process_guide_html(analytics.presentation)}
   </main>
   {TOOLTIP_SCRIPT}
   {NAVIGATION_SCRIPT}

@@ -9,7 +9,10 @@ from playwright.sync_api import expect
 from workflow_dashboard import theme
 from workflow_dashboard.analytics import build_analytics
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_content import MISSING_SUBMITTER
+from workflow_dashboard.dashboard_content import (
+    MISSING_SUBMITTER,
+    SUBMISSION_ACTIVITY_NOTE,
+)
 from workflow_dashboard.dashboard_html import (
     _ordered_submitters,
     _submitted_by_date_activity_views,
@@ -151,7 +154,7 @@ def test_stacked_volume_chart_anchors_open_left_and_pins_missing() -> None:
     assert len(fig.data) == 2
     assert fig.data[0].name == "Open"
     assert fig.data[1].name == "Completed"
-    assert fig.data[0].marker.color == theme.value("status-bar-progress")
+    assert fig.data[0].marker.color == theme.value("workload-staff")
     assert fig.data[1].marker.color == theme.value("status-bar-completed")
     assert list(fig.data[0].y) == ["Staff Member A", "Staff Member B", MISSING_SUBMITTER]
     assert list(fig.data[0].x) == [2, 0, 1]
@@ -219,12 +222,17 @@ def test_submission_activity_exclusion_note_and_empty_state(tmp_path) -> None:
     _, path = _render_report(tmp_path)
     markup = path.read_text(encoding="utf-8")
     assert "1 case excluded for missing or invalid submission dates" in markup
+    assert 'class="staff-metric-note" role="note"' in markup
+    assert SUBMISSION_ACTIVITY_NOTE in markup
+    assert markup.index('class="staff-metric-note"') < markup.index('class="staff-grid"')
 
     empty_df = _multi_year_cases().iloc[:0]
     _, empty_path = _render_report(tmp_path / "empty", df=empty_df)
     empty_markup = empty_path.read_text(encoding="utf-8")
     assert 'id="staff-volume-inspect"' not in empty_markup
     assert "No data available" in empty_markup
+    assert 'class="staff-metric-note" role="note"' in empty_markup
+    assert SUBMISSION_ACTIVITY_NOTE in empty_markup
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -235,6 +243,13 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
     _select_tab(page, "staff-panel")
     _settled(page)
 
+    note = page.locator("#staff-panel .staff-metric-note")
+    expect(note).to_be_visible()
+    expect(note).to_contain_text(SUBMISSION_ACTIVITY_NOTE)
+    note_box = note.bounding_box()
+    grid_box = page.locator("#staff-panel .staff-grid").bounding_box()
+    assert note_box is not None and grid_box is not None
+    assert note_box["y"] + note_box["height"] <= grid_box["y"] + 1
     expect(page.locator("#plot-submitted-by-workload")).to_be_visible()
     expect(page.locator("#plot-submitted-by-date-activity")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

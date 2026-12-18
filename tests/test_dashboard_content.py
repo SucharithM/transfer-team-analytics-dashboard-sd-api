@@ -6,11 +6,15 @@ from workflow_dashboard.dashboard_content import (
     CHART_CONTENT,
     EVALUATION_TYPE_TABLE,
     KPI_CONTENT,
+    PROCESS_GUIDE_DEFINITIONS,
+    PresentationContext,
     SECTION_CONTENT,
+    SUBMISSION_ACTIVITY_NOTE,
     WORKFLOW_LEGEND,
+    WORKFLOW_PHASES,
     WORKBOOK,
 )
-from workflow_dashboard.dashboard_html import _kpi_html
+from workflow_dashboard.dashboard_html import _kpi_html, _process_guide_html
 
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
@@ -96,6 +100,8 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     assert SECTION_CONTENT["staff"].eyebrow == ""
     assert SECTION_CONTENT["staff"].title == "Submission Activity"
     assert not (SECTION_CONTENT["staff"].description or "").endswith(".")
+    assert "returned by the API" in SUBMISSION_ACTIVITY_NOTE
+    assert "not a measure of employee productivity" in SUBMISSION_ACTIVITY_NOTE
     assert CHART_CONTENT["submitted_by_workload"].title == "Submission volume by staff"
     assert (
         CHART_CONTENT["submitted_by_date_activity"].title
@@ -149,6 +155,27 @@ def test_process_guide_uses_case_flow_order() -> None:
         "Faculty Evaluator – Second Review",
         "Transcript Evaluator – Final Review",
     ]
+
+
+def test_process_guide_copy_phases_and_dynamic_thresholds() -> None:
+    assert WORKFLOW_LEGEND.eyebrow == ""
+    assert WORKFLOW_LEGEND.title == "Process guide"
+    assert not WORKFLOW_LEGEND.description.endswith(".")
+    phase_indices = [idx for phase in WORKFLOW_PHASES for idx in phase.step_indices]
+    assert phase_indices == list(range(len(WORKFLOW_LEGEND.items)))
+    assert len(PROCESS_GUIDE_DEFINITIONS) == 4
+
+    markup = _process_guide_html(
+        PresentationContext(backlog_age_days=9, old_age_days=21, stale_idle_days=4)
+    )
+    assert 'data-role="transcript"' in markup
+    assert 'data-role="faculty"' in markup
+    assert "Completed (End)" in markup
+    assert "Backlog: open &gt; 9 days" in markup
+    assert "Aged: 21+ days" in markup
+    assert "Idle: 4+ days" in markup
+    assert "<dt>Submission activity</dt>" in markup
+    assert "not a measure of employee productivity" in markup
 
 
 def test_dynamic_kpi_help_uses_named_content_values() -> None:
@@ -219,6 +246,7 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert markup.count('class="observation-status status-review"') == 2
     assert markup.count('class="observation-status status-completed"') == 1
     assert markup.count('class="observation-status status-unknown"') == 1
+    assert 'observation-status-dot' not in markup
     assert markup.count('data-reason-kind="timing">Idle ≥ 3 days</span>') == 6
     assert markup.count('data-reason-kind="data">Missing submitter</span>') == 6
     for label in ["In Progress", "Needs Review", "Completed"]:

@@ -67,7 +67,7 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
     _open(page, _report(tmp_path / "report.html"))
     _open_navigation(page)
     trigger = page.get_by_role('button', name='Process guide', exact=True)
-    guide = page.get_by_role('dialog', name='Transcript Evaluation Workflow Legend')
+    guide = page.get_by_role('dialog', name='Process guide')
     assert page.locator('#overview-panel dialog').count() == 0
     assert not trigger.get_attribute('aria-expanded')
     for tab in ('overview-panel', 'operations-panel', 'aging-panel', 'risk-panel',
@@ -84,9 +84,25 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
         expect(guide).to_be_visible()
         expect(guide.get_by_role('button', name='Close', exact=True)).to_be_focused()
         expect(guide.locator('.legend-item')).to_have_count(6)
+        expect(guide.locator('.legend-item[data-role="transcript"]')).to_have_count(4)
+        expect(guide.locator('.legend-item[data-role="faculty"]')).to_have_count(2)
+        expect(guide.locator('.guide-definitions')).to_be_visible()
+        expect(guide.locator('.report-about')).to_be_visible()
+        assert guide.evaluate('''dialog => {
+          const titleSize = parseFloat(getComputedStyle(dialog.querySelector('#workflow-legend-title')).fontSize);
+          const aboutSize = parseFloat(getComputedStyle(dialog.querySelector('.report-about h3')).fontSize);
+          return titleSize > aboutSize;
+        }''')
         expect(page.locator('#tab-' + tab)).to_have_attribute('aria-selected', 'true')
         if width > 900:
             assert page.locator('.dashboard-sidebar').bounding_box()['y'] == pytest.approx(60, abs=1)
+            assert guide.evaluate('''dialog => {
+              const defs = dialog.querySelectorAll('.guide-definition');
+              const body = dialog.querySelector('.report-about-body').getBoundingClientRect();
+              const grid = dialog.querySelector('.guide-definitions-grid').getBoundingClientRect();
+              return Math.abs(body.left - defs[1].getBoundingClientRect().left) <= 1
+                && Math.abs(body.right - grid.right) <= 1;
+            }''')
         assert guide.evaluate('''dialog => {
           const rect = dialog.getBoundingClientRect();
           return rect.left >= 15 && rect.top >= 15 && rect.right <= innerWidth - 15
@@ -95,12 +111,15 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
         if width == 390:
             assert guide.evaluate('dialog => dialog.scrollHeight > dialog.clientHeight')
             guide.evaluate('dialog => dialog.scrollTop = dialog.scrollHeight')
-            expect(guide.locator('.legend-item').last).to_be_in_viewport()
+            expect(guide.locator('.guide-definition').last).to_be_in_viewport()
+            expect(guide.locator('.report-about')).to_be_in_viewport()
         artifact_dir = os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR')
         if artifact_dir and tab == 'operations-panel':
             page.screenshot(path=str(Path(artifact_dir) / f'guide-modal-{width}.png'))
         if tab == 'exceptions-panel':
             guide.get_by_role('button', name='Close', exact=True).click()
+        elif tab == 'overview-panel':
+            page.mouse.click(4, 4)
         else:
             page.keyboard.press('Escape')
         expect(guide).to_be_hidden()

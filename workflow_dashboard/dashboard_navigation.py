@@ -24,8 +24,19 @@ NAVIGATION_SCRIPT = """
       guideButton.addEventListener('click', () => {
         document.dispatchEvent(new Event('dashboard-panel-change'));
         guide.showModal();
+        guide.scrollTop = 0;
       });
       document.getElementById('close-workflow-guide').addEventListener('click', () => guide.close());
+      guide.addEventListener('click', event => {
+        if (event.target !== guide || (event.clientX === 0 && event.clientY === 0)) return;
+        const rect = guide.getBoundingClientRect();
+        if (
+          event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom
+        ) {
+          guide.close();
+        }
+      });
       document.addEventListener('dashboard-prepare-print', () => guide.close());
       window.addEventListener('beforeprint', () => guide.close());
       const shell = document.querySelector('.dashboard-tabs');

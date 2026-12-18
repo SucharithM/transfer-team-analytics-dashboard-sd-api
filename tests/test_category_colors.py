@@ -80,7 +80,8 @@ def test_staff_category_charts_use_the_standard_roster_palette() -> None:
         theme.generate_shades(theme.value("workload-staff"), len(roster))
     )
     assert theme.value("role-transcript") == theme.value("workload-staff")
-    assert theme.value("status-bar-progress") == theme.value("workload-staff")
+    assert theme.value("status-bar-progress") != theme.value("role-transcript")
+    assert theme.value("status-bar-progress") != theme.value("workload-staff")
 
 
 def test_workflow_step_role_colors_match_across_overview_workload_and_aging_bars() -> None:
@@ -153,6 +154,29 @@ def test_staff_heatmap_keeps_shared_blue_intensity_scale() -> None:
 def test_status_colors_match_compact_source_labels() -> None:
     assert _category_color("InProgress", "status") == theme.value("status-progress")
     assert _category_color("NeedsReview", "status") == "#f9e4a0"
+
+
+def test_in_progress_status_palette_is_distinct_and_wcag_accessible() -> None:
+    def luminance(color: str) -> float:
+        rgb = theme._hex_to_rgb(color)
+        return sum(
+            weight * (channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4)
+            for weight, channel in zip((0.2126, 0.7152, 0.0722), rgb)
+        )
+
+    def contrast(first: str, second: str) -> float:
+        low, high = sorted((luminance(first), luminance(second)))
+        return (high + 0.05) / (low + 0.05)
+
+    progress_bar = theme.value("status-bar-progress")
+    assert progress_bar != theme.value("role-transcript")
+    assert contrast(progress_bar, "#ffffff") >= 3.0
+    assert contrast(progress_bar, theme.value("status-bar-other")) >= 3.0
+
+    for kind in ("progress", "review", "completed", "unknown"):
+        bg = theme.value(f"status-{kind}-background")
+        fg = theme.value(f"status-{kind}-text")
+        assert contrast(fg, bg) >= 4.5, f"status-{kind} text/background contrast too low"
 
 
 def test_status_chart_is_a_largest_first_direct_labeled_bar() -> None:

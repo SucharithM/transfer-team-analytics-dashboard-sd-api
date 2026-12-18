@@ -104,6 +104,28 @@ class LegendContent:
 
 
 @dataclass(frozen=True)
+class ProcessPhaseContent:
+    """One phase column in the workflow process guide."""
+
+    title: str
+    step_range: str
+    step_indices: tuple[int, ...]
+    outcome_label: str
+    outcome_note: str
+
+
+@dataclass(frozen=True)
+class GuideDefinitionContent:
+    """One key definition shown in the process guide."""
+
+    term: str
+    description_template: str
+
+    def formatted(self, context: PresentationContext) -> "GuideDefinitionContent":
+        return GuideDefinitionContent(self.term, context.format(self.description_template))
+
+
+@dataclass(frozen=True)
 class PageContent:
     """Top-level and navigational dashboard copy."""
 
@@ -117,6 +139,7 @@ class PageContent:
     save_pdf_hint: str
     preparing_pdf: str
     pdf_error: str
+    office_team: str = "Office of the Registrar · Transfer Credit Team"
 
 
 @dataclass(frozen=True)
@@ -209,14 +232,10 @@ PAGE = PageContent(
     authorship_prefix="Developed by",
     author_name="Sucharith Madhusoodana",
     intro_paragraphs=(
-        "This custom dashboard leverages Softdocs Etrieve Central Submissions data to monitor the end-to-end "
-        "Transfer Credit Evaluation process. A student may have one or more evaluation cases, including No-Rule, "
-        "International, Military, and Continuing Student evaluation types. The dashboard provides interactive charts, "
-        "visualizations, and key operational metrics for workflow status, submission and evaluation volumes, "
-        "processing times, aging, pending evaluations, completed requests, and workload distribution. "
-        "These analytics enable the Registrar’s Office to monitor operational performance across the different evaluation types, "
-        "identify workflow bottlenecks, balance evaluator workloads, ensure timely processing, and "
-        "support data-driven decisions for resource planning and continuous process improvement.",
+        "This report tracks transfer credit evaluation cases from Softdocs Etrieve Central "
+        "Submissions across the Registrar’s Office workflow. A single student may have multiple "
+        "evaluation cases; use the sidebar sections to review open volume, aging and idle time, "
+        "submitter activity, completion trends, and cases flagged for review.",
     ),
     jump_to_top="Jump to top",
     save_pdf="Print / PDF",
@@ -504,9 +523,9 @@ WORKFLOW_STEP_ORDER = (
 )
 
 WORKFLOW_LEGEND = LegendContent(
-    eyebrow="Process Guide",
-    title="Transcript Evaluation Workflow Legend",
-    description="A guide to the workflow steps represented throughout this dashboard.",
+    eyebrow="",
+    title="Process guide",
+    description="How transfer credit cases move between Transfer Credit staff and faculty evaluators",
     items=(
         LegendItemContent(
             title="Transcript Evaluator",
@@ -547,6 +566,55 @@ WORKFLOW_LEGEND = LegendContent(
                 "Forms returned to the Transfer Credit Team for final review "
                 "before entry into the Dictionary."
             ),
+        ),
+    ),
+)
+
+WORKFLOW_PHASES: tuple[ProcessPhaseContent, ...] = (
+    ProcessPhaseContent(
+        title="Standard review",
+        step_range="Steps 1–3",
+        step_indices=(0, 1, 2),
+        outcome_label="Completed (End)",
+        outcome_note="Ready for Dictionary entry, or hold at step 4 if a syllabus is needed",
+    ),
+    ProcessPhaseContent(
+        title="Syllabus follow-up",
+        step_range="Steps 4–6",
+        step_indices=(3, 4, 5),
+        outcome_label="Completed (End)",
+        outcome_note="Entered into the Dictionary after final review",
+    ),
+)
+
+PROCESS_GUIDE_DEFINITIONS: tuple[GuideDefinitionContent, ...] = (
+    GuideDefinitionContent(
+        term="Completion",
+        description_template=(
+            "Cases count as completed only at the End step; "
+            "completion dates use the last recorded update as an estimate."
+        ),
+    ),
+    GuideDefinitionContent(
+        term="Timing thresholds",
+        description_template=(
+            "Backlog: open > {backlog_age_days:g} days · Aged: {old_age_days:g}+ days · "
+            "Idle: {stale_idle_days:g}+ days without activity. Case age includes idle time."
+        ),
+    ),
+    GuideDefinitionContent(
+        term="Evaluation types",
+        description_template=(
+            "No-Rule, International, Military, and Continuing Student, parsed from Item Label "
+            "(unmatched labels appear as Unclassified)."
+        ),
+    ),
+    GuideDefinitionContent(
+        term="Submission activity",
+        description_template=(
+            "Submission counts reflect records returned by the API and are not a "
+            "measure of employee productivity. Each case is attributed to its original "
+            "submitter, not to everyone who reviewed, processed, or completed it."
         ),
     ),
 )
@@ -644,6 +712,11 @@ WORKBOOK = WorkbookContent(
 )
 
 COMPLETION_DATE_NOTE = "Completion dates are estimated from the last recorded update"
+SUBMISSION_ACTIVITY_NOTE = (
+    "These figures reflect submission records returned by the API and are not a "
+    "measure of employee productivity. Counts attribute each case to its original "
+    "submitter, not to everyone who reviewed, processed, or completed it."
+)
 
 def action_bucket_labels(backlog_days: float) -> dict[str, str]:
     """Use the actual day boundary rather than an unexplained age threshold."""

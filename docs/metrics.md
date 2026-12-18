@@ -26,6 +26,11 @@ uses only cases with valid submission dates and applies square-root intensity
 scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and desktop `team_members`
 remain supported configuration settings.
 
+Submission Activity metrics reflect case submission records returned by the API
+and are not a measure of employee productivity: counts attribute each case to
+its original submitter rather than to everyone who reviewed, processed, or
+completed it.
+
 ## Historical trend definitions
 
 Trend series group snapshots by a metric-definition hash covering source,

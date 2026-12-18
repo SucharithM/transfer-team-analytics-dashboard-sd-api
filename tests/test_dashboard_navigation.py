@@ -395,6 +395,23 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
     assert table.locator('.observation-reason-tag').count() == 6
     assert table.locator('.observation-step').count() == 6
     assert table.locator('.observation-status').count() == 6
+    assert table.locator('.observation-status-dot').count() == 0
+    assert table.locator('.observation-status').evaluate_all("""badges => badges.every(b =>
+      b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <=
+      b.closest('td').getBoundingClientRect().right &&
+      getComputedStyle(b).fontSize === '12px' &&
+      getComputedStyle(b).borderRadius === '6px')""")
+    assert page.evaluate("""() => {
+      const badge = document.querySelector('#problem-rows-table .observation-status.status-progress');
+      const probe = document.createElement('span');
+      probe.className = 'role-dot';
+      probe.dataset.role = 'transcript';
+      document.body.append(probe);
+      const roleBg = getComputedStyle(probe).backgroundColor;
+      const badgeStyle = getComputedStyle(badge);
+      probe.remove();
+      return badgeStyle.backgroundColor !== roleBg && badgeStyle.color !== roleBg;
+    }""")
     assert table.locator('.observation-reason-tag').evaluate_all("""tags => tags.every(t =>
       t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <=
       t.closest('td').getBoundingClientRect().right &&
@@ -427,7 +444,7 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
         })""")
     assert table.locator('.observation-step').evaluate_all('steps => steps.every(s => s.scrollWidth <= s.clientWidth)')
 
-    assert table.locator('.status-review > span:last-child').first.evaluate("""label => {
+    assert table.locator('.observation-status.status-review').first.evaluate("""label => {
       return ['Needs', 'Review'].every(word => {
         const start = label.firstChild.textContent.indexOf(word);
         const r = document.createRange();
