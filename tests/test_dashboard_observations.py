@@ -150,3 +150,188 @@ def test_observation_table_fills_wide_viewports_and_gates_sticky_divider(page, t
           return r.getClientRects().length === 1;
         }""")
 
+
+def test_overview_review_all_action_clears_filters_and_preserves_sort_order(page, tmp_path):
+    cases = [
+        _case(
+            'Alpha-1',
+            age_days=30,
+            idle_days=8,
+            step_name='Transcript Evaluator',
+            status='InProgress',
+            owner='Alex Smith',
+        ),
+        _case(
+            'Alpha-2',
+            age_days=20,
+            idle_days=1,
+            step_name='Faculty Evaluator - Initial Review',
+            status='NeedsReview',
+            owner='Morgan Lee',
+        ),
+        _case(
+            'Beta-1',
+            age_days=25,
+            idle_days=9,
+            step_name='Transcript Evaluator',
+            status='InProgress',
+            owner='Alex Smith',
+        ),
+    ]
+    data = pd.DataFrame(cases)
+    path = render_dashboard(
+        df=data,
+        analytics=_analytics(cases),
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'review-all-reset.html',
+    )
+    _open(page, path)
+    _select_tab(page, 'exceptions-panel')
+
+    # Switch to a non-default sort order (Package ID descending) to verify sort is preserved.
+    page.locator('th[data-field="record_id"] .table-sort-button').click()
+    page.locator('th[data-field="record_id"] .table-sort-button').click()
+    expect(page.locator('th[data-field="record_id"]')).to_have_attribute('aria-sort', 'descending')
+    ids = lambda: page.locator('.observation-table tbody tr:visible td[data-field="record_id"]').all_inner_texts()
+    assert ids() == ['Beta-1', 'Alpha-2', 'Alpha-1']
+
+    rows = page.locator('.observation-table tbody tr:visible')
+    search = page.get_by_label('Search', exact=True)
+    step_select = page.get_by_label('Workflow step', exact=True)
+    status_select = page.get_by_label('Status', exact=True)
+    owner_select = page.get_by_label('Submitter', exact=True)
+    clear_button = page.get_by_role('button', name='Clear filters', exact=True)
+    idle_triage = page.locator('[data-reason-filter="Idle >= 3 days"]')
+    all_triage = page.locator('[data-reason-filter=""]')
+    summary = page.locator('#problem-rows-table .table-summary')
+
+    # Combine search, reason, and all three dropdowns, then force an empty result.
+    search.fill('alpha')
+    idle_triage.click()
+    step_select.select_option('Transcript Evaluator')
+    status_select.select_option('In Progress')
+    owner_select.select_option('Alex Smith')
+    expect(rows).to_have_count(1)
+    expect(summary).to_have_text('Showing 1 of 3 observations')
+
+    search.fill('no-such-case')
+    expect(rows).to_have_count(0)
+    expect(page.locator('#observation-no-matches')).to_be_visible()
+    expect(summary).to_have_text('Showing 0 of 3 observations')
+    expect(clear_button).to_be_enabled()
+
+    # Print preserves active filters on screen.
+    page.emulate_media(media='print')
+    expect(rows).to_have_count(3)
+    page.emulate_media(media='screen')
+    expect(rows).to_have_count(0)
+
+    # Ordinary tab switch preserves active filters.
+    _select_tab(page, 'overview-panel')
+    _select_tab(page, 'exceptions-panel')
+    expect(rows).to_have_count(0)
+    expect(search).to_have_value('no-such-case')
+
+    # KPI "View list" link shares #problem-rows-table but must preserve active filters.
+    _select_tab(page, 'overview-panel')
+    page.locator('.kpi-link').click()
+    expect(page.locator('#exceptions-panel')).to_be_visible()
+    expect(page.locator('#problem-rows-table')).to_be_focused()
+    expect(rows).to_have_count(0)
+    expect(search).to_have_value('no-such-case')
+
+    # Overview "Review all observations" (mouse click) clears all filters and preserves sort order.
+    _select_tab(page, 'overview-panel')
+    review_all = page.locator('.overview-action[href="#problem-rows-table"]')
+    review_all.click()
+    expect(page.locator('#exceptions-panel')).to_be_visible()
+    expect(page.locator('#problem-rows-table')).to_be_focused()
+    expect(rows).to_have_count(3)
+    expect(summary).to_have_text('Showing 3 of 3 observations')
+    expect(page.locator('#observation-no-matches')).to_be_hidden()
+    expect(search).to_have_value('')
+    expect(step_select).to_have_value('')
+    expect(status_select).to_have_value('')
+    expect(owner_select).to_have_value('')
+    expect(all_triage).to_have_attribute('aria-pressed', 'true')
+    expect(idle_triage).to_have_attribute('aria-pressed', 'false')
+    expect(clear_button).to_be_disabled()
+    expect(page.locator('th[data-field="record_id"]')).to_have_attribute('aria-sort', 'descending')
+    assert ids() == ['Beta-1', 'Alpha-2', 'Alpha-1']
+
+    # Re-filter, then activate "Review all observations" via keyboard Enter.
+    search.fill('Beta')
+    idle_triage.click()
+    owner_select.select_option('Alex Smith')
+    expect(rows).to_have_count(1)
+    _select_tab(page, 'overview-panel')
+    review_all.focus()
+    page.keyboard.press('Enter')
+    expect(page.locator('#exceptions-panel')).to_be_visible()
+    expect(page.locator('#problem-rows-table')).to_be_focused()
+    expect(rows).to_have_count(3)
+    expect(summary).to_have_text('Showing 3 of 3 observations')
+    expect(clear_button).to_be_disabled()
+    assert ids() == ['Beta-1', 'Alpha-2', 'Alpha-1']
+
+    # Back/Forward history navigation to #problem-rows-table must preserve filters.
+    search.fill('Alpha-1')
+    expect(rows).to_have_count(1)
+    _select_tab(page, 'trends-panel')
+    page.go_back()
+    expect(page.locator('#exceptions-panel')).to_be_visible()
+    expect(rows).to_have_count(1)
+    expect(search).to_have_value('Alpha-1')
+
+
+def test_submitter_filter_and_sort_group_variants_using_full_population(page, tmp_path):
+    cases = [
+        _case('Done-Alex', age_days=20, idle_days=10, step_name='End', status='Completed', terminal=True, owner='Alex Smith'),
+        _case('Obs-Alex-1', age_days=30, idle_days=8, owner='  alex   smith '),
+        _case('Obs-Alex-2', age_days=25, idle_days=7, owner='alex  smith'),
+        _case('Obs-Distinct', age_days=22, idle_days=6, owner='Alex Smithe'),
+        _case('Obs-Blank', age_days=18, idle_days=5, owner=None),
+    ]
+    data = pd.DataFrame(cases)
+    path = render_dashboard(
+        df=data,
+        analytics=_analytics(cases),
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'submitter-variants.html',
+    )
+    _open(page, path)
+    _select_tab(page, 'exceptions-panel')
+
+    owner_select = page.get_by_label('Submitter', exact=True)
+    option_values = owner_select.locator('option').evaluate_all('opts => opts.map(o => o.value)')
+    assert option_values == ['', 'Alex Smith', 'Alex Smithe', 'Missing Name Data']
+
+    rows = page.locator('.observation-table tbody tr:visible')
+    owner_select.select_option('Alex Smith')
+    expect(rows).to_have_count(2)
+    assert sorted(rows.locator('td[data-field="record_id"]').all_inner_texts()) == ['Obs-Alex-1', 'Obs-Alex-2']
+
+    owner_select.select_option('Alex Smithe')
+    expect(rows).to_have_count(1)
+    assert rows.locator('td[data-field="record_id"]').all_inner_texts() == ['Obs-Distinct']
+
+    owner_select.select_option('Missing Name Data')
+    expect(rows).to_have_count(1)
+    assert rows.locator('td[data-field="record_id"]').all_inner_texts() == ['Obs-Blank']
+
+    # Clearing and sorting by Submitter groups canonical Alex Smith rows ahead of Alex Smithe.
+    page.get_by_role('button', name='Clear filters', exact=True).click()
+    page.locator('th[data-field="owner"] .table-sort-button').click()
+    ordered_ids = page.locator('.observation-table tbody tr td[data-field="record_id"]').all_inner_texts()
+    assert ordered_ids[:3] == ['Obs-Alex-1', 'Obs-Alex-2', 'Obs-Distinct']
+
+    # Staff drilldown matches the exact same canonical Alex Smith group.
+    _select_tab(page, 'staff-panel')
+    page.locator('#staff-volume-inspect').select_option('Alex Smith')
+    expect(page.locator('#staff-volume-drilldown-rows tr')).to_have_count(2)
+    assert sorted(
+        page.locator('#staff-volume-drilldown-rows td:first-child').all_inner_texts()
+    ) == ['Obs-Alex-1', 'Obs-Alex-2']
+

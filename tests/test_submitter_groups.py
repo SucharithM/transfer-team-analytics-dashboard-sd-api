@@ -126,3 +126,249 @@ def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
     for trace in chart.data:
         for row in trace.customdata:
             assert row[6] == labels[row[5]]
+
+
+def test_submitter_identity_aligns_observations_and_drilldown_without_mutating_frames(tmp_path):
+    import json
+    import re
+    from workflow_dashboard.dashboard_html import render_dashboard
+
+    cases = pd.DataFrame(
+        [
+            # Canonical spelling "Alex Smith" occurs ONLY on a completed case.
+            {
+                "record_id": "done-alex",
+                "item_label": "No-Rule Transcript Evaluation | Done | U",
+                "step_name": "End",
+                "status": "Completed",
+                "is_terminal": True,
+                "owner": "Alex Smith",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=30),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=10),
+                "age_days": 20.0,
+                "idle_days": 10.0,
+            },
+            {
+                "record_id": "open-alex-1",
+                "item_label": "No-Rule Transcript Evaluation | Open 1 | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": "  alex   smith ",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=20),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=5),
+                "age_days": 20.0,
+                "idle_days": 5.0,
+            },
+            {
+                "record_id": "open-alex-2",
+                "item_label": "No-Rule Transcript Evaluation | Open 2 | U",
+                "step_name": "Transcript Evaluator",
+                "status": "NeedsReview",
+                "is_terminal": False,
+                "owner": "alex  smith",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=18),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 18.0,
+                "idle_days": 4.0,
+            },
+            {
+                "record_id": "open-other",
+                "item_label": "No-Rule Transcript Evaluation | Distinct | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": "Alex Smithe",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=16),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 16.0,
+                "idle_days": 4.0,
+            },
+            {
+                "record_id": "open-blank",
+                "item_label": "No-Rule Transcript Evaluation | Blank | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": "   ",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=15),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 15.0,
+                "idle_days": 4.0,
+            },
+        ]
+    )
+    original_cases = cases.copy(deep=True)
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    original_exceptions = analytics.exceptions.copy(deep=True)
+
+    markup = render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "aligned-submitters.html",
+    ).read_text(encoding="utf-8")
+
+    # Source and audit frames must remain untouched.
+    pd.testing.assert_frame_equal(cases, original_cases)
+    pd.testing.assert_frame_equal(analytics.exceptions, original_exceptions)
+    assert set(analytics.exceptions["owner"].dropna()) == {
+        "  alex   smith ",
+        "alex  smith",
+        "Alex Smithe",
+        "   ",
+    }
+
+    # Submitter dropdown has one canonical Alex Smith option plus distinct and missing groups.
+    owner_select = re.search(r'<select id="observation-owner">(.*?)</select>', markup, re.DOTALL)
+    assert owner_select is not None
+    options = re.findall(r'<option value="([^"]*)">', owner_select.group(1))
+    assert options == ["", "Alex Smith", "Alex Smithe", "Missing Name Data"]
+
+    # Both open variants carry the canonical data-owner and data-sort-owner attributes.
+    assert markup.count('data-owner="Alex Smith"') == 2
+    assert markup.count('data-sort-owner="Alex Smith"') == 2
+    assert 'data-owner="alex' not in markup
+
+    # Staff drilldown JSON uses the same canonical owner for both open cases.
+    staff_payload = json.loads(
+        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+    )
+    alex_rows = [row["record_id"] for row in staff_payload if row["owner"] == "Alex Smith"]
+    assert sorted(alex_rows) == ["open-alex-1", "open-alex-2"]
+
+
+def test_owner_workload_chart_and_disclosure_pin_missing_names_last():
+    import re
+    from workflow_dashboard.dashboard_data import chart_data
+
+    cases = pd.DataFrame(
+        [
+            {
+                "record_id": f"case-{idx}",
+                "item_label": f"No-Rule Transcript Evaluation | S{idx} | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": owner,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=10 + idx),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=2),
+                "age_days": float(10 + idx),
+                "idle_days": 2.0,
+            }
+            for idx, owner in enumerate(
+                [None, "", "   ", "Alex Smith", "alex  smith", "Morgan Lee"]
+            )
+        ]
+    )
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    chart = _workload_bar_chart(
+        analytics.chart_tables["owner_workload"],
+        "owner",
+        "count",
+        "Open cases by submitter",
+        color_dimension="staff_uniform",
+        category_order=analytics.team_members,
+    )
+    labels = [label.replace("<br>", " ") for label in chart.data[0].y]
+    assert labels == ["Alex Smith", "Morgan Lee", "Missing Name Data"]
+    assert list(chart.data[0].x) == [2, 1, 3]
+    assert list(chart.data[0].text) == ["2 · 33.3%", "1 · 16.7%", "3 · 50.0%"]
+
+    disclosure = chart_data("owner_workload", "Open cases by submitter", analytics)
+    rows = re.findall(r"<tr[^>]*><td>([^<]+)</td><td>([^<]+)</td></tr>", disclosure)
+    assert rows == [("Alex Smith", "2"), ("Morgan Lee", "1"), ("Missing Name Data", "3")]
+
+
+def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics_exports_and_html(
+    tmp_path,
+):
+    import re
+    from openpyxl import load_workbook
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from workflow_dashboard.excel_export import export_workbook
+
+    cases = pd.DataFrame(
+        [
+            {
+                "record_id": "literal-cap",
+                "item_label": "No-Rule Transcript Evaluation | Literal | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": "MISSING NAME DATA",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=12),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 12.0,
+                "idle_days": 4.0,
+            },
+            {
+                "record_id": "blank-owner",
+                "item_label": "No-Rule Transcript Evaluation | Blank | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": None,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=10),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+                "age_days": 10.0,
+                "idle_days": 4.0,
+            },
+        ]
+    )
+    assert _submitter_counts(_submitter_names(cases)).set_index("owner")["count"].to_dict() == {
+        "MISSING NAME DATA": 1,
+        "Missing Name Data": 1,
+    }
+
+    config = DashboardConfig()
+    analytics = build_analytics(cases, config=config, generated_at=GENERATED_AT)
+    assert analytics.chart_tables["submitted_by_workload"].set_index("owner")["count"].to_dict() == {
+        "MISSING NAME DATA": 1,
+        "Missing Name Data": 1,
+    }
+    assert analytics.chart_tables["owner_workload"].set_index("owner")["count"].to_dict() == {
+        "MISSING NAME DATA": 1,
+        "Missing Name Data": 1,
+    }
+
+    # SQLite owner_history preserves both groups separately.
+    definition = build_metric_definition(config, cases, source="fixture")
+    db = tmp_path / "history.sqlite"
+    store_snapshot(db, analytics, definition, source="fixture")
+    _, owners, _ = load_history(db, source="fixture", definition_hash=definition.definition_hash)
+    assert owners.set_index("owner")["in_the_works_count"].to_dict() == {
+        "MISSING NAME DATA": 1,
+        "Missing Name Data": 1,
+    }
+
+    # Excel Submitted By Activity sheet preserves both groups separately.
+    from workflow_dashboard.dashboard_content import WORKBOOK
+
+    workbook_path = export_workbook(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=owners,
+        output_path=tmp_path / "audit.xlsx",
+    )
+    wb = load_workbook(workbook_path, data_only=True)
+    ws = wb[WORKBOOK.sheet_names["submitted_by_activity"]]
+    excel_owners = {row[0]: row[1] for row in list(ws.iter_rows(values_only=True))[1:] if row[0]}
+    assert excel_owners == {"MISSING NAME DATA": 1, "Missing Name Data": 1}
+
+    # HTML keeps both groups separate and counts only the non-blank literal as a named submitter.
+    markup = render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=owners,
+        output_path=tmp_path / "literal-vs-blank.html",
+    ).read_text(encoding="utf-8")
+    owner_select = re.search(r'<select id="observation-owner">(.*?)</select>', markup, re.DOTALL)
+    assert owner_select is not None
+    options = re.findall(r'<option value="([^"]*)">', owner_select.group(1))
+    assert options == ["", "MISSING NAME DATA", "Missing Name Data"]
+    assert "1 named submitter · 2 cases" in markup
+    assert "2 submissions · 1 active named submitter" in markup

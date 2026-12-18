@@ -32,7 +32,8 @@ from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
     _evaluation_type,
-    _submitter_names,
+    canonical_submitter,
+    submitter_display_map,
 )
 from .number_format import format_one_decimal
 from . import theme
@@ -467,15 +468,29 @@ def _workload_bar_chart(
 
     ordered = table.copy()
     ordered["_sort_label"] = ordered[label_col].astype(str).str.casefold()
-    ordered = (
-        ordered.sort_values(
-            [value_col, "_sort_label"],
-            ascending=[False, True],
-            kind="stable",
+    if color_dimension in ("staff", "staff_uniform"):
+        ordered["_is_missing"] = ordered[label_col].astype(str).eq(
+            content.MISSING_SUBMITTER
         )
-        .drop(columns="_sort_label")
-        .reset_index(drop=True)
-    )
+        ordered = (
+            ordered.sort_values(
+                ["_is_missing", value_col, "_sort_label"],
+                ascending=[True, False, True],
+                kind="stable",
+            )
+            .drop(columns=["_is_missing", "_sort_label"])
+            .reset_index(drop=True)
+        )
+    else:
+        ordered = (
+            ordered.sort_values(
+                [value_col, "_sort_label"],
+                ascending=[False, True],
+                kind="stable",
+            )
+            .drop(columns="_sort_label")
+            .reset_index(drop=True)
+        )
     raw_labels = [str(value) for value in ordered[label_col]]
     values = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
     total = float(values.sum())
@@ -1311,9 +1326,7 @@ def _ordered_submitters(table: pd.DataFrame) -> list[str]:
     ordered = table[["owner", "count"]].copy()
     ordered["owner"] = ordered["owner"].astype(str)
     ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0)
-    ordered["_is_missing"] = ordered["owner"].str.casefold().eq(
-        content.MISSING_SUBMITTER.casefold()
-    )
+    ordered["_is_missing"] = ordered["owner"].eq(content.MISSING_SUBMITTER)
     ordered["_sort_label"] = ordered["owner"].str.casefold()
     ordered = ordered.sort_values(
         ["_is_missing", "count", "_sort_label"],
@@ -1321,6 +1334,26 @@ def _ordered_submitters(table: pd.DataFrame) -> list[str]:
         kind="stable",
     )
     return ordered["owner"].tolist()
+
+
+def _canonical_submitter_map(
+    analytics: AnalyticsBundle,
+    df: pd.DataFrame,
+) -> dict[str, str]:
+    """Build the full-population canonical submitter display map."""
+    mapping = (
+        submitter_display_map(df)
+        if not df.empty
+        else {"": content.MISSING_SUBMITTER}
+    )
+    workload = analytics.chart_tables.get("submitted_by_workload")
+    if workload is not None and not workload.empty and "owner" in workload.columns:
+        for owner in workload["owner"].astype(str):
+            if owner == content.MISSING_SUBMITTER:
+                continue
+            mapping.setdefault(owner.casefold(), owner)
+    mapping[""] = content.MISSING_SUBMITTER
+    return mapping
 
 
 def _submitted_by_workload_chart(
@@ -1463,7 +1496,7 @@ def _submitted_by_workload_chart(
     missing_indices = [
         idx
         for idx, owner in enumerate(order)
-        if owner.casefold() == content.MISSING_SUBMITTER.casefold()
+        if owner == content.MISSING_SUBMITTER
     ]
     if missing_indices and missing_indices[0] > 0:
         divider_y = missing_indices[0] - 0.5
@@ -1676,7 +1709,7 @@ def _build_staff_heatmap_figure(
     missing_indices = [
         idx
         for idx, owner in enumerate(staff_order)
-        if owner.casefold() == content.MISSING_SUBMITTER.casefold()
+        if owner == content.MISSING_SUBMITTER
     ]
     if missing_indices and missing_indices[0] > 0:
         divider_y = missing_indices[0] - 0.5
@@ -1699,14 +1732,32 @@ def _staff_activity_summary(
     col_hover_labels: list[str],
     *,
     period_key: str,
+    staff_order: list[str] | None = None,
 ) -> str:
     total = sum(sum(row) for row in count_rows)
     if total <= 0:
         if period_key == "recent_30d":
             return "0 submissions in the last 30 days"
         return "No dated submissions in this period"
-    active_staff = sum(1 for row in count_rows if sum(row) > 0)
-    staff_label = "active submitter" if active_staff == 1 else "active submitters"
+    if staff_order is not None and len(staff_order) == len(count_rows):
+        active_staff = sum(
+            1
+            for owner, row in zip(staff_order, count_rows)
+            if owner != content.MISSING_SUBMITTER and sum(row) > 0
+        )
+        has_missing_activity = any(
+            owner == content.MISSING_SUBMITTER and sum(row) > 0
+            for owner, row in zip(staff_order, count_rows)
+        )
+    else:
+        active_staff = sum(1 for row in count_rows if sum(row) > 0)
+        has_missing_activity = False
+    if has_missing_activity:
+        staff_label = (
+            "active named submitter" if active_staff == 1 else "active named submitters"
+        )
+    else:
+        staff_label = "active submitter" if active_staff == 1 else "active submitters"
     sub_label = "submission" if total == 1 else "submissions"
     col_totals = [
         sum(row[col_idx] for row in count_rows) for col_idx in range(len(col_hover_labels))
@@ -1793,7 +1844,9 @@ def _submitted_by_date_activity_views(
             x_title="Submission month",
             tick_indices=tick_indices,
         )
-        summary = _staff_activity_summary(count_rows, col_hover, period_key=key)
+        summary = _staff_activity_summary(
+            count_rows, col_hover, period_key=key, staff_order=rows
+        )
         return fig, summary
 
     def _recent_30d_view() -> tuple[go.Figure, str]:
@@ -1820,7 +1873,9 @@ def _submitted_by_date_activity_views(
             x_title=content.CHART_LABELS.submitted_date,
             tick_indices=tick_indices,
         )
-        summary = _staff_activity_summary(count_rows, col_hover, period_key="recent_30d")
+        summary = _staff_activity_summary(
+            count_rows, col_hover, period_key="recent_30d", staff_order=rows
+        )
         return fig, summary
 
     views: dict[str, go.Figure] = {}
@@ -2761,8 +2816,13 @@ def _plot_components(
     canonical_owners = {owner.casefold(): owner for owner in staff_order}
     backlog_counts: dict[str, int] = {}
     if not analytics.backlog.empty:
-        for raw_owner in _submitter_names(analytics.backlog):
-            canonical = canonical_owners.get(str(raw_owner).casefold(), str(raw_owner))
+        raw_backlog_owners = (
+            analytics.backlog["owner"].tolist()
+            if "owner" in analytics.backlog.columns
+            else [None] * len(analytics.backlog)
+        )
+        for raw_owner in raw_backlog_owners:
+            canonical = canonical_submitter(raw_owner, canonical_owners)
             backlog_counts[canonical] = backlog_counts.get(canonical, 0) + 1
     staff_activity_views, staff_activity_summaries, staff_activity_default = (
         _submitted_by_date_activity_views(
@@ -3092,7 +3152,7 @@ def _overview_actions_html(analytics: AnalyticsBundle) -> str:
             </span>
             <span class="action-key" aria-hidden="true">Enter ↵</span>
           </{risk_close}>
-          <a class="overview-action" href="#problem-rows-table">
+          <a class="overview-action" href="#problem-rows-table" data-reset-observations="true">
             <strong class="action-count">{len(analytics.exceptions):,}</strong>
             <span class="action-description">Cases with timing or data-quality observations
               <span class="action-link">Review all observations →</span>
@@ -4108,11 +4168,17 @@ def _evaluation_type_card(analytics: AnalyticsBundle) -> str:
 def _staff_volume_count_pill(table: pd.DataFrame) -> str:
     if table.empty or not {"owner", "count"}.issubset(table.columns):
         return _count_pill_text(0, "case", "cases")
-    staff_count = int(len(table))
+    owners = table["owner"].astype(str)
+    is_missing = owners.eq(content.MISSING_SUBMITTER)
+    has_missing = bool(is_missing.any())
+    named_count = int((~is_missing).sum())
     total_cases = int(pd.to_numeric(table["count"], errors="coerce").fillna(0).sum())
-    staff_label = "submitter" if staff_count == 1 else "submitters"
+    if has_missing:
+        staff_label = "named submitter" if named_count == 1 else "named submitters"
+    else:
+        staff_label = "submitter" if named_count == 1 else "submitters"
     case_label = "case" if total_cases == 1 else "cases"
-    return f"{staff_count:,} {staff_label} · {total_cases:,} {case_label}"
+    return f"{named_count:,} {staff_label} · {total_cases:,} {case_label}"
 
 
 def _staff_volume_card(
@@ -4130,7 +4196,7 @@ def _staff_volume_card(
     backlog_days = f"{analytics.presentation.backlog_age_days:g}"
 
     staff_order = _ordered_submitters(workload)
-    canonical_owners = {owner.casefold(): owner for owner in staff_order}
+    canonical_owners = _canonical_submitter_map(analytics, df)
     total_cases = (
         int(pd.to_numeric(workload["count"], errors="coerce").fillna(0).sum())
         if not workload.empty and "count" in workload.columns
@@ -4184,10 +4250,15 @@ def _staff_volume_card(
     backlog_index = set(analytics.backlog.index) if not analytics.backlog.empty else set()
     drilldown_rows: list[dict[str, object]] = []
     if not open_cases.empty:
-        if not df.empty and open_cases.index.isin(df.index).all():
-            normalized_owners = _submitter_names(df).loc[open_cases.index]
-        else:
-            normalized_owners = _submitter_names(open_cases)
+        raw_open_owners = (
+            open_cases["owner"].tolist()
+            if "owner" in open_cases.columns
+            else [None] * len(open_cases)
+        )
+        normalized_owners = [
+            canonical_submitter(raw_owner, canonical_owners)
+            for raw_owner in raw_open_owners
+        ]
         last_activity_labels = (
             dashboard_time_series(open_cases["last_activity_at"])
             .dt.strftime("%Y-%m-%d %I:%M %p %Z")
@@ -4228,12 +4299,10 @@ def _staff_volume_card(
             step_names,
             age_vals,
             idle_vals,
-            normalized_owners.tolist(),
+            normalized_owners,
             last_activity_labels,
         ):
-            canonical_owner = canonical_owners.get(
-                str(owner_name).casefold(), str(owner_name)
-            )
+            canonical_owner = owner_name
             record_text = (
                 content.COMMON.missing_value
                 if record_id is None or pd.isna(record_id) or not str(record_id).strip()
@@ -4494,12 +4563,20 @@ def _table_html(
     exceptions: pd.DataFrame,
     *,
     context: content.PresentationContext | None = None,
+    owner_display_names: dict[str, str] | None = None,
 ) -> str:
     presentation = (
         context
         or exceptions.attrs.get("presentation")
         or content.PresentationContext()
     )
+    owner_names = (
+        owner_display_names
+        if owner_display_names is not None
+        else exceptions.attrs.get("submitter_display_names")
+    )
+    if owner_names is None:
+        owner_names = submitter_display_map(exceptions)
     columns = (
         "record_id",
         "item_label",
@@ -4619,7 +4696,9 @@ def _table_html(
                 else:
                     cell_html = html.escape(str(value))
             elif column == "owner":
-                display_owner = observation_value(column, value)
+                display_owner = observation_value(
+                    column, value, owner_display_names=owner_names
+                )
                 if display_owner == content.MISSING_SUBMITTER:
                     classes.append("is-missing")
                 cell_html = html.escape(display_owner)
@@ -4640,7 +4719,11 @@ def _table_html(
         reasons = html.escape(json.dumps(reason_list), quote=True)
         step_val = observation_value("step_name", step_col[row_idx] if step_col is not None else None)
         status_val = observation_value("status", status_col[row_idx] if status_col is not None else None)
-        owner_val = observation_value("owner", owner_col[row_idx] if owner_col is not None else None)
+        owner_val = observation_value(
+            "owner",
+            owner_col[row_idx] if owner_col is not None else None,
+            owner_display_names=owner_names,
+        )
         step_esc = html.escape(step_val, quote=True)
         status_esc = html.escape(status_val, quote=True)
         owner_esc = html.escape(owner_val, quote=True)
@@ -4853,10 +4936,12 @@ def render_dashboard(
         lead_html=staff_date_exclusion_html,
         context=analytics.presentation,
     )
+    submitter_display_names = _canonical_submitter_map(analytics, df)
     exceptions_table_df = analytics.exceptions.copy(deep=False)
     exceptions_table_df.attrs = {
         **analytics.exceptions.attrs,
         "presentation": analytics.presentation,
+        "submitter_display_names": submitter_display_names,
     }
     html_text = f"""<!doctype html>
 <html lang="en">
@@ -5026,7 +5111,7 @@ def render_dashboard(
             <span class="card-count-pill">{html.escape(_count_pill_text(shown_exceptions, "case", "cases"))}</span>
           </div>
         </div>
-        {observation_controls(analytics.exceptions)}
+        {observation_controls(analytics.exceptions, owner_display_names=submitter_display_names)}
         <div class="table-scroll" tabindex="0" role="region" aria-label="Case observations; scroll to view all columns">{_table_html(exceptions_table_df)}</div>
         <div class="table-card-footer">
           <span class="table-summary" role="status" aria-live="polite">{html.escape(table_summary)}</span>

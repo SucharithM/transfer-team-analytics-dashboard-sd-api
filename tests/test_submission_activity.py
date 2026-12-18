@@ -353,3 +353,148 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
     _assert_heatmap_cell_labels_clean(6)
     expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_staff_counts_and_activity_summaries_exclude_missing_names() -> None:
+    from workflow_dashboard.dashboard_html import _staff_volume_count_pill
+
+    # Count pill: no missing (singular & plural), with missing (zero, singular, plural), empty
+    assert _staff_volume_count_pill(pd.DataFrame(columns=["owner", "count"])) == "0 cases"
+    assert (
+        _staff_volume_count_pill(pd.DataFrame({"owner": ["Alex Smith"], "count": [2]}))
+        == "1 submitter · 2 cases"
+    )
+    assert (
+        _staff_volume_count_pill(
+            pd.DataFrame({"owner": ["Alex Smith", "Morgan Lee"], "count": [2, 3]})
+        )
+        == "2 submitters · 5 cases"
+    )
+    assert (
+        _staff_volume_count_pill(pd.DataFrame({"owner": [MISSING_SUBMITTER], "count": [3]}))
+        == "0 named submitters · 3 cases"
+    )
+    assert (
+        _staff_volume_count_pill(
+            pd.DataFrame({"owner": ["Alex Smith", MISSING_SUBMITTER], "count": [2, 3]})
+        )
+        == "1 named submitter · 5 cases"
+    )
+    assert (
+        _staff_volume_count_pill(
+            pd.DataFrame(
+                {"owner": ["Alex Smith", "Morgan Lee", MISSING_SUBMITTER], "count": [2, 1, 3]}
+            )
+        )
+        == "2 named submitters · 6 cases"
+    )
+
+    # Multi-year activity summaries exclude Missing Name Data from active submitter counts
+    df = _multi_year_cases()
+    analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+    order = _ordered_submitters(analytics.chart_tables["submitted_by_workload"])
+    _, summaries, _ = _submitted_by_date_activity_views(
+        analytics.chart_tables["submitted_by_date_activity"],
+        staff_order=order,
+        generated_at=AS_OF,
+    )
+    assert "6 submissions · 2 active named submitters" in summaries["2026"]
+    assert "2 submissions · 2 active submitters" in summaries["2025"]
+    assert "8 submissions · 2 active named submitters" in summaries["all"]
+    assert "6 submissions · 2 active named submitters" in summaries["recent_30d"]
+
+    # Period with no recent activity (all submissions older than 30 days)
+    older = df.loc[df["submitted_at"].notna()].copy()
+    older["submitted_at"] = AS_OF - pd.Timedelta(days=60)
+    older_analytics = build_analytics(older, config=DashboardConfig(), generated_at=AS_OF)
+    _, older_summaries, _ = _submitted_by_date_activity_views(
+        older_analytics.chart_tables["submitted_by_date_activity"],
+        staff_order=_ordered_submitters(older_analytics.chart_tables["submitted_by_workload"]),
+        generated_at=AS_OF,
+    )
+    assert older_summaries["recent_30d"] == "0 submissions in the last 30 days"
+
+
+def test_five_case_acceptance_reproducer_and_all_missing_end_to_end(page, tmp_path) -> None:
+    def _make_cases(owners: list[object]) -> pd.DataFrame:
+        rows = [
+            {
+                "record_id": f"repro-{idx}",
+                "item_label": f"No-Rule Transcript Evaluation | Student {idx} | College X",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": owner,
+                "submitted_at": AS_OF - pd.Timedelta(days=15 - idx),
+                "last_activity_at": AS_OF - pd.Timedelta(days=4),
+                "age_days": float(15 - idx),
+                "idle_days": 4.0,
+            }
+            for idx, owner in enumerate(owners, start=1)
+        ]
+        return pd.DataFrame(rows)
+
+    # Part 1: Five open observations — two spellings of Alex Smith, three blank names.
+    five_cases = _make_cases(["Alex Smith", "  alex   smith ", None, "", "   "])
+    _, path = _render_report(tmp_path / "five", df=five_cases)
+    _open(page, path)
+
+    # Open workload chart pins Missing Name Data (3) below Alex Smith (2).
+    _select_tab(page, "operations-panel")
+    owner_y = page.locator("#plot-owner-workload").evaluate("p => p.data[0].y")
+    assert owner_y == ["Alex Smith", MISSING_SUBMITTER]
+    owner_x = page.locator("#plot-owner-workload").evaluate("p => Array.from(p._fullData[0].x)")
+    assert owner_x == [2, 3]
+
+    # Submission Activity: 1 named submitter, 5 submissions, 1 active named submitter, Missing last.
+    _select_tab(page, "staff-panel")
+    expect(page.locator("#staff-volume-card .card-count-pill")).to_have_text(
+        "1 named submitter · 5 cases"
+    )
+    expect(
+        page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    ).to_contain_text("5 submissions · 1 active named submitter")
+    vol_y = page.locator("#plot-submitted-by-workload").evaluate("p => p.data[0].y")
+    assert vol_y == ["Alex Smith", MISSING_SUBMITTER]
+    # Missing Name Data remains selectable in staff drilldown.
+    page.locator("#staff-volume-inspect").select_option(MISSING_SUBMITTER)
+    expect(page.locator("#staff-volume-drilldown-rows tr")).to_have_count(3)
+
+    # Observations: one Alex Smith option matching 2 cases; Review all observations restores 5 of 5.
+    _select_tab(page, "exceptions-panel")
+    owner_select = page.get_by_label("Submitter", exact=True)
+    assert owner_select.locator("option").evaluate_all("opts => opts.map(o => o.value)") == [
+        "",
+        "Alex Smith",
+        MISSING_SUBMITTER,
+    ]
+    owner_select.select_option("Alex Smith")
+    expect(page.locator(".observation-table tbody tr:visible")).to_have_count(2)
+    expect(page.locator("#problem-rows-table .table-summary")).to_have_text(
+        "Showing 2 of 5 observations"
+    )
+
+    _select_tab(page, "overview-panel")
+    page.locator('.overview-action[href="#problem-rows-table"]').click()
+    expect(page.locator("#exceptions-panel")).to_be_visible()
+    expect(page.locator("#problem-rows-table")).to_be_focused()
+    expect(page.locator(".observation-table tbody tr:visible")).to_have_count(5)
+    expect(page.locator("#problem-rows-table .table-summary")).to_have_text(
+        "Showing 5 of 5 observations"
+    )
+
+    # Part 2: Only blank names — expect 0 named submitters with all 3 cases still available.
+    all_blank = _make_cases([None, "", "   "])
+    _, blank_path = _render_report(tmp_path / "blank", df=all_blank)
+    _open(page, blank_path)
+    _select_tab(page, "staff-panel")
+    expect(page.locator("#staff-volume-card .card-count-pill")).to_have_text(
+        "0 named submitters · 3 cases"
+    )
+    expect(
+        page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    ).to_contain_text("3 submissions · 0 active named submitters")
+    page.locator("#staff-volume-inspect").select_option(MISSING_SUBMITTER)
+    expect(page.locator("#staff-volume-drilldown-rows tr")).to_have_count(3)
+    _select_tab(page, "exceptions-panel")
+    expect(page.locator(".observation-table tbody tr:visible")).to_have_count(3)

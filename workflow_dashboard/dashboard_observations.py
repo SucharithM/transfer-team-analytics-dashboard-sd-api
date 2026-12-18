@@ -3,6 +3,7 @@ from collections import Counter
 import html
 import pandas as pd
 
+from .analytics import canonical_submitter, submitter_display_map
 from .dashboard_content import MISSING_SUBMITTER, status_display_label
 
 
@@ -13,9 +14,11 @@ FILTERS = (
 )
 
 
-def observation_value(column, value):
+def observation_value(column, value, *, owner_display_names=None):
+    if column == 'owner':
+        return canonical_submitter(value, owner_display_names)
     if value is None or pd.isna(value) or not str(value).strip():
-        return {'step_name': 'No step', 'status': 'No status', 'owner': MISSING_SUBMITTER}.get(column, '')
+        return {'step_name': 'No step', 'status': 'No status'}.get(column, '')
     text = str(value).strip()
     if column == 'status':
         return status_display_label(text)
@@ -85,14 +88,28 @@ def observation_triage(exceptions: pd.DataFrame) -> str:
     )
 
 
-def observation_controls(exceptions: pd.DataFrame) -> str:
+def observation_controls(
+    exceptions: pd.DataFrame,
+    *,
+    owner_display_names: dict[str, str] | None = None,
+) -> str:
     if exceptions.empty:
         return ''
+    owner_names = (
+        owner_display_names
+        if owner_display_names is not None
+        else submitter_display_map(exceptions)
+    )
 
     def select(column, label, values, all_label):
+        sort_key = (
+            (lambda value: (value == MISSING_SUBMITTER, value.casefold()))
+            if column == 'owner'
+            else str.casefold
+        )
         options = ''.join(
             f'<option value="{html.escape(value, quote=True)}">{html.escape(value)}</option>'
-            for value in sorted(set(values), key=str.casefold)
+            for value in sorted(set(values), key=sort_key)
         )
         return (
             f'<div class="observation-filter">'
@@ -104,7 +121,12 @@ def observation_controls(exceptions: pd.DataFrame) -> str:
     filters = ''
     for column, label, plural in FILTERS:
         values = exceptions[column] if column in exceptions else [None]
-        filters += select(column, label, [observation_value(column, value) for value in values], f'All {plural}')
+        filters += select(
+            column,
+            label,
+            [observation_value(column, value, owner_display_names=owner_names) for value in values],
+            f'All {plural}',
+        )
 
     search_field = (
         '<div class="observation-filter observation-search-field">'
@@ -183,18 +205,26 @@ OBSERVATION_SCRIPT = """
     });
   });
 
+  const clearFilters = (focusSearch = false) => {
+    if (search) search.value = '';
+    activeReason = '';
+    filters.forEach(([, control]) => { if (control) control.value = ''; });
+    syncTriageButtons();
+    update();
+    if (focusSearch && search) search.focus({preventScroll: true});
+  };
+
   if (search) search.addEventListener('input', update);
   controls.querySelectorAll('select').forEach(control => control.addEventListener('change', update));
   if (clearButton) {
-    clearButton.addEventListener('click', () => {
-      if (search) search.value = '';
-      activeReason = '';
-      filters.forEach(([, control]) => { if (control) control.value = ''; });
-      syncTriageButtons();
-      update();
-      if (search) search.focus({preventScroll: true});
-    });
+    clearButton.addEventListener('click', () => clearFilters(true));
   }
+  document.querySelectorAll('[data-reset-observations="true"]').forEach(trigger => {
+    trigger.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      clearFilters(false);
+    });
+  });
 
   const compareTieBreak = (left, right) => {
     const leftAge = left.getAttribute('data-sort-age-days') || '';

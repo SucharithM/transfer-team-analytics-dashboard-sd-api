@@ -823,7 +823,8 @@ def _median_by(
     ).reset_index(drop=True)
 
 
-def _submitter_names(df: pd.DataFrame) -> pd.Series:
+def submitter_display_map(df: pd.DataFrame) -> dict[str, str]:
+    """Map normalized submitter keys to canonical display names for a population."""
     owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
     names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
     names = names.fillna("")
@@ -831,6 +832,30 @@ def _submitter_names(df: pd.DataFrame) -> pd.Series:
     for name in sorted(names.unique()):
         # Pick the same spelling for case variants regardless of API record order.
         display_names.setdefault(name.casefold(), name)
+    return display_names
+
+
+def canonical_submitter(
+    value: object,
+    display_names: dict[str, str] | None = None,
+) -> str:
+    """Resolve a raw submitter value to its canonical display name."""
+    if value is None or pd.isna(value):
+        return MISSING_SUBMITTER
+    cleaned = re.sub(r"\s+", " ", str(value)).strip()
+    if not cleaned:
+        return MISSING_SUBMITTER
+    key = cleaned.casefold()
+    if display_names is not None and key in display_names:
+        return display_names[key]
+    return cleaned
+
+
+def _submitter_names(df: pd.DataFrame) -> pd.Series:
+    owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
+    names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
+    names = names.fillna("")
+    display_names = submitter_display_map(df)
     return names.str.casefold().map(display_names)
 
 

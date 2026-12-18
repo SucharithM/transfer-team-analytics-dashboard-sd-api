@@ -52,6 +52,16 @@ def chart_data(key, title, analytics, history=None, fig=None):
     if key in categorical:
         source, column, heading = categorical[key]
         table = analytics.chart_tables[source]
+        if key == 'owner_workload' and not table.empty:
+            ordered = table.copy()
+            ordered['count'] = pd.to_numeric(ordered['count'], errors='coerce').fillna(0).astype(int)
+            ordered['_is_missing'] = ordered[column].astype(str).eq(MISSING_SUBMITTER)
+            ordered['_sort_label'] = ordered[column].astype(str).str.casefold()
+            table = ordered.sort_values(
+                ['_is_missing', 'count', '_sort_label'],
+                ascending=[True, False, True],
+                kind='stable',
+            )
         rows = [([str(row[column]), f"{int(row['count']):,}"], '', str(row[column]))
                 for _, row in table.iterrows()]
         headers = [heading, 'Cases']
@@ -67,7 +77,7 @@ def chart_data(key, title, analytics, history=None, fig=None):
         ordered = table.copy()
         if not ordered.empty:
             ordered['count'] = pd.to_numeric(ordered['count'], errors='coerce').fillna(0).astype(int)
-            ordered['_is_missing'] = ordered['owner'].astype(str).str.casefold().eq(MISSING_SUBMITTER.casefold())
+            ordered['_is_missing'] = ordered['owner'].astype(str).eq(MISSING_SUBMITTER)
             ordered['_sort_label'] = ordered['owner'].astype(str).str.casefold()
             ordered = ordered.sort_values(
                 ['_is_missing', 'count', '_sort_label'],
@@ -149,7 +159,13 @@ def chart_data(key, title, analytics, history=None, fig=None):
                     monthly = (
                         frame.groupby(['_month', 'owner'], as_index=False)['count']
                         .sum()
-                        .sort_values(['_month', 'count', 'owner'], ascending=[True, False, True], kind='stable')
+                    )
+                    monthly['_is_missing'] = monthly['owner'].astype(str).eq(MISSING_SUBMITTER)
+                    monthly['_sort_label'] = monthly['owner'].astype(str).str.casefold()
+                    monthly = monthly.sort_values(
+                        ['_month', '_is_missing', 'count', '_sort_label'],
+                        ascending=[True, True, False, True],
+                        kind='stable',
                     )
                     for _, row in monthly.iterrows():
                         month_ts = row['_month'].to_timestamp()
@@ -161,8 +177,13 @@ def chart_data(key, title, analytics, history=None, fig=None):
                         ))
                     end_date = dashboard_timestamp(analytics.generated_at).tz_localize(None).normalize()
                     start_date = end_date - pd.Timedelta(days=29)
-                    recent = frame.loc[frame['_date'].ge(start_date) & frame['_date'].le(end_date)].sort_values(
-                        ['_date', 'count', 'owner'], ascending=[True, False, True], kind='stable'
+                    recent = frame.loc[frame['_date'].ge(start_date) & frame['_date'].le(end_date)].copy()
+                    recent['_is_missing'] = recent['owner'].astype(str).eq(MISSING_SUBMITTER)
+                    recent['_sort_label'] = recent['owner'].astype(str).str.casefold()
+                    recent = recent.sort_values(
+                        ['_date', '_is_missing', 'count', '_sort_label'],
+                        ascending=[True, True, False, True],
+                        kind='stable',
                     )
                     for _, row in recent.iterrows():
                         rows.append((

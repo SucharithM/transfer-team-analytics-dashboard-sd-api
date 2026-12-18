@@ -576,3 +576,132 @@ def test_evaluation_type_table_sorting_and_drilldown(page, tmp_path):
     page.locator("#evaluation-type-drilldown-clear").click()
     expect(drilldown).to_be_hidden()
     expect(intl_trigger).to_be_focused()
+
+
+def test_standalone_html_works_offline_from_isolated_directory_without_requests_or_csp_errors(
+    browser, tmp_path
+):
+    import shutil
+
+    source = _report(tmp_path / "build" / "report.html")
+    isolated_dir = tmp_path / "isolated-empty-dir"
+    isolated_dir.mkdir()
+    standalone = isolated_dir / "standalone-report.html"
+    shutil.copy2(source, standalone)
+    assert [p.name for p in isolated_dir.iterdir()] == ["standalone-report.html"]
+
+    with browser.new_context(viewport={"width": 1440, "height": 900}, offline=True) as context:
+        value = context.new_page()
+        page_errors = []
+        network_requests = []
+        value.on("pageerror", lambda err: page_errors.append(str(err)))
+        value.on(
+            "request",
+            lambda req: network_requests.append(req.url)
+            if not req.url.startswith(("file:", "data:", "blob:"))
+            else None,
+        )
+        value.add_init_script("""window.cspViolations = [];
+          document.addEventListener('securitypolicyviolation', e => {
+            window.cspViolations.push(e.effectiveDirective + ':' + e.blockedURI);
+          });""")
+        _open(value, standalone)
+        for tab in (
+            "operations-panel",
+            "aging-panel",
+            "risk-panel",
+            "evaluation-types-panel",
+            "trends-panel",
+            "trends-history-panel",
+            "staff-panel",
+            "exceptions-panel",
+            "overview-panel",
+        ):
+            _select_tab(value, tab)
+            _settled(value)
+        value.locator("#show-workflow-guide").click()
+        expect(value.locator("#workflow-guide")).to_be_visible()
+        value.locator("#close-workflow-guide").click()
+        assert network_requests == []
+        assert page_errors == []
+        assert value.evaluate("window.cspViolations") == []
+
+
+def test_special_characters_render_as_text_across_tables_drilldowns_and_disclosures(
+    page, tmp_path
+):
+    import pandas as pd
+    from workflow_dashboard.analytics import build_analytics
+    from workflow_dashboard.config import DashboardConfig
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from .test_analytics_cohorts import GENERATED_AT
+
+    tricky_label = 'Évaluation & <Script> </script><img src=x onerror="window.xss=1"> | "Student" \'One\' | U'
+    tricky_step = 'Queue & <Step> "A" \'B\''
+    tricky_owner = 'O\'Connor & <Alex> "A"'
+    cases = pd.DataFrame(
+        [
+            {
+                "record_id": 'pkg-<1>&"a"',
+                "item_label": tricky_label,
+                "step_name": tricky_step,
+                "status": "InProgress",
+                "owner": tricky_owner,
+                "is_terminal": False,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=18),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=5),
+                "age_days": 18.0,
+                "idle_days": 5.0,
+            }
+        ]
+    )
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    path = render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "special.html",
+    )
+    page.add_init_script("""window.cspViolations = [];
+      document.addEventListener('securitypolicyviolation', e => {
+        window.cspViolations.push(e.effectiveDirective);
+      });""")
+    _open(page, path)
+    assert page.evaluate("window.xss === undefined")
+    assert page.evaluate("window.cspViolations") == []
+
+    _select_tab(page, "exceptions-panel")
+    expect(page.locator('#problem-rows-table td[data-field="record_id"]').first).to_have_text('pkg-<1>&"a"')
+    expect(page.locator('#problem-rows-table td[data-field="owner"]').first).to_have_text(tricky_owner)
+    page.get_by_label("Submitter", exact=True).select_option(tricky_owner)
+    expect(page.locator(".observation-table tbody tr:visible")).to_have_count(1)
+
+    _select_tab(page, "staff-panel")
+    page.locator("#staff-volume-inspect").select_option(tricky_owner)
+    expect(page.locator("#staff-volume-drilldown")).to_be_visible()
+    expect(page.locator("#staff-volume-drilldown-rows td").first).to_have_text('pkg-<1>&"a"')
+    expect(page.locator("#staff-volume-drilldown-rows td").nth(1)).to_have_text(tricky_label)
+
+    _select_tab(page, "risk-panel")
+    page.locator("[data-action-bucket]:not([disabled])").first.click()
+    expect(page.locator("#age-idle-action-rows td").first).to_have_text('pkg-<1>&"a"')
+    expect(page.locator("#age-idle-action-rows td").nth(1)).to_have_text(tricky_label)
+    assert page.evaluate("window.xss === undefined")
+    assert page.evaluate("window.cspViolations") == []
+
+
+def test_overview_review_all_action_has_explicit_marker_and_empty_report_stays_usable(
+    page, tmp_path
+):
+    _open(page, _report(tmp_path / "empty-review-all.html", "empty"))
+    review_all = page.locator('.overview-action[href="#problem-rows-table"]')
+    kpi_link = page.locator('.kpi-link[href="#problem-rows-table"]')
+    expect(review_all).to_have_attribute("data-reset-observations", "true")
+    assert kpi_link.get_attribute("data-reset-observations") is None
+
+    review_all.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#exceptions-panel")).to_be_visible()
+    expect(page.locator("#problem-rows-table")).to_be_focused()
+    expect(page.locator("#problem-rows-table .empty-table")).to_be_visible()

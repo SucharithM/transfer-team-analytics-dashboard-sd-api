@@ -480,3 +480,138 @@ def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path
     trend_left.locator("summary").click()
     assert trend_left.bounding_box()["height"] > trend_left_rest + 60
     assert trend_right.bounding_box()["height"] <= trend_right_rest + 2
+
+
+@pytest.mark.parametrize('scenario', ['sample', 'empty', 'stress'])
+def test_report_structure_unique_ids_valid_links_and_plotly_order(tmp_path, scenario):
+    from html.parser import HTMLParser
+
+    class StructureParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.ids = []
+            self.href_targets = []
+            self.section_panels = []
+            self.operations_panels = []
+            self.trends_panels = []
+            self.script_bodies = []
+            self._in_script = False
+
+        def handle_starttag(self, tag, attrs):
+            attr_map = dict(attrs)
+            if 'id' in attr_map:
+                self.ids.append(attr_map['id'])
+            if tag == 'a':
+                href = attr_map.get('href', '')
+                if href.startswith('#') and len(href) > 1:
+                    self.href_targets.append(href[1:])
+            panel_group = attr_map.get('data-tab-panel')
+            if panel_group == 'sections':
+                self.section_panels.append(attr_map.get('id'))
+            elif panel_group == 'operations':
+                self.operations_panels.append(attr_map.get('id'))
+            elif panel_group == 'trends':
+                self.trends_panels.append(attr_map.get('id'))
+            if tag == 'script':
+                self._in_script = True
+                self.script_bodies.append('')
+
+        def handle_data(self, data):
+            if self._in_script:
+                self.script_bodies[-1] += data
+
+        def handle_endtag(self, tag):
+            if tag == 'script':
+                self._in_script = False
+
+    markup = _report(tmp_path / f'{scenario}.html', scenario).read_text(encoding='utf-8')
+    parser = StructureParser()
+    parser.feed(markup)
+
+    # Every ID in the document must be unique and every internal anchor must resolve.
+    assert len(parser.ids) == len(set(parser.ids))
+    id_set = set(parser.ids)
+    for target in parser.href_targets:
+        assert target in id_set, f'Broken in-page anchor #{target} in {scenario}'
+
+    # Exact section and subtab ordering.
+    assert parser.section_panels == [
+        'overview-panel',
+        'operations-panel',
+        'risk-panel',
+        'evaluation-types-panel',
+        'trends-panel',
+        'staff-panel',
+        'exceptions-panel',
+    ]
+    assert parser.operations_panels == ['case-metrics-panel', 'aging-panel']
+    assert parser.trends_panels == ['trends-completions-panel', 'trends-history-panel']
+    assert 'plot-status-mix' in id_set
+    assert markup.count('class="kpi ') + markup.count('class="kpi"') == 8
+    assert markup.count('class="legend-item"') == 6
+    assert markup.count('class="plotly-graph-div') == 14
+
+    # Bundled Plotly runtime appears exactly once, before any Plotly.newPlot call.
+    bundle_indices = [
+        idx for idx, body in enumerate(parser.script_bodies)
+        if len(body) > 100_000 and 'plotly' in body.lower()
+    ]
+    plot_indices = [
+        idx for idx, body in enumerate(parser.script_bodies)
+        if 'Plotly.newPlot(' in body
+    ]
+    assert len(bundle_indices) == 1
+    assert len(plot_indices) == 14
+    assert bundle_indices[0] < plot_indices[0]
+
+
+def test_navigation_waits_for_delayed_chart_readiness(page, tmp_path):
+    path = _report(tmp_path / 'delayed.html')
+    page.add_init_script("""(() => {
+      window._tabsReadyBeforeLastPlot = null;
+      window._delayedReadyReleased = false;
+      let _plotly;
+      Object.defineProperty(window, 'Plotly', {
+        configurable: true,
+        get() { return _plotly; },
+        set(val) {
+          _plotly = val;
+          if (val && typeof val.newPlot === 'function') {
+            const orig = val.newPlot.bind(val);
+            val.newPlot = function(id, ...rest) {
+              const promise = orig(id, ...rest);
+              if (id === 'plot-submitted-by-date-activity') {
+                return promise.then(res => new Promise(resolve => {
+                  setTimeout(() => {
+                    window._tabsReadyBeforeLastPlot = document.body.classList.contains('tabs-ready');
+                    window._delayedReadyReleased = true;
+                    resolve(res);
+                  }, 100);
+                }));
+              }
+              return promise;
+            };
+          }
+        },
+      });
+    })();""")
+    page.goto(path.resolve().as_uri())
+    page.wait_for_function("() => window._delayedReadyReleased === true")
+    page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+    assert page.evaluate("window._tabsReadyBeforeLastPlot") is False
+    expect(page.locator('#overview-panel')).to_be_visible()
+    expect(page.locator('#operations-panel')).to_be_hidden()
+    _select_tab(page, 'trends-panel')
+    expect(page.locator('#trends-panel')).to_be_visible()
+
+
+def test_noscript_report_exposes_kpis_status_visual_disclosures_and_rows(browser, tmp_path):
+    path = _report(tmp_path / 'noscript.html')
+    with browser.new_context(java_script_enabled=False, offline=True) as context:
+        value = context.new_page()
+        value.goto(path.resolve().as_uri())
+        assert value.locator('[data-tab-panel="sections"]:visible').count() == 7
+        assert value.locator('.kpi-grid .kpi:visible').count() == 8
+        expect(value.locator('#plot-status-mix')).to_be_visible()
+        assert value.locator('[data-chart-data]').count() >= 10
+        assert value.locator('#problem-rows-table tbody tr:visible').count() > 0

@@ -69,3 +69,48 @@ def test_heatmap_alternatives_include_counts_and_exclusions(tmp_path):
     assert 'data-chart-data="plot-submitted-by-date-activity"' in markup
     assert 'data-chart-data="plot-submitted-by-workload"' in markup
     assert '<th scope="col">Completed</th>' in markup
+
+
+def test_owner_workload_disclosure_matches_chart_order_with_missing_last(page, tmp_path):
+    import pandas as pd
+    from workflow_dashboard.analytics import build_analytics
+    from workflow_dashboard.config import DashboardConfig
+    from workflow_dashboard.dashboard_content import MISSING_SUBMITTER
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from .test_analytics_cohorts import GENERATED_AT
+
+    cases = pd.DataFrame(
+        [
+            {
+                'record_id': f'case-{idx}',
+                'item_label': f'No-Rule Transcript Evaluation | S{idx} | U',
+                'step_name': 'Transcript Evaluator',
+                'status': 'InProgress',
+                'is_terminal': False,
+                'owner': owner,
+                'submitted_at': GENERATED_AT - pd.Timedelta(days=10),
+                'last_activity_at': GENERATED_AT - pd.Timedelta(days=2),
+                'age_days': 10.0,
+                'idle_days': 2.0,
+            }
+            for idx, owner in enumerate([None, '', '   ', 'Alex Smith', 'Alex Smith', 'Morgan Lee'])
+        ]
+    )
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    path = render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'owner-disclosure.html',
+    )
+    _open(page, path)
+    _select_tab(page, 'operations-panel')
+    chart_order = page.locator('#plot-owner-workload').evaluate('p => p.data[0].y')
+    assert chart_order == ['Alex Smith', 'Morgan Lee', MISSING_SUBMITTER]
+    disclosure = page.locator('[data-chart-data="plot-owner-workload"]')
+    disclosure.locator('summary').click()
+    rows = disclosure.locator('tbody tr:visible').evaluate_all(
+        'trs => trs.map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.textContent.trim()))'
+    )
+    assert rows == [['Alex Smith', '2'], ['Morgan Lee', '1'], [MISSING_SUBMITTER, '3']]

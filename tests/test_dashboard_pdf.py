@@ -85,7 +85,18 @@ def test_report_policy_hashes_browser_accepted_script_end_tags(end_tag):
     assert directives["script-src"] == [expected]
 
 
-def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
+def _script_hash(script: str) -> str:
+    normalized = script.replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        "'sha256-"
+        + base64.b64encode(hashlib.sha256(normalized.encode("utf-8")).digest()).decode(
+            "ascii"
+        )
+        + "'"
+    )
+
+
+def _parse_report_policy(markup: str) -> tuple[dict[str, list[str]], list[str]]:
     class ReportParser(HTMLParser):
         def __init__(self):
             super().__init__()
@@ -112,20 +123,21 @@ def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
                 self.in_script = False
 
     report = ReportParser()
-    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
-    assert markup.count('http-equiv="Content-Security-Policy"') == 1
     report.feed(markup)
+    assert report.policy is not None
     directives = {
         parts[0]: parts[1:]
         for directive in report.policy.split(";")
         if (parts := directive.split())
     }
-    expected = {
-        "'sha256-"
-        + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-        + "'"
-        for script in report.scripts
-    }
+    return directives, report.scripts
+
+
+def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
+    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+    assert markup.count('http-equiv="Content-Security-Policy"') == 1
+    directives, scripts = _parse_report_policy(markup)
+    expected = {_script_hash(script) for script in scripts}
     assert set(directives["script-src"]) == expected
     for name in ("default-src", "object-src", "base-uri", "form-action"):
         assert directives[name] == ["'none'"]
@@ -454,3 +466,74 @@ def test_preparation_failure_and_duplicate_clicks(page, tmp_path):
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     assert page.locator("#save-pdf").is_enabled()
     expect(page.locator("#pdf-export-status")).to_be_empty()
+
+
+def test_registered_script_policy_excludes_injected_table_script_statically(
+    tmp_path, monkeypatch
+):
+    import html as html_lib
+    from workflow_dashboard import dashboard_html
+
+    injected_body = "window.renderInjectionStatic = true;"
+    table_html = dashboard_html._table_html
+    monkeypatch.setattr(
+        dashboard_html,
+        "_table_html",
+        lambda table: table_html(table) + f"<script>{injected_body}</script>",
+    )
+    markup = _report(tmp_path / "static-csp.html").read_text(encoding="utf-8")
+    directives, scripts = _parse_report_policy(markup)
+    assert injected_body in scripts
+    injected_hash = _script_hash(injected_body)
+    authorized = set(directives["script-src"])
+    legitimate_hashes = {_script_hash(script) for script in scripts if script != injected_body}
+    assert authorized == legitimate_hashes
+    assert injected_hash not in authorized
+
+    # Confirm our decoded policy check detects the hash when HTML-escaped in a meta tag.
+    permissive_policy = html_lib.escape(
+        _content_security_policy(f"<script>{injected_body}</script>"),
+        quote=True,
+    )
+    permissive_directives, _ = _parse_report_policy(
+        f'<meta http-equiv="Content-Security-Policy" content="{permissive_policy}">'
+        f"<script>{injected_body}</script>"
+    )
+    assert injected_hash in permissive_directives["script-src"]
+
+
+def test_print_waits_for_pending_prepare_promises_and_restores_screen_state(
+    page, tmp_path
+):
+    _open(page, _report(tmp_path / "print-pending.html", "stress"))
+    _select_tab(page, "exceptions-panel")
+    search = page.get_by_label("Search", exact=True)
+    search.fill("synthetic-00")
+    filtered_count = page.locator(".observation-table tbody tr:visible").count()
+    assert 0 < filtered_count < 120
+
+    page.evaluate("""() => {
+      document.addEventListener('dashboard-prepare-print', event => {
+        event.detail.pending.push(new Promise(resolve => {
+          window.releasePendingChartUpdate = resolve;
+        }));
+      });
+    }""")
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => typeof window.releasePendingChartUpdate === 'function'")
+    assert page.evaluate("window.printCalls") == 0
+    expect(page.locator("#save-pdf")).to_have_attribute("aria-busy", "true")
+
+    page.evaluate("window.releasePendingChartUpdate()")
+    page.wait_for_function("() => window.printCalls === 1")
+    page.emulate_media(media="print")
+    assert page.locator(".observation-table tbody tr:visible").count() == 120
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    page.emulate_media(media="screen")
+
+    expect(page.locator("#exceptions-panel")).to_be_visible()
+    expect(search).to_have_value("synthetic-00")
+    assert page.locator(".observation-table tbody tr:visible").count() == filtered_count
+    assert page.locator(".pdf-chart").count() == 0
+    assert not page.locator("#save-pdf").get_attribute("aria-busy")
+    assert not page.evaluate("document.body.classList.contains('pdf-prepared')")
