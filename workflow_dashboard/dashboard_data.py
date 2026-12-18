@@ -7,6 +7,7 @@ from .dashboard_content import COMMON, MISSING_SUBMITTER
 from .dashboard_views import (
     StaffActivityView,
     StaffVolumeView,
+    TimeSeriesView,
     prepare_staff_activity,
     prepare_staff_volume,
 )
@@ -56,6 +57,7 @@ def chart_data(
     *,
     staff_volume: StaffVolumeView | None = None,
     staff_activity: StaffActivityView | None = None,
+    time_series: TimeSeriesView | None = None,
 ):
     categorical = {
         'overview_steps': ('in_the_works_by_step', 'step_name', 'Workflow step'),
@@ -115,19 +117,31 @@ def chart_data(
         headers = ['Estimated completion date', 'Completed cases', '7-day average']
         numeric_columns = (1, 2)
     elif key in ('recent_closures', 'overview_completions'):
-        rows = [([pd.Timestamp(date).strftime('%Y-%m-%d'), f'{int(value):,}'], '', '')
-                for date, value in zip(fig.data[0].x, fig.data[0].y)] if fig.data else []
+        if time_series is not None:
+            recent = time_series.recent_closures
+            rows = (
+                [
+                    ([pd.Timestamp(row['closed_date']).strftime('%Y-%m-%d'), f"{int(row['closed_count']):,}"], '', '')
+                    for _, row in recent.iterrows()
+                ]
+                if recent is not None and not recent.empty
+                else []
+            )
+        else:
+            rows = [([pd.Timestamp(date).strftime('%Y-%m-%d'), f'{int(value):,}'], '', '')
+                    for date, value in zip(fig.data[0].x, fig.data[0].y)] if fig and fig.data else []
         headers = ['Date', 'Completed cases']
         numeric_columns = (1,)
     elif key in ('backlog_trend', 'age_trend'):
+        history_frame = time_series.daily_history if time_series is not None else history
         column = 'backlog_count' if key == 'backlog_trend' else 'median_age_days'
         headers = ['Date', 'Backlog cases' if key == 'backlog_trend' else 'Median case-open age']
-        has_coverage = key == 'age_trend' and {'age_valid_count', 'age_total_count'}.issubset(history.columns)
+        has_coverage = key == 'age_trend' and {'age_valid_count', 'age_total_count'}.issubset(history_frame.columns)
         if has_coverage:
             headers.append('Coverage')
         numeric_columns = (1, 2) if has_coverage else (1,)
         rows = []
-        for _, row in history.iterrows():
+        for _, row in history_frame.iterrows():
             date = dashboard_timestamp(row['generated_at'])
             value = row.get(column)
             display = (format_one_decimal(value, suffix=' days', missing=COMMON.insufficient_data)

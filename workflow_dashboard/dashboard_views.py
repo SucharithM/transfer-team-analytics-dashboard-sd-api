@@ -13,7 +13,7 @@ import pandas as pd
 
 from . import dashboard_content as content
 from .analytics import AnalyticsBundle, canonical_submitter, submitter_display_map
-from .time_utils import dashboard_timestamp
+from .time_utils import dashboard_time_series, dashboard_timestamp
 
 
 @dataclass(frozen=True)
@@ -525,4 +525,102 @@ def prepare_staff_activity(
         disclosure_rows=tuple(disclosure_rows),
         dated_submissions=raw_dated_total,
         excluded_dated=excluded_dated,
+    )
+
+
+@dataclass(frozen=True)
+class TimeSeriesView:
+    """Shared daily snapshot selection and 7-day completed-case series."""
+
+    daily_history: pd.DataFrame
+    recent_closures: pd.DataFrame | None
+    recent_closures_total: int
+
+
+def latest_daily_history(history: pd.DataFrame) -> pd.DataFrame:
+    """Select the latest saved run from each Eastern calendar day."""
+    if history.empty or "generated_at" not in history.columns:
+        return history.iloc[0:0].copy()
+
+    snapshots = history.copy()
+    snapshots["_source_order"] = range(len(snapshots))
+    snapshots["_local_run_time"] = dashboard_time_series(snapshots["generated_at"])
+    snapshots = snapshots.dropna(subset=["_local_run_time"])
+    if snapshots.empty:
+        return snapshots.drop(columns=["_source_order", "_local_run_time"])
+
+    snapshots["_snapshot_date"] = snapshots["_local_run_time"].dt.date
+    snapshots["_run_id_sort"] = (
+        snapshots["run_id"].fillna("").astype(str)
+        if "run_id" in snapshots.columns
+        else ""
+    )
+    latest = (
+        snapshots.sort_values(
+            [
+                "_snapshot_date",
+                "_local_run_time",
+                "_run_id_sort",
+                "_source_order",
+            ],
+            kind="stable",
+        )
+        .drop_duplicates(subset=["_snapshot_date"], keep="last")
+        .sort_values("_snapshot_date", kind="stable")
+    )
+    return latest.drop(
+        columns=[
+            "_source_order",
+            "_local_run_time",
+            "_snapshot_date",
+            "_run_id_sort",
+        ]
+    ).reset_index(drop=True)
+
+
+def recent_closures_series(
+    table: pd.DataFrame,
+    generated_at: pd.Timestamp,
+) -> pd.DataFrame | None:
+    """Return the seven most recent completed Eastern days with zero-filled counts."""
+    required_columns = {"closed_date", "closed_count"}
+    if not required_columns.issubset(table.columns):
+        return None
+    generated_date = dashboard_timestamp(generated_at).tz_localize(None).normalize()
+    completed_dates = pd.date_range(
+        end=generated_date - pd.Timedelta(days=1),
+        periods=7,
+        freq="D",
+    )
+    recent = pd.DataFrame({"closed_date": completed_dates})
+    observed = table[["closed_date", "closed_count"]].copy()
+    observed["closed_date"] = pd.to_datetime(
+        observed["closed_date"], errors="coerce"
+    ).dt.normalize()
+    observed["closed_count"] = pd.to_numeric(observed["closed_count"], errors="coerce")
+    observed = (
+        observed.dropna(subset=["closed_date", "closed_count"])
+        .groupby("closed_date", as_index=False)["closed_count"]
+        .sum()
+    )
+    recent = recent.merge(observed, on="closed_date", how="left")
+    recent["closed_count"] = recent["closed_count"].fillna(0).astype(int)
+    return recent
+
+
+def prepare_time_series(
+    analytics: AnalyticsBundle,
+    history: pd.DataFrame,
+) -> TimeSeriesView:
+    """Prepare latest daily history and 7-day recent closures once for charts and tables."""
+    daily_history = latest_daily_history(history)
+    daily_closures = analytics.chart_tables.get(
+        "daily_closures", pd.DataFrame(columns=["closed_date", "closed_count"])
+    )
+    recent = recent_closures_series(daily_closures, analytics.generated_at)
+    recent_total = int(recent["closed_count"].sum()) if recent is not None else 0
+    return TimeSeriesView(
+        daily_history=daily_history,
+        recent_closures=recent,
+        recent_closures_total=recent_total,
     )

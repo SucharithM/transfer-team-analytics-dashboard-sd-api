@@ -23,10 +23,14 @@ from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_views import (
     StaffActivityView,
     StaffVolumeView,
+    TimeSeriesView,
     canonical_submitter_map,
+    latest_daily_history,
     ordered_submitters,
     prepare_staff_activity,
     prepare_staff_volume,
+    prepare_time_series,
+    recent_closures_series,
     staff_activity_summary,
 )
 from .dashboard_responsive import RESPONSIVE_SCRIPT
@@ -656,44 +660,7 @@ def _status_mix_visual(table: pd.DataFrame) -> str:
 
 def _latest_daily_history(history: pd.DataFrame) -> pd.DataFrame:
     """Select the latest saved run from each Eastern calendar day."""
-
-    if history.empty or "generated_at" not in history.columns:
-        return history.iloc[0:0].copy()
-
-    snapshots = history.copy()
-    snapshots["_source_order"] = range(len(snapshots))
-    snapshots["_local_run_time"] = dashboard_time_series(snapshots["generated_at"])
-    snapshots = snapshots.dropna(subset=["_local_run_time"])
-    if snapshots.empty:
-        return snapshots.drop(columns=["_source_order", "_local_run_time"])
-
-    snapshots["_snapshot_date"] = snapshots["_local_run_time"].dt.date
-    snapshots["_run_id_sort"] = (
-        snapshots["run_id"].fillna("").astype(str)
-        if "run_id" in snapshots.columns
-        else ""
-    )
-    latest = (
-        snapshots.sort_values(
-            [
-                "_snapshot_date",
-                "_local_run_time",
-                "_run_id_sort",
-                "_source_order",
-            ],
-            kind="stable",
-        )
-        .drop_duplicates(subset=["_snapshot_date"], keep="last")
-        .sort_values("_snapshot_date", kind="stable")
-    )
-    return latest.drop(
-        columns=[
-            "_source_order",
-            "_local_run_time",
-            "_snapshot_date",
-            "_run_id_sort",
-        ]
-    ).reset_index(drop=True)
+    return latest_daily_history(history)
 
 
 def _line_marker_sizes(values: object) -> float | list[float]:
@@ -784,10 +751,12 @@ def _line_chart(
     line_color: str = PRIMARY,
     fill_color: str | None = None,
     reference_line: tuple[float, str] | None = None,
+    preselected: bool = False,
 ) -> go.Figure:
     if history.empty or metric not in history.columns:
         return _empty_figure(title)
-    history = _latest_daily_history(history)
+    if not preselected:
+        history = _latest_daily_history(history)
     if history.empty:
         return _empty_figure(title)
     empty_message = None
@@ -1103,40 +1072,25 @@ def _daily_closures_chart(table: pd.DataFrame) -> go.Figure:
     return fig
 
 
+_UNSET_RECENT = object()
+
+
 def _recent_closures_series(
     table: pd.DataFrame,
     generated_at: pd.Timestamp,
 ) -> pd.DataFrame | None:
     """Return the seven most recent completed Eastern days with zero-filled counts."""
-    required_columns = {"closed_date", "closed_count"}
-    if not required_columns.issubset(table.columns):
-        return None
-    generated_date = dashboard_timestamp(generated_at).tz_localize(None).normalize()
-    completed_dates = pd.date_range(
-        end=generated_date - pd.Timedelta(days=1),
-        periods=7,
-        freq="D",
-    )
-    recent = pd.DataFrame({"closed_date": completed_dates})
-    observed = table[["closed_date", "closed_count"]].copy()
-    observed["closed_date"] = pd.to_datetime(
-        observed["closed_date"], errors="coerce"
-    ).dt.normalize()
-    observed["closed_count"] = pd.to_numeric(observed["closed_count"], errors="coerce")
-    observed = (
-        observed.dropna(subset=["closed_date", "closed_count"])
-        .groupby("closed_date", as_index=False)["closed_count"]
-        .sum()
-    )
-    recent = recent.merge(observed, on="closed_date", how="left")
-    recent["closed_count"] = recent["closed_count"].fillna(0).astype(int)
-    return recent
+    return recent_closures_series(table, generated_at)
 
 
 def _recent_closures_count_pill(
     table: pd.DataFrame,
     generated_at: pd.Timestamp,
+    *,
+    time_series: TimeSeriesView | None = None,
 ) -> str:
+    if time_series is not None:
+        return f"{time_series.recent_closures_total:,} completed"
     recent = _recent_closures_series(table, generated_at)
     total = int(recent["closed_count"].sum()) if recent is not None else 0
     return f"{total:,} completed"
@@ -1147,19 +1101,24 @@ def _recent_closures_chart(
     generated_at: pd.Timestamp,
     *,
     height: float | None = None,
+    recent: pd.DataFrame | None | object = _UNSET_RECENT,
 ) -> go.Figure:
     """Plot closure counts for the seven most recent completed Eastern days."""
 
     chart_copy = content.CHART_CONTENT["recent_closures"]
-    recent = _recent_closures_series(table, generated_at)
-    if recent is None:
+    recent_df = (
+        _recent_closures_series(table, generated_at)
+        if recent is _UNSET_RECENT
+        else recent
+    )
+    if recent_df is None:
         return _empty_figure(chart_copy.title)
-    max_count = int(recent["closed_count"].max())
+    max_count = int(recent_df["closed_count"].max())
 
     fig = go.Figure(
         go.Scatter(
-            x=recent["closed_date"],
-            y=recent["closed_count"],
+            x=recent_df["closed_date"],
+            y=recent_df["closed_count"],
             name=content.CHART_LABELS.cases_closed,
             mode="lines+markers",
             fill="tozeroy",
@@ -2694,6 +2653,7 @@ def _plot_components(
     df: pd.DataFrame | None = None,
     staff_volume: StaffVolumeView | None = None,
     staff_activity: StaffActivityView | None = None,
+    time_series: TimeSeriesView | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     chart_content = {
         key: value.formatted(analytics.presentation)
@@ -2714,6 +2674,11 @@ def _plot_components(
             generated_at=analytics.generated_at,
             total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
         )
+    )
+    series_view = (
+        time_series
+        if time_series is not None
+        else prepare_time_series(analytics, history)
     )
     staff_activity_views, staff_activity_summaries, staff_activity_default = (
         _submitted_by_date_activity_views(
@@ -2756,12 +2721,13 @@ def _plot_components(
         ),
         "submitted_by_date_activity": staff_activity_views[staff_activity_default],
         "backlog_trend": _line_chart(
-            history,
+            series_view.daily_history,
             "backlog_count",
             chart_content["backlog_trend"].title,
             content.CHART_LABELS.backlog,
             line_color=theme.value("trend-backlog-line"),
             fill_color=theme.value("trend-backlog-fill"),
+            preselected=True,
         ),
         "daily_closures": _daily_closures_chart(
             analytics.chart_tables["daily_closures"]
@@ -2770,7 +2736,7 @@ def _plot_components(
             analytics.chart_tables["closed_by_month"]
         ),
         "age_trend": _line_chart(
-            history,
+            series_view.daily_history,
             "median_age_days",
             chart_content["age_trend"].title,
             content.CHART_LABELS.age_since_step_submission,
@@ -2782,10 +2748,12 @@ def _plot_components(
                 backlog_days,
                 f"Backlog threshold ({backlog_days:g} days)",
             ),
+            preselected=True,
         ),
         "recent_closures": _recent_closures_chart(
             analytics.chart_tables["daily_closures"],
             analytics.generated_at,
+            recent=series_view.recent_closures,
         ),
     }
     figures = {
@@ -2798,12 +2766,13 @@ def _plot_components(
             analytics.chart_tables["daily_closures"],
             analytics.generated_at,
             height=theme.number("chart-height-overview-completions"),
+            recent=series_view.recent_closures,
         ),
         **figures,
     }
     divs: dict[str, str] = {}
     header_controls: dict[str, str] = {}
-    data_history = _latest_daily_history(history)
+    data_history = series_view.daily_history
     include_plotlyjs: bool | str = True
     for key, fig in figures.items():
         controls_script = ""
@@ -2887,6 +2856,7 @@ def _plot_components(
             fig,
             staff_volume=volume_view,
             staff_activity=activity_view,
+            time_series=series_view,
         )
         include_plotlyjs = False
     divs["status_mix"] = (
@@ -4704,12 +4674,14 @@ def render_dashboard(
         generated_at=analytics.generated_at,
         total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
     )
+    time_series = prepare_time_series(analytics, history)
     divs, trend_controls = _plot_components(
         analytics,
         history,
         df=df,
         staff_volume=staff_volume,
         staff_activity=staff_activity,
+        time_series=time_series,
     )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
@@ -4779,6 +4751,7 @@ def render_dashboard(
     recent_closures_pill = _recent_closures_count_pill(
         analytics.chart_tables["daily_closures"],
         analytics.generated_at,
+        time_series=time_series,
     )
     open_step_labels = (
         analytics.chart_tables["in_the_works_by_step"]["step_name"].tolist()

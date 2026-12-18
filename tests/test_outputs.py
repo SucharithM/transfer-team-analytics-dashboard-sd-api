@@ -424,3 +424,50 @@ def test_workbook_exports_monthly_completion_history(tmp_path) -> None:
     assert rows[1][headers["median_completion_days"]] is None
     assert rows[1][headers["completion_valid_count"]] == 1
     assert rows[1][headers["completion_total_count"]] == 2
+
+
+def test_prepare_time_series_shares_eastern_dedup_and_new_year_seven_day_window() -> None:
+    from dataclasses import replace
+    from workflow_dashboard.dashboard_data import chart_data
+    from workflow_dashboard.dashboard_views import prepare_time_series
+
+    as_of = pd.Timestamp("2027-01-03T15:00:00Z")
+    daily = pd.DataFrame(
+        {
+            "closed_date": pd.to_datetime(["2026-12-30", "2027-01-01", "2027-01-03"]),
+            "closed_count": [2, 3, 9],  # 2027-01-03 is incomplete (report day) -> excluded
+        }
+    )
+    analytics = replace(
+        build_sample_analytics(),
+        generated_at=as_of,
+        chart_tables={**build_sample_analytics().chart_tables, "daily_closures": daily},
+    )
+    history = pd.DataFrame(
+        [
+            {"run_id": "r1", "generated_at": "2027-01-01T03:00:00Z", "backlog_count": 4},  # Dec 31 ET
+            {"run_id": "r2", "generated_at": "2027-01-01T04:30:00Z", "backlog_count": 6},  # Dec 31 ET later
+            {"run_id": "r3", "generated_at": "2027-01-01T16:00:00Z", "backlog_count": 7},  # Jan 1 ET
+        ]
+    )
+    original_history = history.copy(deep=True)
+    series = prepare_time_series(analytics, history)
+
+    assert series.daily_history["run_id"].tolist() == ["r2", "r3"]
+    assert series.recent_closures is not None
+    assert len(series.recent_closures) == 7
+    assert series.recent_closures["closed_date"].dt.strftime("%Y-%m-%d").tolist() == [
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2026-12-31",
+        "2027-01-01",
+        "2027-01-02",
+    ]
+    assert series.recent_closures_total == 5
+    disclosure = chart_data("recent_closures", "Cases completed — last 7 days", analytics, time_series=series)
+    assert "<td>2026-12-30</td><td>2</td>" in disclosure
+    assert "<td>2027-01-01</td><td>3</td>" in disclosure
+    assert "2027-01-03" not in disclosure
+    pd.testing.assert_frame_equal(history, original_history)
