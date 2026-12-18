@@ -402,3 +402,65 @@ def test_evaluation_type_meta_row_never_overlaps_across_viewports_and_print(
         assert print_state["hintHidden"]
         assert print_state["scopeVisible"]
         assert print_state["scopeAboveTable"]
+
+
+def test_prepare_evaluation_summary_and_observations_preserve_inputs_and_coverage(
+    tmp_path,
+) -> None:
+    from workflow_dashboard.dashboard_views import (
+        prepare_evaluation_summary,
+        prepare_observations,
+    )
+
+    packages = _packages()
+    packages.index = pd.Index([5, 11, 22, 33, 44, 55, 66, 77])
+    packages.attrs["marker"] = "keep"
+    original_packages = packages.copy(deep=True)
+    config = DashboardConfig(old_age_days=20, stale_idle_days=4)
+    analytics = build_analytics(
+        packages, config=config, generated_at=pd.Timestamp("2026-07-30T16:00:00Z")
+    )
+    summary = analytics.chart_tables["evaluation_type_summary"]
+    original_summary = summary.copy(deep=True)
+    original_summary_attrs = dict(summary.attrs)
+    original_exceptions = analytics.exceptions.copy(deep=True)
+    original_exceptions_attrs = dict(analytics.exceptions.attrs)
+
+    eval_view = prepare_evaluation_summary(summary)
+    assert eval_view.type_count == 4
+    assert eval_view.total_cases == 8
+    assert eval_view.totals is not None
+    assert eval_view.totals.total_count == 8
+    assert eval_view.totals.open_count == 4
+    assert eval_view.totals.completed_count == 4
+    assert eval_view.totals.open_age_valid_count == 3
+    assert eval_view.totals.median_open_age_days is None
+    assert eval_view.totals.completion_valid_count == 3
+    assert eval_view.totals.median_completion_days is None
+
+    # Single-type summary omits footer totals; empty summary returns empty view.
+    single_view = prepare_evaluation_summary(summary.iloc[:1].copy())
+    assert single_view.type_count == 1
+    assert single_view.totals is None
+    empty_view = prepare_evaluation_summary(summary.iloc[:0].copy())
+    assert empty_view.type_count == 0
+    assert empty_view.rows == ()
+    assert empty_view.totals is None
+
+    obs_view = prepare_observations(analytics, df=packages)
+    assert obs_view.presentation.old_age_days == 20
+    assert obs_view.presentation.stale_idle_days == 4
+    render_dashboard(
+        df=packages,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "task08.html",
+    )
+
+    pd.testing.assert_frame_equal(packages, original_packages)
+    assert packages.attrs == {"marker": "keep"}
+    pd.testing.assert_frame_equal(summary, original_summary)
+    assert summary.attrs == original_summary_attrs
+    pd.testing.assert_frame_equal(analytics.exceptions, original_exceptions)
+    assert analytics.exceptions.attrs == original_exceptions_attrs

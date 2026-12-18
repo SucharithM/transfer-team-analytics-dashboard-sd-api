@@ -152,7 +152,7 @@ def test_report_policy_blocks_added_scripts_and_connections(
     monkeypatch.setattr(
         dashboard_html,
         "_table_html",
-        lambda table: table_html(table)
+        lambda *args, **kwargs: table_html(*args, **kwargs)
         + "<script>window.renderInjectionRan = true;</script>",
     )
     page.add_init_script("""window.cspViolations = [];
@@ -479,7 +479,7 @@ def test_registered_script_policy_excludes_injected_table_script_statically(
     monkeypatch.setattr(
         dashboard_html,
         "_table_html",
-        lambda table: table_html(table) + f"<script>{injected_body}</script>",
+        lambda *args, **kwargs: table_html(*args, **kwargs) + f"<script>{injected_body}</script>",
     )
     markup = _report(tmp_path / "static-csp.html").read_text(encoding="utf-8")
     directives, scripts = _parse_report_policy(markup)

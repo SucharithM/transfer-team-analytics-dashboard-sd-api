@@ -624,3 +624,183 @@ def prepare_time_series(
         recent_closures=recent,
         recent_closures_total=recent_total,
     )
+
+
+_EVALUATION_REQUIRED_COLUMNS = {
+    "evaluation_type",
+    "total_count",
+    "in_progress_count",
+    "completed_count",
+    "completion_rate",
+    "backlog_count",
+    "open_age_valid_count",
+    "median_open_age_days",
+    "completion_valid_count",
+    "median_completion_days",
+}
+
+
+@dataclass(frozen=True)
+class EvaluationTypeRow:
+    """Prepared evaluation-type summary row for table rendering."""
+
+    evaluation_type: str
+    total_count: int
+    in_progress_count: int
+    completed_count: int
+    completion_rate: float | None
+    backlog_count: int
+    open_age_valid_count: int
+    median_open_age_days: float | None
+    completion_valid_count: int
+    median_completion_days: float | None
+
+
+@dataclass(frozen=True)
+class EvaluationTotals:
+    """Overall evaluation totals and coverage-aware medians from analytics."""
+
+    total_count: int
+    open_count: int
+    completed_count: int
+    completion_rate: float | None
+    backlog_count: int
+    open_age_valid_count: int | None
+    median_open_age_days: float | None
+    completion_valid_count: int | None
+    median_completion_days: float | None
+
+
+@dataclass(frozen=True)
+class EvaluationSummaryView:
+    """Prepared evaluation progress table inputs isolated from DataFrame.attrs."""
+
+    rows: tuple[EvaluationTypeRow, ...]
+    totals: EvaluationTotals | None
+    type_count: int
+    total_cases: int
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None or pd.isna(value):
+        return None
+    return float(value)
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None or pd.isna(value):
+        return None
+    return int(value)
+
+
+def prepare_evaluation_summary(summary: pd.DataFrame) -> EvaluationSummaryView:
+    """Read evaluation rows, overall counts, and coverage-aware medians from analytics."""
+    if summary.empty or "total_count" not in summary.columns:
+        return EvaluationSummaryView(rows=(), totals=None, type_count=0, total_cases=0)
+
+    type_count = int(len(summary))
+    attrs = summary.attrs
+    overall_total_attr = _optional_int(attrs.get("overall_total_count"))
+    total_cases = (
+        overall_total_attr
+        if overall_total_attr is not None
+        else int(pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum())
+    )
+    if not _EVALUATION_REQUIRED_COLUMNS.issubset(summary.columns):
+        return EvaluationSummaryView(
+            rows=(),
+            totals=None,
+            type_count=type_count,
+            total_cases=total_cases,
+        )
+
+    rows: list[EvaluationTypeRow] = []
+    for _, row in summary.iterrows():
+        rows.append(
+            EvaluationTypeRow(
+                evaluation_type=str(row["evaluation_type"]),
+                total_count=int(row["total_count"]),
+                in_progress_count=int(row["in_progress_count"]),
+                completed_count=int(row["completed_count"]),
+                completion_rate=_optional_float(row["completion_rate"]),
+                backlog_count=int(row["backlog_count"]),
+                open_age_valid_count=int(row["open_age_valid_count"]),
+                median_open_age_days=_optional_float(row["median_open_age_days"]),
+                completion_valid_count=int(row["completion_valid_count"]),
+                median_completion_days=_optional_float(row["median_completion_days"]),
+            )
+        )
+
+    totals: EvaluationTotals | None = None
+    if len(rows) > 1:
+        overall_total = total_cases
+        overall_open_attr = _optional_int(attrs.get("overall_open_count"))
+        overall_open = (
+            overall_open_attr
+            if overall_open_attr is not None
+            else sum(row.in_progress_count for row in rows)
+        )
+        overall_completed_attr = _optional_int(attrs.get("overall_completed_count"))
+        overall_completed = (
+            overall_completed_attr
+            if overall_completed_attr is not None
+            else sum(row.completed_count for row in rows)
+        )
+        overall_backlog_attr = _optional_int(attrs.get("overall_backlog_count"))
+        overall_backlog = (
+            overall_backlog_attr
+            if overall_backlog_attr is not None
+            else sum(row.backlog_count for row in rows)
+        )
+        overall_rate = (overall_completed / overall_total) if overall_total else None
+        totals = EvaluationTotals(
+            total_count=overall_total,
+            open_count=overall_open,
+            completed_count=overall_completed,
+            completion_rate=overall_rate,
+            backlog_count=overall_backlog,
+            open_age_valid_count=_optional_int(attrs.get("overall_open_age_valid_count")),
+            median_open_age_days=_optional_float(attrs.get("overall_median_open_age_days")),
+            completion_valid_count=_optional_int(attrs.get("overall_completion_valid_count")),
+            median_completion_days=_optional_float(attrs.get("overall_median_completion_days")),
+        )
+
+    return EvaluationSummaryView(
+        rows=tuple(rows),
+        totals=totals,
+        type_count=type_count,
+        total_cases=total_cases,
+    )
+
+
+@dataclass(frozen=True)
+class ObservationTableView:
+    """Explicit presentation context and canonical submitter mapping for observations."""
+
+    exceptions: pd.DataFrame
+    presentation: content.PresentationContext
+    owner_display_names: dict[str, str]
+    shown_count: int
+    total_count: int
+
+
+def prepare_observations(
+    analytics: AnalyticsBundle,
+    *,
+    staff_volume: StaffVolumeView | None = None,
+    df: pd.DataFrame | None = None,
+) -> ObservationTableView:
+    """Bundle observation inputs without attaching presentation metadata to DataFrame.attrs."""
+    owner_display_names = (
+        staff_volume.canonical_owners
+        if staff_volume is not None
+        else canonical_submitter_map(analytics, df)
+    )
+    count = int(len(analytics.exceptions))
+    return ObservationTableView(
+        exceptions=analytics.exceptions,
+        presentation=analytics.presentation,
+        owner_display_names=owner_display_names,
+        shown_count=count,
+        total_count=count,
+    )

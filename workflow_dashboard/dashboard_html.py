@@ -21,12 +21,15 @@ from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_views import (
+    EvaluationSummaryView,
     StaffActivityView,
     StaffVolumeView,
     TimeSeriesView,
     canonical_submitter_map,
     latest_daily_history,
     ordered_submitters,
+    prepare_evaluation_summary,
+    prepare_observations,
     prepare_staff_activity,
     prepare_staff_volume,
     prepare_time_series,
@@ -3433,16 +3436,21 @@ def _age_idle_action_matrix_card(
     """
 
 
-def _evaluation_type_count_pill(summary: pd.DataFrame) -> str:
-    if summary.empty or "total_count" not in summary.columns:
-        return _count_pill_text(0, "case", "cases")
-    type_count = int(len(summary))
-    total_cases = int(
-        pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum()
+def _evaluation_type_count_pill(
+    summary: pd.DataFrame,
+    *,
+    evaluation_view: EvaluationSummaryView | None = None,
+) -> str:
+    view = (
+        evaluation_view
+        if evaluation_view is not None
+        else prepare_evaluation_summary(summary)
     )
-    type_label = "type" if type_count == 1 else "types"
-    case_label = "case" if total_cases == 1 else "cases"
-    return f"{type_count:,} {type_label} · {total_cases:,} {case_label}"
+    if view.type_count <= 0:
+        return _count_pill_text(0, "case", "cases")
+    type_label = "type" if view.type_count == 1 else "types"
+    case_label = "case" if view.total_cases == 1 else "cases"
+    return f"{view.type_count:,} {type_label} · {view.total_cases:,} {case_label}"
 
 
 def _evaluation_pct_cell(rate: object) -> str:
@@ -3504,21 +3512,18 @@ def _evaluation_timing_cell(
     )
 
 
-def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
+def _evaluation_type_summary_html(
+    summary: pd.DataFrame,
+    *,
+    evaluation_view: EvaluationSummaryView | None = None,
+) -> str:
     table_copy = content.EVALUATION_TYPE_TABLE
-    required_columns = {
-        "evaluation_type",
-        "total_count",
-        "in_progress_count",
-        "completed_count",
-        "completion_rate",
-        "backlog_count",
-        "open_age_valid_count",
-        "median_open_age_days",
-        "completion_valid_count",
-        "median_completion_days",
-    }
-    if summary.empty or not required_columns.issubset(summary.columns):
+    view = (
+        evaluation_view
+        if evaluation_view is not None
+        else prepare_evaluation_summary(summary)
+    )
+    if not view.rows:
         return (
             '<div class="empty-table">' f"{html.escape(table_copy.empty_message)}</div>"
         )
@@ -3556,12 +3561,12 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
         "</svg>"
     )
     rows: list[str] = []
-    for _, row in summary.iterrows():
-        eval_type = str(row["evaluation_type"])
-        total_count = int(row["total_count"])
-        in_progress_count = int(row["in_progress_count"])
-        completed_count = int(row["completed_count"])
-        backlog_count = int(row["backlog_count"])
+    for row in view.rows:
+        eval_type = row.evaluation_type
+        total_count = row.total_count
+        in_progress_count = row.in_progress_count
+        completed_count = row.completed_count
+        backlog_count = row.backlog_count
         backlog_class = (
             "numeric-cell backlog-cell is-backlog"
             if backlog_count > 0
@@ -3581,18 +3586,18 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
             clickable_attr = ""
 
         sort_rate = (
-            f"{float(row['completion_rate']):.6f}"
-            if pd.notna(row["completion_rate"])
+            f"{row.completion_rate:.6f}"
+            if row.completion_rate is not None
             else ""
         )
         sort_open_age = (
-            f"{float(row['median_open_age_days']):.6f}"
-            if pd.notna(row["median_open_age_days"]) and in_progress_count > 0
+            f"{row.median_open_age_days:.6f}"
+            if row.median_open_age_days is not None and in_progress_count > 0
             else ""
         )
         sort_completion = (
-            f"{float(row['median_completion_days']):.6f}"
-            if pd.notna(row["median_completion_days"]) and completed_count > 0
+            f"{row.median_completion_days:.6f}"
+            if row.median_completion_days is not None and completed_count > 0
             else ""
         )
         row_attrs = (
@@ -3612,61 +3617,45 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
             f'<td class="numeric-cell">{total_count:,}</td>',
             f'<td class="numeric-cell">{in_progress_count:,}</td>',
             f'<td class="numeric-cell">{completed_count:,}</td>',
-            _evaluation_pct_cell(row["completion_rate"]),
+            _evaluation_pct_cell(row.completion_rate),
             f'<td class="{backlog_class}">{backlog_count:,}</td>',
             _evaluation_timing_cell(
-                row["median_open_age_days"],
-                int(row["open_age_valid_count"]),
+                row.median_open_age_days,
+                row.open_age_valid_count,
                 in_progress_count,
             ),
             _evaluation_timing_cell(
-                row["median_completion_days"],
-                int(row["completion_valid_count"]),
+                row.median_completion_days,
+                row.completion_valid_count,
                 completed_count,
             ),
         ]
         rows.append(f"<tr {row_attrs}>{''.join(cells)}</tr>")
 
     footer_html = ""
-    if len(summary) > 1:
-        overall_total = int(
-            pd.to_numeric(summary["total_count"], errors="coerce").fillna(0).sum()
-        )
-        overall_open = int(
-            pd.to_numeric(summary["in_progress_count"], errors="coerce").fillna(0).sum()
-        )
-        overall_completed = int(
-            pd.to_numeric(summary["completed_count"], errors="coerce").fillna(0).sum()
-        )
-        overall_backlog = int(
-            pd.to_numeric(summary["backlog_count"], errors="coerce").fillna(0).sum()
-        )
-        overall_rate = (overall_completed / overall_total) if overall_total else None
+    if view.totals is not None:
+        totals = view.totals
         overall_backlog_class = (
             "numeric-cell backlog-cell is-backlog"
-            if overall_backlog > 0
+            if totals.backlog_count > 0
             else "numeric-cell backlog-cell is-zero"
         )
-        overall_open_valid = summary.attrs.get("overall_open_age_valid_count")
-        overall_open_median = summary.attrs.get("overall_median_open_age_days")
-        overall_comp_valid = summary.attrs.get("overall_completion_valid_count")
-        overall_comp_median = summary.attrs.get("overall_median_completion_days")
         footer_cells = [
             '<th scope="row" class="evaluation-type-name">All types</th>',
-            f'<td class="numeric-cell">{overall_total:,}</td>',
-            f'<td class="numeric-cell">{overall_open:,}</td>',
-            f'<td class="numeric-cell">{overall_completed:,}</td>',
-            _evaluation_pct_cell(overall_rate),
-            f'<td class="{overall_backlog_class}">{overall_backlog:,}</td>',
+            f'<td class="numeric-cell">{totals.total_count:,}</td>',
+            f'<td class="numeric-cell">{totals.open_count:,}</td>',
+            f'<td class="numeric-cell">{totals.completed_count:,}</td>',
+            _evaluation_pct_cell(totals.completion_rate),
+            f'<td class="{overall_backlog_class}">{totals.backlog_count:,}</td>',
             _evaluation_timing_cell(
-                overall_open_median,
-                overall_open_valid,
-                overall_open,
+                totals.median_open_age_days,
+                totals.open_age_valid_count,
+                totals.open_count,
             ),
             _evaluation_timing_cell(
-                overall_comp_median,
-                overall_comp_valid,
-                overall_completed,
+                totals.median_completion_days,
+                totals.completion_valid_count,
+                totals.completed_count,
             ),
         ]
         footer_html = f"<tfoot><tr>{''.join(footer_cells)}</tr></tfoot>"
@@ -3678,13 +3667,22 @@ def _evaluation_type_summary_html(summary: pd.DataFrame) -> str:
     )
 
 
-def _evaluation_type_card(analytics: AnalyticsBundle) -> str:
+def _evaluation_type_card(
+    analytics: AnalyticsBundle,
+    *,
+    evaluation_view: EvaluationSummaryView | None = None,
+) -> str:
     """Render the Evaluation progress card with sorting and open-case drilldown."""
     table_copy = content.EVALUATION_TYPE_TABLE
     summary = analytics.chart_tables["evaluation_type_summary"]
-    count_pill = _evaluation_type_count_pill(summary)
+    view = (
+        evaluation_view
+        if evaluation_view is not None
+        else prepare_evaluation_summary(summary)
+    )
+    count_pill = _evaluation_type_count_pill(summary, evaluation_view=view)
     backlog_days = f"{analytics.presentation.backlog_age_days:g}"
-    table_markup = _evaluation_type_summary_html(summary)
+    table_markup = _evaluation_type_summary_html(summary, evaluation_view=view)
     scope_text = _status_filter_scope_text(analytics.presentation)
     scope_html = (
         f'<p class="eval-scope-note">{html.escape(scope_text)}</p>'
@@ -4683,10 +4681,18 @@ def render_dashboard(
         staff_activity=staff_activity,
         time_series=time_series,
     )
+    evaluation_view = prepare_evaluation_summary(
+        analytics.chart_tables["evaluation_type_summary"]
+    )
+    observations_view = prepare_observations(
+        analytics, staff_volume=staff_volume, df=df
+    )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"], analytics.chart_tables["age_idle_action_matrix"]
     )
-    evaluation_type_card = _evaluation_type_card(analytics)
+    evaluation_type_card = _evaluation_type_card(
+        analytics, evaluation_view=evaluation_view
+    )
     staff_volume_card = _staff_volume_card(
         divs["submitted_by_workload"], analytics, df, staff_volume=staff_volume
     )
@@ -4709,7 +4715,7 @@ def render_dashboard(
         ),
         quote=True,
     )
-    shown_exceptions = len(analytics.exceptions)
+    shown_exceptions = observations_view.shown_count
     page_copy = content.PAGE
     sections = content.SECTION_CONTENT
     evaluation_table_copy = content.EVALUATION_TYPE_TABLE
@@ -4717,7 +4723,7 @@ def render_dashboard(
     intro_html = '<p class="header-intro">A clear snapshot of transfer credit workload, progress, and cases to review.</p>'
     table_summary = observation_copy.summary_template.format(
         shown=shown_exceptions,
-        total=len(analytics.exceptions),
+        total=observations_view.total_count,
     )
     main_tabs = tab_bar(
         "sections",
@@ -4801,13 +4807,6 @@ def render_dashboard(
         lead_html=staff_date_exclusion_html,
         context=analytics.presentation,
     )
-    submitter_display_names = staff_volume.canonical_owners
-    exceptions_table_df = analytics.exceptions.copy(deep=False)
-    exceptions_table_df.attrs = {
-        **analytics.exceptions.attrs,
-        "presentation": analytics.presentation,
-        "submitter_display_names": submitter_display_names,
-    }
     html_text = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -4976,8 +4975,8 @@ def render_dashboard(
             <span class="card-count-pill">{html.escape(_count_pill_text(shown_exceptions, "case", "cases"))}</span>
           </div>
         </div>
-        {observation_controls(analytics.exceptions, owner_display_names=submitter_display_names)}
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Case observations; scroll to view all columns">{_table_html(exceptions_table_df)}</div>
+        {observation_controls(observations_view.exceptions, owner_display_names=observations_view.owner_display_names)}
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Case observations; scroll to view all columns">{_table_html(observations_view.exceptions, context=observations_view.presentation, owner_display_names=observations_view.owner_display_names)}</div>
         <div class="table-card-footer">
           <span class="table-summary" role="status" aria-live="polite">{html.escape(table_summary)}</span>
           <span class="print-table-summary">{html.escape(table_summary)}</span>
