@@ -27,6 +27,7 @@ from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_views import (
     EvaluationSummaryView,
+    OpenCaseRow,
     StaffActivityView,
     StaffVolumeView,
     TimeSeriesView,
@@ -36,6 +37,7 @@ from .dashboard_views import (
     ordered_submitters,
     prepare_evaluation_summary,
     prepare_observations,
+    prepare_open_case_rows,
     prepare_staff_activity,
     prepare_staff_volume,
     prepare_time_series,
@@ -53,8 +55,6 @@ from .dashboard_observations import (
 from .analytics import (
     AGING_BAND_LABELS,
     AnalyticsBundle,
-    _evaluation_type,
-    canonical_submitter,
     submitter_display_map,
 )
 from .number_format import format_one_decimal
@@ -3646,6 +3646,7 @@ def _evaluation_type_card(
     analytics: AnalyticsBundle,
     *,
     evaluation_view: EvaluationSummaryView | None = None,
+    open_case_rows: tuple[OpenCaseRow, ...] | None = None,
     scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the Evaluation progress card with sorting and open-case drilldown."""
@@ -3682,71 +3683,12 @@ def _evaluation_type_card(
       </div>
     """
 
-    open_cases = analytics.in_the_works
-    backlog_index = set(analytics.backlog.index) if not analytics.backlog.empty else set()
-    drilldown_rows: list[dict[str, object]] = []
-    if not open_cases.empty:
-        last_activity_labels = (
-            dashboard_time_series(open_cases["last_activity_at"])
-            .dt.strftime("%Y-%m-%d %I:%M %p %Z")
-            .fillna("")
-            .tolist()
-            if "last_activity_at" in open_cases.columns
-            else [""] * len(open_cases)
-        )
-        age_vals = (
-            pd.to_numeric(open_cases["age_days"], errors="coerce").tolist()
-            if "age_days" in open_cases.columns
-            else [float("nan")] * len(open_cases)
-        )
-        idle_vals = (
-            pd.to_numeric(open_cases["idle_days"], errors="coerce").tolist()
-            if "idle_days" in open_cases.columns
-            else [float("nan")] * len(open_cases)
-        )
-        record_ids = (
-            open_cases["record_id"].tolist()
-            if "record_id" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        item_labels = (
-            open_cases["item_label"].tolist()
-            if "item_label" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        step_names = (
-            open_cases["step_name"].tolist()
-            if "step_name" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        for idx, record_id, raw_label, raw_step, age_val, idle_val, last_activity_label in zip(
-            open_cases.index.tolist(),
-            record_ids,
-            item_labels,
-            step_names,
-            age_vals,
-            idle_vals,
-            last_activity_labels,
-        ):
-            record_text = (
-                content.COMMON.missing_value
-                if record_id is None or pd.isna(record_id) or not str(record_id).strip()
-                else str(record_id).strip()
-            )
-            drilldown_rows.append(
-                {
-                    "evaluation_type": _evaluation_type(raw_label),
-                    "record_id": record_text,
-                    "item_label": observation_value("item_label", raw_label),
-                    "step_name": observation_value("step_name", raw_step),
-                    "age_days": None if pd.isna(age_val) else float(age_val),
-                    "idle_days": None if pd.isna(idle_val) else float(idle_val),
-                    "age_label": format_one_decimal(age_val, suffix=" days", missing="—"),
-                    "idle_label": format_one_decimal(idle_val, suffix=" days", missing="—"),
-                    "last_activity_at": last_activity_label,
-                    "is_backlog": idx in backlog_index,
-                }
-            )
+    rows = (
+        open_case_rows
+        if open_case_rows is not None
+        else prepare_open_case_rows(analytics)
+    )
+    drilldown_rows = [row.to_evaluation_dict() for row in rows]
     drilldown_json = _json_for_script(drilldown_rows)
     card_body = f"""
       <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(table_copy.title)}">
@@ -4041,6 +3983,7 @@ def _staff_volume_card(
     df: pd.DataFrame,
     *,
     staff_volume: StaffVolumeView | None = None,
+    open_case_rows: tuple[OpenCaseRow, ...] | None = None,
     scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the stacked Submission volume by staff card with inline open-case drilldown."""
@@ -4056,7 +3999,6 @@ def _staff_volume_card(
     count_pill = _staff_volume_count_pill(workload, staff_volume=volume_view)
     backlog_days = f"{analytics.presentation.backlog_age_days:g}"
 
-    canonical_owners = volume_view.canonical_owners
     total_cases = volume_view.total_cases
     open_total = volume_view.open_total
     completed_total = volume_view.completed_total
@@ -4092,82 +4034,12 @@ def _staff_volume_card(
         else ""
     )
 
-    open_cases = analytics.in_the_works
-    backlog_index = set(analytics.backlog.index) if not analytics.backlog.empty else set()
-    drilldown_rows: list[dict[str, object]] = []
-    if not open_cases.empty:
-        raw_open_owners = (
-            open_cases["owner"].tolist()
-            if "owner" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        normalized_owners = [
-            canonical_submitter(raw_owner, canonical_owners)
-            for raw_owner in raw_open_owners
-        ]
-        last_activity_labels = (
-            dashboard_time_series(open_cases["last_activity_at"])
-            .dt.strftime("%Y-%m-%d %I:%M %p %Z")
-            .fillna("")
-            .tolist()
-            if "last_activity_at" in open_cases.columns
-            else [""] * len(open_cases)
-        )
-        age_vals = (
-            pd.to_numeric(open_cases["age_days"], errors="coerce").tolist()
-            if "age_days" in open_cases.columns
-            else [float("nan")] * len(open_cases)
-        )
-        idle_vals = (
-            pd.to_numeric(open_cases["idle_days"], errors="coerce").tolist()
-            if "idle_days" in open_cases.columns
-            else [float("nan")] * len(open_cases)
-        )
-        record_ids = (
-            open_cases["record_id"].tolist()
-            if "record_id" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        item_labels = (
-            open_cases["item_label"].tolist()
-            if "item_label" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        step_names = (
-            open_cases["step_name"].tolist()
-            if "step_name" in open_cases.columns
-            else [None] * len(open_cases)
-        )
-        for idx, record_id, raw_label, raw_step, age_val, idle_val, owner_name, last_activity_label in zip(
-            open_cases.index.tolist(),
-            record_ids,
-            item_labels,
-            step_names,
-            age_vals,
-            idle_vals,
-            normalized_owners,
-            last_activity_labels,
-        ):
-            canonical_owner = owner_name
-            record_text = (
-                content.COMMON.missing_value
-                if record_id is None or pd.isna(record_id) or not str(record_id).strip()
-                else str(record_id).strip()
-            )
-            drilldown_rows.append(
-                {
-                    "owner": canonical_owner,
-                    "record_id": record_text,
-                    "item_label": observation_value("item_label", raw_label),
-                    "step_name": observation_value("step_name", raw_step),
-                    "age_days": None if pd.isna(age_val) else float(age_val),
-                    "idle_days": None if pd.isna(idle_val) else float(idle_val),
-                    "age_label": format_one_decimal(age_val, suffix=" days", missing="—"),
-                    "idle_label": format_one_decimal(idle_val, suffix=" days", missing="—"),
-                    "last_activity_at": last_activity_label,
-                    "is_backlog": idx in backlog_index,
-                }
-            )
+    rows = (
+        open_case_rows
+        if open_case_rows is not None
+        else prepare_open_case_rows(analytics, staff_volume=volume_view, df=df)
+    )
+    drilldown_rows = [row.to_staff_dict() for row in rows]
     drilldown_json = _json_for_script(drilldown_rows)
 
     card_body = f"""
@@ -4649,19 +4521,26 @@ def render_dashboard(
     observations_view = prepare_observations(
         analytics, staff_volume=staff_volume, df=df
     )
+    open_case_rows = prepare_open_case_rows(
+        analytics, staff_volume=staff_volume, df=df
+    )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"],
         analytics.chart_tables["age_idle_action_matrix"],
         scripts=scripts,
     )
     evaluation_type_card = _evaluation_type_card(
-        analytics, evaluation_view=evaluation_view, scripts=scripts
+        analytics,
+        evaluation_view=evaluation_view,
+        open_case_rows=open_case_rows,
+        scripts=scripts,
     )
     staff_volume_card = _staff_volume_card(
         divs["submitted_by_workload"],
         analytics,
         df,
         staff_volume=staff_volume,
+        open_case_rows=open_case_rows,
         scripts=scripts,
     )
     print_script = export_script(_json_for_script)

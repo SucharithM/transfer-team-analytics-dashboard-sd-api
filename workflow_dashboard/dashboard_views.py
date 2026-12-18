@@ -12,7 +12,13 @@ import math
 import pandas as pd
 
 from . import dashboard_content as content
-from .analytics import AnalyticsBundle, canonical_submitter, submitter_display_map
+from .analytics import (
+    AnalyticsBundle,
+    canonical_submitter,
+    parse_evaluation_type,
+    submitter_display_map,
+)
+from .number_format import format_one_decimal
 from .time_utils import dashboard_time_series, dashboard_timestamp
 
 
@@ -832,3 +838,182 @@ def prepare_observations(
         shown_count=count,
         total_count=count,
     )
+
+
+OPEN_CASE_FIELDS = (
+    "record_id",
+    "item_label",
+    "step_name",
+    "age_days",
+    "idle_days",
+    "age_label",
+    "idle_label",
+    "last_activity_at",
+    "evaluation_type",
+    "owner",
+    "is_backlog",
+)
+
+
+@dataclass(frozen=True)
+class OpenCaseRow:
+    """Allowlisted open-case record shared by Evaluation Types and Staff drilldowns."""
+
+    record_id: str
+    item_label: str
+    step_name: str
+    age_days: float | None
+    idle_days: float | None
+    age_label: str
+    idle_label: str
+    last_activity_at: str
+    evaluation_type: str
+    owner: str
+    is_backlog: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "record_id": self.record_id,
+            "item_label": self.item_label,
+            "step_name": self.step_name,
+            "age_days": self.age_days,
+            "idle_days": self.idle_days,
+            "age_label": self.age_label,
+            "idle_label": self.idle_label,
+            "last_activity_at": self.last_activity_at,
+            "evaluation_type": self.evaluation_type,
+            "owner": self.owner,
+            "is_backlog": self.is_backlog,
+        }
+
+    def to_evaluation_dict(self) -> dict[str, object]:
+        return {
+            "evaluation_type": self.evaluation_type,
+            "record_id": self.record_id,
+            "item_label": self.item_label,
+            "step_name": self.step_name,
+            "age_days": self.age_days,
+            "idle_days": self.idle_days,
+            "age_label": self.age_label,
+            "idle_label": self.idle_label,
+            "last_activity_at": self.last_activity_at,
+            "is_backlog": self.is_backlog,
+        }
+
+    def to_staff_dict(self) -> dict[str, object]:
+        return {
+            "owner": self.owner,
+            "record_id": self.record_id,
+            "item_label": self.item_label,
+            "step_name": self.step_name,
+            "age_days": self.age_days,
+            "idle_days": self.idle_days,
+            "age_label": self.age_label,
+            "idle_label": self.idle_label,
+            "last_activity_at": self.last_activity_at,
+            "is_backlog": self.is_backlog,
+        }
+
+
+def _clean_text(value: object, *, missing: str = "") -> str:
+    if value is None or pd.isna(value):
+        return missing
+    text = str(value).strip()
+    return text if text else missing
+
+
+def prepare_open_case_rows(
+    analytics: AnalyticsBundle,
+    *,
+    staff_volume: StaffVolumeView | None = None,
+    df: pd.DataFrame | None = None,
+) -> tuple[OpenCaseRow, ...]:
+    """Build the single allowlisted open-case dataset shared by drilldown panels."""
+    open_cases = analytics.in_the_works
+    if open_cases.empty:
+        return ()
+
+    canonical_owners = (
+        staff_volume.canonical_owners
+        if staff_volume is not None
+        else canonical_submitter_map(analytics, df)
+    )
+    backlog_index = (
+        set(analytics.backlog.index) if not analytics.backlog.empty else set()
+    )
+
+    last_activity_labels = (
+        dashboard_time_series(open_cases["last_activity_at"])
+        .dt.strftime("%Y-%m-%d %I:%M %p %Z")
+        .fillna("")
+        .tolist()
+        if "last_activity_at" in open_cases.columns
+        else [""] * len(open_cases)
+    )
+    age_vals = (
+        pd.to_numeric(open_cases["age_days"], errors="coerce").tolist()
+        if "age_days" in open_cases.columns
+        else [float("nan")] * len(open_cases)
+    )
+    idle_vals = (
+        pd.to_numeric(open_cases["idle_days"], errors="coerce").tolist()
+        if "idle_days" in open_cases.columns
+        else [float("nan")] * len(open_cases)
+    )
+    record_ids = (
+        open_cases["record_id"].tolist()
+        if "record_id" in open_cases.columns
+        else [None] * len(open_cases)
+    )
+    item_labels = (
+        open_cases["item_label"].tolist()
+        if "item_label" in open_cases.columns
+        else [None] * len(open_cases)
+    )
+    step_names = (
+        open_cases["step_name"].tolist()
+        if "step_name" in open_cases.columns
+        else [None] * len(open_cases)
+    )
+    raw_owners = (
+        open_cases["owner"].tolist()
+        if "owner" in open_cases.columns
+        else [None] * len(open_cases)
+    )
+
+    rows: list[OpenCaseRow] = []
+    for (
+        idx,
+        record_id,
+        raw_label,
+        raw_step,
+        raw_owner,
+        age_val,
+        idle_val,
+        last_activity_label,
+    ) in zip(
+        open_cases.index.tolist(),
+        record_ids,
+        item_labels,
+        step_names,
+        raw_owners,
+        age_vals,
+        idle_vals,
+        last_activity_labels,
+    ):
+        rows.append(
+            OpenCaseRow(
+                record_id=_clean_text(record_id, missing=content.COMMON.missing_value),
+                item_label=_clean_text(raw_label, missing=""),
+                step_name=_clean_text(raw_step, missing="No step"),
+                age_days=None if pd.isna(age_val) else float(age_val),
+                idle_days=None if pd.isna(idle_val) else float(idle_val),
+                age_label=format_one_decimal(age_val, suffix=" days", missing="—"),
+                idle_label=format_one_decimal(idle_val, suffix=" days", missing="—"),
+                last_activity_at=last_activity_label,
+                evaluation_type=parse_evaluation_type(raw_label),
+                owner=canonical_submitter(raw_owner, canonical_owners),
+                is_backlog=idx in backlog_index,
+            )
+        )
+    return tuple(rows)

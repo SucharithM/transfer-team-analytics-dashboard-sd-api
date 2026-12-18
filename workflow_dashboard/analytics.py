@@ -440,7 +440,7 @@ def _completion_days(df: pd.DataFrame) -> pd.Series:
     return (last_activity_at - submitted_at).dt.total_seconds() / 86400
 
 
-def _evaluation_type(value: object) -> str:
+def parse_evaluation_type(value: object) -> str:
     """Parse the non-PII evaluation type from a package label."""
 
     if value is None or pd.isna(value):
@@ -450,6 +450,9 @@ def _evaluation_type(value: object) -> str:
         return COMMON.unclassified_evaluation_type
     evaluation_type = _EVALUATION_TYPE_SUFFIX.sub("", parts[0]).strip()
     return evaluation_type or COMMON.unclassified_evaluation_type
+
+
+_evaluation_type = parse_evaluation_type
 
 
 def _evaluation_type_summary(

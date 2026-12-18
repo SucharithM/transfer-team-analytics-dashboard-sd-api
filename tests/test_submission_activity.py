@@ -555,3 +555,40 @@ def test_prepared_staff_views_reconcile_periods_and_preserve_inputs() -> None:
 
     pd.testing.assert_frame_equal(df, original_df)
     assert df.attrs == {"source_tag": "preserved"}
+
+
+def test_staff_drilldown_uses_shared_open_case_rows_with_canonical_owners(tmp_path) -> None:
+    import json
+
+    from workflow_dashboard.dashboard_views import (
+        prepare_open_case_rows,
+        prepare_staff_volume,
+    )
+
+    df = _multi_year_cases()
+    # Nonconsecutive index plus a completed-case spelling that must govern the open case.
+    df.index = pd.Index([11, 22, 33, 44, 55, 66, 77, 88, 99])
+    df.loc[11, "owner"] = "staff member a"
+    analytics = build_analytics(df, config=DashboardConfig(), generated_at=AS_OF)
+    staff_volume = prepare_staff_volume(analytics, df)
+    rows = prepare_open_case_rows(analytics, staff_volume=staff_volume, df=df)
+
+    assert len(rows) == staff_volume.open_total == 3
+    by_id = {row.record_id: row for row in rows}
+    assert by_id["pkg-a-recent"].owner == "Staff Member A"
+    assert by_id["pkg-a-recent"].is_backlog is False
+    assert by_id["pkg-a-backlog"].owner == "Staff Member A"
+    assert by_id["pkg-a-backlog"].is_backlog is True
+    assert by_id["pkg-missing-0"].owner == MISSING_SUBMITTER
+    assert by_id["pkg-missing-0"].is_backlog is True
+
+    _, report_path = _render_report(tmp_path, df=df)
+    markup = report_path.read_text(encoding="utf-8")
+    staff_payload = json.loads(
+        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+    )
+    assert staff_payload == [row.to_staff_dict() for row in rows]
+    for summary_row in staff_volume.rows:
+        matching = [item for item in staff_payload if item["owner"] == summary_row.owner]
+        assert len(matching) == summary_row.open_count
+        assert sum(1 for item in matching if item["is_backlog"]) == summary_row.backlog_count
