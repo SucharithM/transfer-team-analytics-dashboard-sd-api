@@ -23,6 +23,7 @@ SCRIPT_ASSETS: tuple[str, ...] = (
     "scripts/observations.js",
     "scripts/tooltips.js",
     "scripts/responsive.js",
+    "scripts/navigation.js",
 )
 
 _SCRIPT_TAG_RE = re.compile(

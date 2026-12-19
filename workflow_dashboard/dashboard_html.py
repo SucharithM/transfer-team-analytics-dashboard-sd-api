@@ -21,7 +21,7 @@ from .dashboard_assets import (
     content_security_policy_for_markup,
     json_for_script,
 )
-from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
+from .dashboard_navigation import tab_bar
 from .dashboard_print import export_script
 from .dashboard_data import chart_data
 from .dashboard_drilldowns import open_case_drilldown_section
@@ -3941,7 +3941,7 @@ def render_dashboard(
             scripts.register_script_asset("scripts/tooltips.js"),
             scripts.register_script_asset("scripts/risk.js"),
             scripts.register_script_asset("scripts/drilldowns.js"),
-            scripts.register_fragment(NAVIGATION_SCRIPT),
+            scripts.register_script_asset("scripts/navigation.js"),
             scripts.register_script_asset("scripts/categories.js"),
             scripts.register_script_asset("scripts/trends.js"),
             scripts.register_script_asset("scripts/chart-data.js"),
