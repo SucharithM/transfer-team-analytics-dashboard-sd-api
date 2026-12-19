@@ -90,3 +90,48 @@ approximate interim workflow steps.
 Run `python -m pytest -q tests/test_synthetic_preview.py` to test the generator.
 With `DASHBOARD_PDF_BROWSER` set, this also checks 10,000-case mixed and edge
 previews at desktop and phone widths.
+
+## Dashboard architecture and offline assets
+
+Standalone HTML report generation is split by responsibility while keeping the
+public entry point `workflow_dashboard.dashboard_html.render_dashboard(...)`
+unchanged:
+
+- `dashboard_views.py`: prepares shared, reconciled presentation data once from
+  analytics, the filtered population, and history without HTML or Plotly.
+- `charts/`: builds Plotly figures by feature (`common.py`, `workload.py`,
+  `submissions.py`, `aging.py`, `risk.py`, `trends.py`) and isolates ordered
+  `to_html` embedding and CSP script collection in `embed.py`.
+- `dashboard_components.py`, `dashboard_sections.py`, `dashboard_drilldowns.py`,
+  `dashboard_observations.py`, `dashboard_data.py`, `dashboard_navigation.py`:
+  render reusable HTML widgets, the seven ordered report panels, and accessible
+  data disclosures.
+- `dashboard_assets.py` and `scripts/*.js`: load explicitly listed UTF-8 vanilla
+  JavaScript assets, serialize inert JSON safely, and build the report Content
+  Security Policy strictly from registered scripts.
+- `dashboard_html.py`: orchestrates preparation, charts, sections, document
+  shell, CSP, and the final UTF-8 LF write.
+
+### Enrolling a new script or source file
+
+1. Add any new package-relative JavaScript asset to `SCRIPT_ASSETS` in
+   [`workflow_dashboard/dashboard_assets.py`](../workflow_dashboard/dashboard_assets.py)
+   in runtime execution order (keep drilldowns and Risk ahead of
+   `scripts/navigation.js` so deep-link handlers are bound before initial hash
+   activation).
+2. Add every new `.py` or `.js` file to `CODE_FILES` in
+   [`workflow_dashboard/diagnostics.py`](../workflow_dashboard/diagnostics.py) so
+   the code-only build fingerprint tracks it.
+3. [`packaging/WorkflowTransferDashboard.spec`](../packaging/WorkflowTransferDashboard.spec)
+   parses `SCRIPT_ASSETS` directly via AST without importing the dashboard, so
+   enrolled scripts are automatically staged into the PyInstaller bundle.
+4. Run `python -m pytest -q tests/test_dashboard_assets.py tests/test_diagnostics.py tests/test_audit_remediation.py`
+   and browser tests with `DASHBOARD_PDF_BROWSER=chrome` (or `msedge` on Windows)
+   to verify asset loading, CSP hashes, and packaging inventory.
+
+### Template engine decision
+
+Jinja2 remains deferred. After moving data preparation, charts, reusable
+components, section renderers, and browser scripts into focused modules, the
+remaining HTML assembly is small, explicit, and verified with `html.escape` and
+inert JSON encoding without adding a new runtime or PyInstaller dependency.
