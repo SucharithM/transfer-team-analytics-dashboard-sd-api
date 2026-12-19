@@ -14,7 +14,9 @@ from workflow_dashboard.analytics import (
 )
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_content import action_bucket_labels
-from workflow_dashboard.dashboard_html import _category_color, _workload_bar_chart, _age_idle_action_matrix_chart
+from workflow_dashboard.charts.common import category_color as _category_color
+from workflow_dashboard.charts.workload import workload_bar_chart as _workload_bar_chart
+from workflow_dashboard.dashboard_html import _age_idle_action_matrix_chart
 from workflow_dashboard.history import (
     build_metric_definition,
     load_history,

@@ -3,13 +3,15 @@ import pandas as pd
 from workflow_dashboard import theme
 from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
 
-from workflow_dashboard.dashboard_html import (
-    _aging_by_step_chart,
-    _bar_chart,
-    _category_color,
-    _submitted_by_date_heatmap,
-    _workload_bar_chart,
+from workflow_dashboard.charts.common import category_color as _category_color
+from workflow_dashboard.charts.submissions import (
+    submitted_by_date_heatmap as _submitted_by_date_heatmap,
 )
+from workflow_dashboard.charts.workload import (
+    bar_chart as _bar_chart,
+    workload_bar_chart as _workload_bar_chart,
+)
+from workflow_dashboard.dashboard_html import _aging_by_step_chart
 
 
 def test_staff_category_charts_use_the_standard_roster_palette() -> None:

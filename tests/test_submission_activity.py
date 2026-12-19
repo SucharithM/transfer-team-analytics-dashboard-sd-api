@@ -13,10 +13,12 @@ from workflow_dashboard.dashboard_content import (
     MISSING_SUBMITTER,
     SUBMISSION_ACTIVITY_NOTE,
 )
+from workflow_dashboard.charts.submissions import (
+    submitted_by_date_activity_views as _submitted_by_date_activity_views,
+    submitted_by_workload_chart as _submitted_by_workload_chart,
+)
 from workflow_dashboard.dashboard_html import (
     _ordered_submitters,
-    _submitted_by_date_activity_views,
-    _submitted_by_workload_chart,
     render_dashboard,
 )
 from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401

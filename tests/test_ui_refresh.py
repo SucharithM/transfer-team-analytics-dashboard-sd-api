@@ -26,7 +26,7 @@ def test_risk_drilldown_includes_label_without_changing_hover_fields():
 
 def test_pastel_labels_and_outlines_have_sufficient_contrast():
     from workflow_dashboard import theme
-    from workflow_dashboard.dashboard_html import CATEGORY_TOKENS
+    from workflow_dashboard.charts.common import CATEGORY_TOKENS
     def luminance(color):
         rgb = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
@@ -51,7 +51,7 @@ def test_missing_filter_options_and_labels_are_safe():
 
 
 def test_workflow_role_colors_stay_consistent_when_counts_change():
-    from workflow_dashboard.dashboard_html import _workload_bar_chart
+    from workflow_dashboard.charts.workload import workload_bar_chart as _workload_bar_chart
     def colors(counts):
         chart = _workload_bar_chart(
             pd.DataFrame({'step': ['Transcript Evaluator', 'Faculty Evaluator - Initial Review'], 'count': counts}),

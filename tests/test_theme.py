@@ -22,7 +22,7 @@ def test_report_embeds_the_stylesheet_and_has_no_authored_inline_styles(tmp_path
     assert '<link rel="stylesheet"' not in markup
     # Plotly generates its own styles; application markup only supplies data/classes.
     package = Path(theme.__file__).parent
-    for path in package.glob("*.py"):
+    for path in package.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert not re.search(r"#[0-9a-fA-F]{3,8}\b|\bstyle\s*=", node.value), path.name
@@ -42,7 +42,8 @@ def test_editing_the_css_updates_chart_and_workbook_styles(tmp_path):
     subprocess.run([sys.executable, "-c", """
 import pandas as pd
 from openpyxl import Workbook
-from workflow_dashboard.dashboard_html import _bar_chart, _category_color
+from workflow_dashboard.charts.common import category_color as _category_color
+from workflow_dashboard.charts.workload import bar_chart as _bar_chart
 from workflow_dashboard.excel_export import _style_sheet, _write_dataframe
 from workflow_dashboard.theme import STYLESHEET, value
 

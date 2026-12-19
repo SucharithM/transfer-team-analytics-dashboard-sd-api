@@ -2,11 +2,11 @@ import pandas as pd
 import pytest
 
 from workflow_dashboard import theme
-from workflow_dashboard.dashboard_html import (
-    _status_mix_visual,
-    _workflow_step_role_color,
-    _workload_bar_chart,
+from workflow_dashboard.charts.common import (
+    workflow_step_role_color as _workflow_step_role_color,
 )
+from workflow_dashboard.charts.workload import workload_bar_chart as _workload_bar_chart
+from workflow_dashboard.dashboard_html import _status_mix_visual
 
 
 def test_workload_bar_chart_orders_and_displays_counts_and_shares() -> None:

@@ -72,6 +72,8 @@ CODE_FILES = ('__init__.py', 'diagnostics.py', 'diagnostics_ui.py', 'build_ident
     'scripts/trends.js', 'scripts/chart-data.js', 'scripts/observations.js',
     'scripts/tooltips.js', 'scripts/responsive.js', 'scripts/navigation.js',
     'scripts/print.js',
+    'charts/__init__.py', 'charts/common.py', 'charts/workload.py',
+    'charts/submissions.py',
     'security_utils.py', 'theme.py', 'styles.css', 'number_format.py',
     'time_utils.py', '__main__.py')
 _current = ContextVar('safe_diagnostic_emitter', default=None)
