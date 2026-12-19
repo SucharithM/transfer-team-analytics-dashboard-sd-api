@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 
 from .. import dashboard_content as content
 from .. import theme
+from ..dashboard_views import sort_staff_counts
 from ..number_format import format_one_decimal
 from .common import TEXT, base_layout, category_colors, empty_figure, wrap_label
 
@@ -131,32 +132,20 @@ def workload_bar_chart(
 
     if preordered:
         ordered = table.reset_index(drop=True)
+    elif color_dimension in ("staff", "staff_uniform"):
+        ordered = sort_staff_counts(table, label_col=label_col, value_col=value_col)
     else:
         ordered = table.copy()
         ordered["_sort_label"] = ordered[label_col].astype(str).str.casefold()
-        if color_dimension in ("staff", "staff_uniform"):
-            ordered["_is_missing"] = ordered[label_col].astype(str).eq(
-                content.MISSING_SUBMITTER
+        ordered = (
+            ordered.sort_values(
+                [value_col, "_sort_label"],
+                ascending=[False, True],
+                kind="stable",
             )
-            ordered = (
-                ordered.sort_values(
-                    ["_is_missing", value_col, "_sort_label"],
-                    ascending=[True, False, True],
-                    kind="stable",
-                )
-                .drop(columns=["_is_missing", "_sort_label"])
-                .reset_index(drop=True)
-            )
-        else:
-            ordered = (
-                ordered.sort_values(
-                    [value_col, "_sort_label"],
-                    ascending=[False, True],
-                    kind="stable",
-                )
-                .drop(columns="_sort_label")
-                .reset_index(drop=True)
-            )
+            .drop(columns="_sort_label")
+            .reset_index(drop=True)
+        )
     raw_labels = [str(value) for value in ordered[label_col]]
     values = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
     total = float(values.sum())

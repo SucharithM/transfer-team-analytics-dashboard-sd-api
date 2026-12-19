@@ -826,11 +826,29 @@ def _median_by(
     ).reset_index(drop=True)
 
 
+def normalize_submitter_text(value: object) -> str:
+    """Return whitespace-normalized submitter text, or empty string when missing."""
+    if value is None or pd.isna(value):
+        return ""
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+def _normalized_submitter_series(df: pd.DataFrame) -> pd.Series:
+    """Return a whitespace-normalized string series aligned to df.index."""
+    if df.empty or "owner" not in df.columns:
+        return pd.Series("", index=df.index, dtype="string")
+    return (
+        df["owner"]
+        .astype("string")
+        .str.replace(r"\s+", " ", regex=True)
+        .str.strip()
+        .fillna("")
+    )
+
+
 def submitter_display_map(df: pd.DataFrame) -> dict[str, str]:
     """Map normalized submitter keys to canonical display names for a population."""
-    owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
-    names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
-    names = names.fillna("")
+    names = _normalized_submitter_series(df)
     display_names = {"": MISSING_SUBMITTER}
     for name in sorted(names.unique()):
         # Pick the same spelling for case variants regardless of API record order.
@@ -843,9 +861,7 @@ def canonical_submitter(
     display_names: dict[str, str] | None = None,
 ) -> str:
     """Resolve a raw submitter value to its canonical display name."""
-    if value is None or pd.isna(value):
-        return MISSING_SUBMITTER
-    cleaned = re.sub(r"\s+", " ", str(value)).strip()
+    cleaned = normalize_submitter_text(value)
     if not cleaned:
         return MISSING_SUBMITTER
     key = cleaned.casefold()
@@ -855,9 +871,7 @@ def canonical_submitter(
 
 
 def _submitter_names(df: pd.DataFrame) -> pd.Series:
-    owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
-    names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
-    names = names.fillna("")
+    names = _normalized_submitter_series(df)
     display_names = submitter_display_map(df)
     return names.str.casefold().map(display_names)
 

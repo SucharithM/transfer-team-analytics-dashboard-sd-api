@@ -397,3 +397,58 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     # customdata entries: [owner, total, open, completed, backlog, share]
     assert '["MISSING NAME DATA","1","1","0","1","50.0%"]' in workload_div
     assert '["Missing Name Data","1","1","0","1","50.0%"]' in workload_div
+
+
+def test_input_contract_preserves_literal_missing_phrase_as_nonblank_text():
+    from workflow_dashboard.normalization import normalize_records
+
+    raw_records = [
+        {"packageID": "p-exact", "submittedBy": "Missing Name Data", "stepName": "Review"},
+        {"packageID": "p-upper", "submittedBy": "MISSING NAME DATA", "stepName": "Review"},
+        {"packageID": "p-padded", "submittedBy": "  Missing  Name  Data  ", "stepName": "Review"},
+        {"packageID": "p-disamb", "submittedBy": "Missing Name Data (named)", "stepName": "Review"},
+        {"packageID": "p-none", "submittedBy": None, "stepName": "Review"},
+        {"packageID": "p-blank", "submittedBy": "   ", "stepName": "Review"},
+        {"packageID": "p-null", "submittedBy": "null", "stepName": "Review"},
+    ]
+    df = normalize_records(raw_records, DashboardConfig(), generated_at=GENERATED_AT)
+    by_id = df.set_index("record_id")["owner"].to_dict()
+    assert by_id["p-exact"] == "Missing Name Data"
+    assert by_id["p-upper"] == "MISSING NAME DATA"
+    assert by_id["p-padded"] == "Missing  Name  Data"
+    assert by_id["p-disamb"] == "Missing Name Data (named)"
+    assert pd.isna(by_id["p-none"])
+    assert pd.isna(by_id["p-blank"])
+    assert pd.isna(by_id["p-null"])
+
+
+def test_shared_normalization_and_ordering_preserve_shuffled_nonconsecutive_indexes():
+    from workflow_dashboard.dashboard_views import ordered_submitters, sort_staff_counts
+
+    rows = [
+        {"owner": "  alex   smith ", "count": 2},
+        {"owner": "Alex Smith", "count": 2},
+        {"owner": "Morgan Lee", "count": 2},
+        {"owner": "Zed Zero", "count": 0},
+        {"owner": None, "count": 5},
+    ]
+    df_a = pd.DataFrame(rows, index=[10, 42, 7, 99, 3])
+    df_b = df_a.iloc[::-1].copy()
+    names_a = _submitter_names(df_a)
+    names_b = _submitter_names(df_b)
+    assert names_a.loc[10] == names_a.loc[42] == "Alex Smith"
+    assert names_b.loc[10] == names_b.loc[42] == "Alex Smith"
+    assert names_a.loc[3] == "Missing Name Data"
+
+    counts = pd.DataFrame(
+        {
+            "owner": ["Missing Name Data", "Morgan Lee", "Alex Smith", "Zed Zero"],
+            "count": [50, 2, 2, 0],
+        },
+        index=[8, 3, 1, 9],
+    )
+    expected_order = ["Alex Smith", "Morgan Lee", "Zed Zero", "Missing Name Data"]
+    assert ordered_submitters(counts) == expected_order
+    assert sort_staff_counts(counts)["owner"].tolist() == expected_order
+    chart = _workload_bar_chart(counts, "owner", "count", "Staff", color_dimension="staff_uniform")
+    assert [label.replace("<br>", " ") for label in chart.data[0].y] == expected_order

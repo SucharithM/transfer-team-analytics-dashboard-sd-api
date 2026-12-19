@@ -15,6 +15,7 @@ from . import dashboard_content as content
 from .analytics import (
     AnalyticsBundle,
     canonical_submitter,
+    normalize_submitter_text,
     parse_evaluation_type,
     submitter_display_map,
 )
@@ -68,20 +69,37 @@ class StaffVolumeView:
         return {row.owner: row.backlog_count for row in self.rows}
 
 
+def sort_staff_counts(
+    table: pd.DataFrame,
+    *,
+    label_col: str = "owner",
+    value_col: str = "count",
+) -> pd.DataFrame:
+    """Sort staff count rows by count descending, casefold ascending, with Missing Name Data last."""
+    if table.empty or not {label_col, value_col}.issubset(table.columns):
+        return table.copy().reset_index(drop=True)
+    ordered = table.copy()
+    labels = ordered[label_col].astype(str)
+    ordered[label_col] = labels
+    ordered[value_col] = pd.to_numeric(ordered[value_col], errors="coerce").fillna(0)
+    ordered["_is_missing"] = labels.eq(content.MISSING_SUBMITTER)
+    ordered["_sort_label"] = labels.str.casefold()
+    return (
+        ordered.sort_values(
+            ["_is_missing", value_col, "_sort_label"],
+            ascending=[True, False, True],
+            kind="stable",
+        )
+        .drop(columns=["_is_missing", "_sort_label"])
+        .reset_index(drop=True)
+    )
+
+
 def ordered_submitters(table: pd.DataFrame) -> list[str]:
     """Return submitters sorted by volume descending with Missing Name Data pinned last."""
     if table.empty or not {"owner", "count"}.issubset(table.columns):
         return []
-    ordered = table[["owner", "count"]].copy()
-    ordered["owner"] = ordered["owner"].astype(str)
-    ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0)
-    ordered["_is_missing"] = ordered["owner"].eq(content.MISSING_SUBMITTER)
-    ordered["_sort_label"] = ordered["owner"].str.casefold()
-    ordered = ordered.sort_values(
-        ["_is_missing", "count", "_sort_label"],
-        ascending=[True, False, True],
-        kind="stable",
-    )
+    ordered = sort_staff_counts(table[["owner", "count"]])
     return ordered["owner"].tolist()
 
 
@@ -100,7 +118,9 @@ def canonical_submitter_map(
         for owner in workload["owner"].astype(str):
             if owner == content.MISSING_SUBMITTER:
                 continue
-            mapping.setdefault(owner.casefold(), owner)
+            normalized = normalize_submitter_text(owner)
+            if normalized:
+                mapping.setdefault(normalized.casefold(), normalized)
     mapping[""] = content.MISSING_SUBMITTER
     return mapping
 
@@ -108,19 +128,13 @@ def canonical_submitter_map(
 def _ordered_open_rows(open_table: pd.DataFrame) -> tuple[StaffOpenRow, ...]:
     if open_table.empty or not {"owner", "count"}.issubset(open_table.columns):
         return ()
-    ordered = open_table[["owner", "count"]].copy()
-    ordered["owner"] = ordered["owner"].astype(str)
-    ordered["count"] = pd.to_numeric(ordered["count"], errors="coerce").fillna(0).astype(int)
-    ordered["_is_missing"] = ordered["owner"].eq(content.MISSING_SUBMITTER)
-    ordered["_sort_label"] = ordered["owner"].str.casefold()
-    ordered = ordered.sort_values(
-        ["_is_missing", "count", "_sort_label"],
-        ascending=[True, False, True],
-        kind="stable",
-    )
+    ordered = sort_staff_counts(open_table[["owner", "count"]])
     return tuple(
         StaffOpenRow(owner=str(owner), count=int(count))
-        for owner, count in zip(ordered["owner"].tolist(), ordered["count"].tolist())
+        for owner, count in zip(
+            ordered["owner"].tolist(),
+            ordered["count"].astype(int).tolist(),
+        )
     )
 
 
