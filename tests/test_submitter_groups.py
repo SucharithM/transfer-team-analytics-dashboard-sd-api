@@ -74,8 +74,8 @@ def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_p
     config = DashboardConfig()
     analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
     definition = build_metric_definition(config, df, source='fixture')
-    assert definition.metric_definition_version == 13
-    assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_not_recorded'
+    assert definition.metric_definition_version == 14
+    assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_distinct_missing'
     db = tmp_path / 'history.sqlite'
     store_snapshot(db, analytics, definition, source='fixture')
     _, owners, _ = load_history(db, source='fixture', definition_hash=definition.definition_hash)
@@ -452,3 +452,245 @@ def test_shared_normalization_and_ordering_preserve_shuffled_nonconsecutive_inde
     assert sort_staff_counts(counts)["owner"].tolist() == expected_order
     chart = _workload_bar_chart(counts, "owner", "count", "Staff", color_dimension="staff_uniform")
     assert [label.replace("<br>", " ") for label in chart.data[0].y] == expected_order
+
+
+def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across_all_outputs(
+    tmp_path,
+):
+    import json
+    import re
+    from openpyxl import load_workbook
+    from workflow_dashboard.charts.common import category_colors
+    from workflow_dashboard.dashboard_content import WORKBOOK
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from workflow_dashboard.excel_export import export_workbook
+
+    # 1. Minimum fixture: literal "Missing Name Data" + blank -> 2 groups, 1 named submitter, 2 cases.
+    minimal = pd.DataFrame(
+        [
+            {
+                "record_id": "lit-1",
+                "item_label": "No-Rule Transcript Evaluation | Lit | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": "Missing Name Data",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=10),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=2),
+                "age_days": 10.0,
+                "idle_days": 2.0,
+            },
+            {
+                "record_id": "blank-1",
+                "item_label": "No-Rule Transcript Evaluation | Blank | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": None,
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=9),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=2),
+                "age_days": 9.0,
+                "idle_days": 2.0,
+            },
+        ]
+    )
+    min_counts = _submitter_counts(_submitter_names(minimal)).set_index("owner")["count"].to_dict()
+    assert len(min_counts) == 2
+    assert sum(min_counts.values()) == 2
+    assert min_counts["Missing Name Data"] == 1
+    assert min_counts["Missing Name Data (named)"] == 1
+
+    # 2. Full fixture: exact literal + padded + completed-only spelling + literal disambiguated name
+    #    + near-match + blank, on a shuffled nonconsecutive index.
+    rows = [
+        # Completed-only canonical spelling "Missing Name Data" folds with open lowercase/padded variants.
+        {
+            "record_id": "done-lit",
+            "item_label": "No-Rule Transcript Evaluation | Done Lit | U",
+            "step_name": "End",
+            "status": "Completed",
+            "is_terminal": True,
+            "owner": "Missing Name Data",
+            "submitted_at": GENERATED_AT - pd.Timedelta(days=20),
+            "last_activity_at": GENERATED_AT - pd.Timedelta(days=5),
+            "age_days": 15.0,
+            "idle_days": 5.0,
+        },
+        {
+            "record_id": "open-lit-pad",
+            "item_label": "No-Rule Transcript Evaluation | Open Lit | U",
+            "step_name": "Transcript Evaluator",
+            "status": "InProgress",
+            "is_terminal": False,
+            "owner": "  missing   name  data ",
+            "submitted_at": GENERATED_AT - pd.Timedelta(days=12),
+            "last_activity_at": GENERATED_AT - pd.Timedelta(days=4),
+            "age_days": 12.0,
+            "idle_days": 4.0,
+        },
+        # A real submitter whose literal name matches the first disambiguated label!
+        {
+            "record_id": "open-disamb-literal",
+            "item_label": "No-Rule Transcript Evaluation | Disamb | U",
+            "step_name": "Transcript Evaluator",
+            "status": "InProgress",
+            "is_terminal": False,
+            "owner": "Missing Name Data (named)",
+            "submitted_at": GENERATED_AT - pd.Timedelta(days=11),
+            "last_activity_at": GENERATED_AT - pd.Timedelta(days=3),
+            "age_days": 11.0,
+            "idle_days": 3.0,
+        },
+        # Unrelated near-match stays untouched.
+        {
+            "record_id": "open-near-match",
+            "item_label": "No-Rule Transcript Evaluation | Near | U",
+            "step_name": "Transcript Evaluator",
+            "status": "InProgress",
+            "is_terminal": False,
+            "owner": "Missing Name Data Jr.",
+            "submitted_at": GENERATED_AT - pd.Timedelta(days=4),
+            "last_activity_at": GENERATED_AT - pd.Timedelta(days=1),
+            "age_days": 4.0,
+            "idle_days": 1.0,
+        },
+        # Truly blank submitter.
+        {
+            "record_id": "open-blank",
+            "item_label": "No-Rule Transcript Evaluation | Blank | U",
+            "step_name": "Transcript Evaluator",
+            "status": "InProgress",
+            "is_terminal": False,
+            "owner": "   ",
+            "submitted_at": GENERATED_AT - pd.Timedelta(days=10),
+            "last_activity_at": GENERATED_AT - pd.Timedelta(days=2),
+            "age_days": 10.0,
+            "idle_days": 2.0,
+        },
+    ]
+    cases = pd.DataFrame(rows, index=[50, 12, 99, 7, 31]).iloc[[3, 4, 0, 2, 1]]
+    original_cases = cases.copy(deep=True)
+    config = DashboardConfig()
+    analytics = build_analytics(cases, config=config, generated_at=GENERATED_AT)
+
+    # Raw input frame is never mutated.
+    pd.testing.assert_frame_equal(cases, original_cases)
+
+    # Disambiguated groups: "Missing Name Data (named)" kept for the literal name,
+    # colliding "Missing Name Data" gets "(named 2)", near-match untouched, blank gets "Missing Name Data".
+    expected_totals = {
+        "Missing Name Data (named 2)": 2,
+        "Missing Name Data (named)": 1,
+        "Missing Name Data Jr.": 1,
+        "Missing Name Data": 1,
+    }
+    assert (
+        analytics.chart_tables["submitted_by_workload"]
+        .set_index("owner")["count"]
+        .to_dict()
+        == expected_totals
+    )
+    assert (
+        analytics.chart_tables["owner_workload"]
+        .set_index("owner")["count"]
+        .to_dict()
+        == {
+            "Missing Name Data (named 2)": 1,
+            "Missing Name Data (named)": 1,
+            "Missing Name Data Jr.": 1,
+            "Missing Name Data": 1,
+        }
+    )
+
+    # Colors: only exact "Missing Name Data" receives the missing neutral color.
+    labels = list(expected_totals)
+    colors = dict(zip(labels, category_colors(labels, "staff_uniform")))
+    assert colors["Missing Name Data"] == theme.value("workload-staff-missing")
+    for named_label in ("Missing Name Data (named 2)", "Missing Name Data (named)", "Missing Name Data Jr."):
+        assert colors[named_label] != theme.value("workload-staff-missing")
+    assert _category_color("MISSING NAME DATA", "staff") != theme.value("staff-missing")
+    assert _category_color("Missing Name Data", "staff") == theme.value("staff-missing")
+
+    # SQLite history stores unique (run_id, owner) rows under v14 without breaking old v13 reads.
+    definition = build_metric_definition(config, cases, source="fixture")
+    assert definition.metric_definition_version == 14
+    assert definition.values["metrics"]["submitter_grouping"] == "individual_submitters_and_distinct_missing"
+    db = tmp_path / "history.sqlite"
+    store_snapshot(db, analytics, definition, source="fixture")
+    _, owners, _ = load_history(db, source="fixture", definition_hash=definition.definition_hash)
+    assert owners.set_index("owner")["in_the_works_count"].to_dict() == {
+        "Missing Name Data (named 2)": 1,
+        "Missing Name Data (named)": 1,
+        "Missing Name Data Jr.": 1,
+        "Missing Name Data": 1,
+    }
+
+    # Excel Submitted By Activity preserves all 4 groups separately; raw CSV/Normalized keeps original values.
+    workbook_path = export_workbook(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=owners,
+        output_path=tmp_path / "audit.xlsx",
+    )
+    wb = load_workbook(workbook_path, data_only=True)
+    ws = wb[WORKBOOK.sheet_names["submitted_by_activity"]]
+    excel_owners = {row[0]: row[1] for row in list(ws.iter_rows(values_only=True))[1:] if row[0]}
+    assert excel_owners == expected_totals
+
+    # HTML reconciles counts, dropdowns, drilldowns, and keeps Risk free of submitter details.
+    markup = render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=owners,
+        output_path=tmp_path / "collision.html",
+    ).read_text(encoding="utf-8")
+    assert "3 named submitters · 5 cases" in markup
+    assert "5 submissions · 3 active named submitters" in markup
+    owner_select = re.search(r'<select id="observation-owner">(.*?)</select>', markup, re.DOTALL)
+    assert owner_select is not None
+    options = re.findall(r'<option value="([^"]*)">', owner_select.group(1))
+    # Exceptions contain the 3 flagged open rows (near-match is not flagged); Missing Name Data stays last.
+    assert options == [
+        "",
+        "Missing Name Data (named 2)",
+        "Missing Name Data (named)",
+        "Missing Name Data",
+    ]
+    staff_select = re.search(r'<select[^>]*id="staff-volume-inspect"[^>]*>(.*?)</select>', markup, re.DOTALL)
+    assert staff_select is not None
+    staff_options = re.findall(r'<option value="([^"]*)">', staff_select.group(1))
+    assert staff_options == [
+        "",
+        "Missing Name Data (named 2)",
+        "Missing Name Data (named)",
+        "Missing Name Data Jr.",
+        "Missing Name Data",
+    ]
+    staff_payload = json.loads(
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    )
+    by_id = {row["record_id"]: row for row in staff_payload}
+    assert by_id["open-lit-pad"]["owner"] == "Missing Name Data (named 2)"
+    assert by_id["open-lit-pad"]["is_backlog"] is True
+    assert by_id["open-disamb-literal"]["owner"] == "Missing Name Data (named)"
+    assert by_id["open-near-match"]["owner"] == "Missing Name Data Jr."
+    assert by_id["open-near-match"]["is_backlog"] is False
+    assert by_id["open-blank"]["owner"] == "Missing Name Data"
+    risk_payload = json.loads(
+        markup.split('id="age-idle-action-data">')[1].split("</script>")[0]
+    )
+    assert all("owner" not in row for row in risk_payload)
+
+    # Missing-only group still shows 0 named submitters and all cases under Missing Name Data.
+    missing_only = minimal.iloc[[1]].copy()
+    mo_analytics = build_analytics(missing_only, config=config, generated_at=GENERATED_AT)
+    mo_markup = render_dashboard(
+        df=missing_only,
+        analytics=mo_analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "missing-only.html",
+    ).read_text(encoding="utf-8")
+    assert "0 named submitters · 1 case" in mo_markup

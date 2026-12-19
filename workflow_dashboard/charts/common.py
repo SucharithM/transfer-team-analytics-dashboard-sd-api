@@ -33,6 +33,13 @@ STAFF_COLORS = {
 AGING_RISK_COLORS = tuple(theme.value(f"risk-{index}") for index in range(1, 7))
 
 
+def is_missing_submitter_label(value: object) -> bool:
+    """Identify only the exact unattributed missing-submitter display label."""
+    if value is None or pd.isna(value):
+        return False
+    return str(value) == content.MISSING_SUBMITTER
+
+
 def category_key(value: object) -> str:
     if value is None or pd.isna(value):
         return ""
@@ -100,12 +107,12 @@ def category_color(
         }
         return step_colors.get(key, stable_fallback_color(value))
     if dimension == "staff_uniform":
-        if key in STAFF_COLORS:
+        if is_missing_submitter_label(value):
             return theme.value("workload-staff-missing")
         return theme.value("workload-staff")
     if dimension == "staff":
-        if key in STAFF_COLORS:
-            return STAFF_COLORS[key]
+        if is_missing_submitter_label(value):
+            return theme.value("staff-missing")
         staff_colors = {
             category_key(member): CATEGORY_COLORWAY[index % len(CATEGORY_COLORWAY)]
             for index, member in enumerate(category_order)
@@ -146,7 +153,7 @@ def shaded_role_colors(
 
 def shaded_staff_colors(values: list[object]) -> list[str]:
     """Assign rank-ordered generated shades to named staff; keep missing neutral."""
-    is_missing = [category_key(value) in STAFF_COLORS for value in values]
+    is_missing = [is_missing_submitter_label(value) for value in values]
     named_count = sum(not missing for missing in is_missing)
     ramp = iter(theme.generate_shades(theme.value("workload-staff"), named_count))
     missing_color = theme.value("workload-staff-missing")

@@ -846,14 +846,42 @@ def _normalized_submitter_series(df: pd.DataFrame) -> pd.Series:
     )
 
 
+def _disambiguate_missing_literal(used_keys: set[str]) -> str:
+    """Return a deterministic named label that collides with neither missing nor other names."""
+    candidate = f"{MISSING_SUBMITTER} (named)"
+    if candidate.casefold() not in used_keys:
+        return candidate
+    suffix = 2
+    while True:
+        candidate = f"{MISSING_SUBMITTER} (named {suffix})"
+        if candidate.casefold() not in used_keys:
+            return candidate
+        suffix += 1
+
+
 def submitter_display_map(df: pd.DataFrame) -> dict[str, str]:
     """Map normalized submitter keys to canonical display names for a population."""
     names = _normalized_submitter_series(df)
-    display_names = {"": MISSING_SUBMITTER}
-    for name in sorted(names.unique()):
+    named: dict[str, str] = {}
+    for name in sorted(value for value in names.unique() if value):
         # Pick the same spelling for case variants regardless of API record order.
-        display_names.setdefault(name.casefold(), name)
-    return display_names
+        named.setdefault(name.casefold(), name)
+
+    colliding_keys = [
+        key for key, label in named.items() if label == MISSING_SUBMITTER
+    ]
+    if colliding_keys:
+        used_keys = {
+            label.casefold()
+            for key, label in named.items()
+            if key not in colliding_keys
+        } | {MISSING_SUBMITTER.casefold()}
+        for key in colliding_keys:
+            disambiguated = _disambiguate_missing_literal(used_keys)
+            named[key] = disambiguated
+            used_keys.add(disambiguated.casefold())
+
+    return {"": MISSING_SUBMITTER, **named}
 
 
 def canonical_submitter(
@@ -867,6 +895,8 @@ def canonical_submitter(
     key = cleaned.casefold()
     if display_names is not None and key in display_names:
         return display_names[key]
+    if cleaned == MISSING_SUBMITTER:
+        return f"{MISSING_SUBMITTER} (named)"
     return cleaned
 
 

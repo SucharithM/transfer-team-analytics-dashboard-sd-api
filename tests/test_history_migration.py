@@ -357,3 +357,69 @@ def test_api_history_still_requires_pagination_validation(tmp_path) -> None:
     assert set(snapshots["run_id"]) == {valid_run}
     assert set(owners["run_id"]) == {valid_run}
     assert set(monthly_completion["run_id"]) == {valid_run}
+
+
+def test_v14_distinct_missing_series_preserves_v13_history_and_legacy_not_recorded(
+    tmp_path,
+) -> None:
+    import hashlib
+    import json
+    import shutil
+    from workflow_dashboard.history import MetricDefinition, prepare_snapshot, store_prepared_snapshot
+
+    db_path = tmp_path / "history.sqlite"
+    config = DashboardConfig()
+    cases = sample_cases().copy()
+    cases.loc[cases.index[0], "owner"] = "Missing Name Data"
+    cases.loc[cases.index[1], "owner"] = None
+
+    # Seed a historical v13 series with legacy "Not recorded" owner text.
+    v14_def = build_metric_definition(config, cases, source="fixture")
+    v13_payload = v14_def.values
+    v13_payload["metric_definition_version"] = 13
+    v13_payload["metrics"]["submitter_grouping"] = "individual_submitters_and_not_recorded"
+    v13_json = json.dumps(v13_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    v13_def = MetricDefinition(
+        metric_definition_version=13,
+        definition_json=v13_json,
+        definition_hash=hashlib.sha256(v13_json.encode("utf-8")).hexdigest(),
+    )
+
+    analytics = build_analytics(cases, config=config, generated_at=GENERATED_AT)
+    v13_prepared = replace(
+        prepare_snapshot(analytics, v13_def, source="fixture"),
+        owner_counts=(("Not recorded", 2),),
+    )
+    store_prepared_snapshot(db_path, v13_prepared)
+
+    # Work on a copy to verify non-destructive upgrade and rollback.
+    upgraded_db = tmp_path / "history-copy.sqlite"
+    shutil.copy2(db_path, upgraded_db)
+    assert HISTORY_SCHEMA_VERSION == 4
+    v14_run = store_snapshot(upgraded_db, analytics, v14_def, source="fixture")
+
+    # Old v13 series stays intact and maps legacy "Not recorded" -> "Missing Name Data" without rewriting SQLite.
+    old_snaps, old_owners, _ = load_history(
+        upgraded_db, source="fixture", definition_hash=v13_def.definition_hash
+    )
+    assert set(old_snaps["run_id"]) == {v13_prepared.run_id}
+    assert old_owners.set_index("owner")["in_the_works_count"].to_dict() == {
+        "Missing Name Data": 2
+    }
+
+    # New v14 series stores both named literal and blank submitter cleanly without PK collision.
+    new_snaps, new_owners, _ = load_history(
+        upgraded_db, source="fixture", definition_hash=v14_def.definition_hash
+    )
+    assert set(new_snaps["run_id"]) == {v14_run}
+    new_map = new_owners.set_index("owner")["in_the_works_count"].to_dict()
+    assert new_map["Missing Name Data (named)"] == 1
+    assert new_map["Missing Name Data"] == 1
+
+    # Raw SQLite still preserves historical v13 rows untouched (no invented historical splits).
+    with sqlite3.connect(upgraded_db) as conn:
+        raw_old = conn.execute(
+            "SELECT owner, in_the_works_count FROM owner_workload_history WHERE run_id = ?",
+            (v13_prepared.run_id,),
+        ).fetchall()
+    assert raw_old == [("Not recorded", 2)]

@@ -27,7 +27,7 @@ from .time_utils import (
 
 
 HISTORY_SCHEMA_VERSION = 4
-METRIC_DEFINITION_VERSION = 13
+METRIC_DEFINITION_VERSION = 14
 
 SNAPSHOT_COLUMNS = [
     "run_id",
@@ -168,7 +168,7 @@ def build_metric_definition(
         "metrics": {
             "backlog_age_days": float(config.backlog_age_days),
             "terminal_steps": _sorted_unique(config.terminal_steps),
-            "submitter_grouping": "individual_submitters_and_not_recorded",
+            "submitter_grouping": "individual_submitters_and_distinct_missing",
             "stale_idle_days": int(config.stale_idle_days),
             "old_age_days": int(config.old_age_days),
             "minimum_wait_completeness": float(

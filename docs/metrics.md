@@ -21,10 +21,13 @@ timestamps use UTC.
 
 Staff views group eligible cases by original submitter, merging names that
 differ only in capitalization or whitespace. Blank submitters map to
-`Missing Name Data` and appear below named staff. Dated submission activity
-uses only cases with valid submission dates and applies square-root intensity
-scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and desktop `team_members`
-remain supported configuration settings.
+`Missing Name Data` and appear below named staff. Non-blank submitter text that
+matches `Missing Name Data` is treated as a named submitter and deterministically
+disambiguated (`Missing Name Data (named)`, or `Missing Name Data (named 2)` when
+colliding with an existing literal name) so it never merges with blank submitters.
+Dated submission activity uses only cases with valid submission dates and applies
+square-root intensity scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and
+desktop `team_members` remain supported configuration settings.
 
 Submission Activity metrics reflect case submission records returned by the API
 and are not a measure of employee productivity: counts attribute each case to
