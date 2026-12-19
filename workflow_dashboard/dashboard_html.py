@@ -25,6 +25,7 @@ from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
 from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
+from .dashboard_drilldowns import open_case_drilldown_section
 from .dashboard_views import (
     EvaluationSummaryView,
     StaffActivityView,
@@ -3696,43 +3697,13 @@ def _evaluation_type_card(
         <div class="table-scroll" tabindex="0" role="region" aria-label="Evaluation progress table">
           {table_markup}
         </div>
-        <section class="action-matrix-drilldown eval-type-drilldown" id="evaluation-type-drilldown"
-                 data-backlog-days="{html.escape(backlog_days, quote=True)}"
-                 aria-labelledby="evaluation-type-drilldown-title" hidden>
-          <div class="action-drilldown-heading">
-            <div>
-              <h3 id="evaluation-type-drilldown-title">Selected evaluation type</h3>
-              <p id="evaluation-type-drilldown-summary" aria-live="polite"></p>
-            </div>
-            <div class="eval-drilldown-actions">
-              <div class="eval-drilldown-filters" role="group" aria-label="Filter open cases">
-                <button type="button" class="eval-filter-button" data-eval-filter="all" aria-pressed="true">All open</button>
-                <button type="button" class="eval-filter-button" data-eval-filter="backlog" aria-pressed="false">Backlog (&gt;{html.escape(backlog_days)} days)</button>
-              </div>
-              <button type="button" class="action-drilldown-clear" id="evaluation-type-drilldown-clear">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="m6 6 12 12M6 18 18 6"/>
-                </svg>
-                <span>Close</span>
-              </button>
-            </div>
-          </div>
-          <div class="action-drilldown-scroll">
-            <table class="data-table action-drilldown-table">
-              <thead>
-                <tr>
-                  <th>{html.escape(content.CHART_LABELS.package_id)}</th>
-                  <th>Item label</th>
-                  <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
-                  <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
-                  <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
-                  <th>{html.escape(content.CHART_LABELS.last_activity)}</th>
-                </tr>
-              </thead>
-              <tbody id="evaluation-type-drilldown-rows"></tbody>
-            </table>
-          </div>
-        </section>
+{open_case_drilldown_section(
+    section_id="evaluation-type-drilldown",
+    extra_class="eval-type-drilldown",
+    default_title="Selected evaluation type",
+    filter_attr="data-eval-filter",
+    backlog_days=backlog_days,
+)}
       </div>
     """
 
@@ -3830,43 +3801,13 @@ def _staff_volume_card(
         {meta_html}
         <p class="staff-inspect-status" id="staff-volume-status" role="status" aria-live="polite"></p>
         {div}
-        <section class="action-matrix-drilldown staff-volume-drilldown" id="staff-volume-drilldown"
-                 data-backlog-days="{html.escape(backlog_days, quote=True)}"
-                 aria-labelledby="staff-volume-drilldown-title" hidden>
-          <div class="action-drilldown-heading">
-            <div>
-              <h3 id="staff-volume-drilldown-title">Selected submitter</h3>
-              <p id="staff-volume-drilldown-summary" aria-live="polite"></p>
-            </div>
-            <div class="eval-drilldown-actions">
-              <div class="eval-drilldown-filters" role="group" aria-label="Filter open cases">
-                <button type="button" class="eval-filter-button" data-staff-filter="all" aria-pressed="true">All open</button>
-                <button type="button" class="eval-filter-button" data-staff-filter="backlog" aria-pressed="false">Backlog (&gt;{html.escape(backlog_days)} days)</button>
-              </div>
-              <button type="button" class="action-drilldown-clear" id="staff-volume-drilldown-clear">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="m6 6 12 12M6 18 18 6"/>
-                </svg>
-                <span>Close</span>
-              </button>
-            </div>
-          </div>
-          <div class="action-drilldown-scroll">
-            <table class="data-table action-drilldown-table">
-              <thead>
-                <tr>
-                  <th>{html.escape(content.CHART_LABELS.package_id)}</th>
-                  <th>Item label</th>
-                  <th>{html.escape(content.CHART_LABELS.workflow_step)}</th>
-                  <th>{html.escape(content.CHART_LABELS.age_since_step_submission)}</th>
-                  <th>{html.escape(content.CHART_LABELS.idle_time)}</th>
-                  <th>{html.escape(content.CHART_LABELS.last_activity)}</th>
-                </tr>
-              </thead>
-              <tbody id="staff-volume-drilldown-rows"></tbody>
-            </table>
-          </div>
-        </section>
+{open_case_drilldown_section(
+    section_id="staff-volume-drilldown",
+    extra_class="staff-volume-drilldown",
+    default_title="Selected submitter",
+    filter_attr="data-staff-filter",
+    backlog_days=backlog_days,
+)}
       </div>
     """
 
