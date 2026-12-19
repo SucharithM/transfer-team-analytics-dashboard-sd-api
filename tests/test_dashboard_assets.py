@@ -52,6 +52,25 @@ def test_unregistered_missing_escaping_and_closing_tag_assets_are_rejected(tmp_p
         load_script_asset("scripts/categories.js", package_root=pkg)
 
 
+@pytest.mark.parametrize("omitted_asset", SCRIPT_ASSETS)
+def test_each_registered_asset_omission_is_detected_independently(tmp_path, omitted_asset):
+    pkg = tmp_path / "pkg"
+    real_root = dashboard_assets.PACKAGE_ROOT
+    for rel_path in SCRIPT_ASSETS:
+        if rel_path == omitted_asset:
+            continue
+        dest = pkg / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real_root / rel_path, dest)
+
+    for rel_path in SCRIPT_ASSETS:
+        if rel_path == omitted_asset:
+            with pytest.raises(FileNotFoundError, match="Missing required"):
+                load_script_asset(rel_path, package_root=pkg)
+        else:
+            assert load_script_asset(rel_path, package_root=pkg) == (real_root / rel_path).read_text(encoding="utf-8")
+
+
 def test_packaging_spec_reads_same_script_inventory_without_importing_dashboard():
     # Execute the full PyInstaller spec in a clean subprocess with stubbed PyInstaller
     # builders so we verify both zero dashboard imports and actual app_datas/Analysis datas.

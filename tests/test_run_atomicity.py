@@ -425,3 +425,49 @@ def test_invalid_figure_inventory_fails_atomically_preserving_prior_exports_and_
         path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
     )
     assert _snapshot_count(args.history_db) == 1
+
+
+@pytest.mark.parametrize(
+    "omitted_asset",
+    __import__(
+        "workflow_dashboard.dashboard_assets", fromlist=["SCRIPT_ASSETS"]
+    ).SCRIPT_ASSETS,
+)
+def test_isolated_omission_of_each_registered_script_preserves_prior_exports_and_history(
+    monkeypatch, tmp_path, capsys, omitted_asset
+) -> None:
+    import shutil
+    from workflow_dashboard import dashboard_assets
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_bytes = {
+        name: Path(path).read_bytes()
+        for name, path in first_result["outputs"].items()
+        if name != "history_db"
+    }
+    assert set(prior_bytes) == {"html", "csv", "excel"}
+    assert _snapshot_count(args.history_db) == 1
+
+    # Copy every registered asset EXCEPT omitted_asset into an isolated test package root.
+    real_root = dashboard_assets.PACKAGE_ROOT
+    pkg = tmp_path / "partial-pkg"
+    for rel_path in dashboard_assets.SCRIPT_ASSETS:
+        if rel_path == omitted_asset:
+            continue
+        dest = pkg / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real_root / rel_path, dest)
+    monkeypatch.setattr(dashboard_assets, "PACKAGE_ROOT", pkg)
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    assert str(pkg) not in error_output
+    for name, expected_bytes in prior_bytes.items():
+        assert Path(first_result["outputs"][name]).read_bytes() == expected_bytes
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1
