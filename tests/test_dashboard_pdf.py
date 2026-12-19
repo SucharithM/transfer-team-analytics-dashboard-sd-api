@@ -991,3 +991,55 @@ def test_browser_probes_control_run_records_all_expected_plots_and_controlled_cl
         }"""
     )
     assert threw == "probe throw"
+
+
+def test_print_refuses_inconsistent_chart_and_exports_matching_period_after_retry(
+    page, tmp_path
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    _, path = _render_staff_report(tmp_path)
+    _install_browser_probes(page)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    # Force partial mutation (30-day figure) + failed rollback so plot data != 2026 caption.
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', afterCall: true, message: 'update fail' });
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'rollback fail' });
+        }"""
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Period for Cases submitted by staff and date\"]').getAttribute('aria-busy') === null"
+    )
+
+    # Save PDF must refuse to print an inconsistent plot (0 dialog calls, actionable error, controls restored).
+    page.locator("#save-pdf").click()
+    expect(page.locator("#pdf-export-status")).to_have_text(PAGE.pdf_error)
+    assert page.evaluate("window.printCalls") == 0
+    assert page.locator(".pdf-chart").count() == 0
+    expect(page.locator("#save-pdf")).to_be_enabled()
+    expect(page.locator("#save-pdf")).to_be_focused()
+
+    # Valid retry aligns the figure, summary, button, and export image on Last 30 days.
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    captures = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity')"
+    )
+    assert len(captures) == 1
+    assert captures[0]["xLength"] == 30
+    assert captures[0]["selectedPeriod"] == "recent_30d"
+    assert "Peak Dec 2026" not in captures[0]["summaryText"]
+    print_call = page.evaluate("() => window.__dashboardProbe.print.calls[0]")
+    assert print_call["pressed"]["plot-submitted-by-date-activity"] == "recent_30d"
+    assert "Peak Dec 2026" not in print_call["summaries"]["plot-submitted-by-date-activity"]
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()

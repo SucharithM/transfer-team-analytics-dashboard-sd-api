@@ -331,3 +331,42 @@ def test_browser_probes_isolate_react_and_resize_overrides(page, tmp_path):
         }"""
     )
     assert result == {'resizeErr': 'resize boom', 'syncErr': 'sync boom'}
+
+
+def test_trend_sync_throw_and_monthly_legend_recovery(page, tmp_path):
+    _install_browser_probes(page)
+    _open(page, _report(tmp_path / 'trend-recovery.html'))
+    _select_tab(page, 'trends-panel')
+
+    monthly_card = page.locator('#plot-closed-by-month').locator('xpath=ancestor::div[contains(@class,"chart-container")]')
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    daily_group = page.locator('[aria-label="Year for Daily completed cases"]')
+
+    # Synchronous throw during Plotly.react clears aria-busy, preserves 2027 + MTD legend, and leaves neighbors untouched.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'throwSync', message: 'sync throw' })"
+    )
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Year for Cases completed by month\"]').getAttribute('aria-busy') === null"
+    )
+    expect(monthly_group.get_by_role('button', name='2027', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('5 completed across 1 month')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() != ''
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.dataset.pdfReady') == 'true'
+
+    # Neighbor chart remains completely independent and interactive.
+    daily_group.get_by_role('button', name='2026', exact=True).click()
+    expect(daily_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+
+    # Retry succeeds and hides MTD legend for 2026, then All years restores MTD legend.
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_hidden()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('12 completed across 1 month')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() == ''
+
+    monthly_group.get_by_role('button', name='All years', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()

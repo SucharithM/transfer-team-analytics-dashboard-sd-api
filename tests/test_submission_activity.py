@@ -21,7 +21,13 @@ from workflow_dashboard.dashboard_html import render_dashboard
 from workflow_dashboard.dashboard_views import (
     ordered_submitters as _ordered_submitters,
 )
-from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_pdf import (
+    _install_browser_probes,
+    _open,
+    _select_tab,
+    browser,
+    page,
+)  # noqa: F401
 from .test_dashboard_interactions import _settled
 
 AS_OF = pd.Timestamp("2026-12-13T17:00:00Z")
@@ -651,3 +657,156 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(page, tm
     page.locator("#staff-volume-drilldown-clear").click()
     expect(staff_drilldown).to_be_hidden()
     assert page.evaluate("document.activeElement?.id") == "staff-volume-inspect"
+
+
+def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page, tmp_path) -> None:
+    _, path = _render_report(tmp_path)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _install_browser_probes(page)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+    _settled(page)
+
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    plot = page.locator("#plot-submitted-by-date-activity")
+    summary = page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    disclosure = page.locator('[data-chart-data="plot-submitted-by-date-activity"]')
+    disclosure.locator("summary").click()
+
+    initial_summary = summary.inner_text()
+    assert "Peak Dec 2026 (5)" in initial_summary
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
+    # Wait for ResizeObserver from expanding View data to settle before arming the resize failure.
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    # Reject ONLY resize after Plotly.react succeeds on 2026 -> Last 30 days.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'resize failed', once: false })"
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Period for Cases submitted by staff and date\"]').getAttribute('aria-busy') === null"
+    )
+
+    # Period data, width, button, summary, and disclosure rows must all agree on Last 30 days.
+    state = plot.evaluate(
+        """p => ({
+          xLength: p.data[0].x.length,
+          lastDate: p.data[0].customdata[0][p.data[0].customdata[0].length - 1][1],
+          minWidth: p.dataset.minWidth || '',
+          cssWidth: p.style.getPropertyValue('--plot-min-width'),
+          pdfReady: p.dataset.pdfReady,
+          layoutDirty: p.dataset.layoutDirty || '',
+        })"""
+    )
+    assert state["xLength"] == 30
+    assert state["lastDate"] == "2026-12-13"
+    assert state["minWidth"] == "1036"
+    assert state["cssWidth"] == "1036px"
+    assert state["pdfReady"] == "false"
+    assert state["layoutDirty"] == "true"
+    expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute(
+        "aria-pressed", "false"
+    )
+    assert "Peak Dec 2026" not in summary.inner_text()
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
+    assert group.locator('[role="status"]').inner_text().strip() != ""
+
+    # While layout resize remains broken, Save PDF refuses export safely.
+    page.locator("#save-pdf").click()
+    expect(page.locator("#pdf-export-status")).to_have_class("pdf-export-status is-error")
+    assert page.evaluate("window.printCalls") == 0
+    expect(page.locator("#save-pdf")).to_be_enabled()
+
+    # Clear the resize fault: switching away and returning retries layout automatically and restores readiness.
+    page.evaluate("() => window.__dashboardProbe.plotly.clearRules('resize')")
+    _select_tab(page, "overview-panel")
+    _select_tab(page, "staff-panel")
+    _settled(page)
+    page.wait_for_function(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady === 'true'"
+    )
+    assert group.locator('[role="status"]').inner_text().strip() == ""
+
+    # Reversing to 2026 clears the wide min-width setting cleanly.
+    group.get_by_role("button", name="2026", exact=True).click()
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    reverted = plot.evaluate(
+        """p => ({
+          minWidth: p.dataset.minWidth || '',
+          cssWidth: p.style.getPropertyValue('--plot-min-width'),
+          pdfReady: p.dataset.pdfReady,
+        })"""
+    )
+    assert reverted == {"minWidth": "", "cssWidth": "", "pdfReady": "true"}
+    assert "Peak Dec 2026 (5)" in summary.inner_text()
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
+
+
+def test_staff_heatmap_failed_react_rolls_back_and_withholds_ready_when_rollback_fails(
+    page, tmp_path
+) -> None:
+    _, path = _render_report(tmp_path)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _install_browser_probes(page)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+    _settled(page)
+
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    plot = page.locator("#plot-submitted-by-date-activity")
+    summary = page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+
+    # 1. Partial mutation followed by rejection restores previous 2026 figure and width.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', afterCall: true, message: 'partial fail' })"
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Period for Cases submitted by staff and date\"]').getAttribute('aria-busy') === null"
+    )
+    restored = plot.evaluate(
+        """p => ({
+          xLength: p.data[0].x.length,
+          minWidth: p.dataset.minWidth || '',
+          cssWidth: p.style.getPropertyValue('--plot-min-width'),
+          pdfReady: p.dataset.pdfReady,
+        })"""
+    )
+    assert restored["xLength"] != 30
+    assert restored["minWidth"] == ""
+    assert restored["cssWidth"] == ""
+    assert restored["pdfReady"] == "true"
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    assert "Peak Dec 2026 (5)" in summary.inner_text()
+    assert group.locator('[role="status"]').inner_text().strip() != ""
+
+    # 2. Failed rollback must NOT set pdfReady='true' and must keep retry possible.
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', afterCall: true, message: 'update fail' });
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'rollback fail' });
+        }"""
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Period for Cases submitted by staff and date\"]').getAttribute('aria-busy') === null"
+    )
+    assert plot.evaluate("p => p.dataset.pdfReady") == "false"
+    assert group.locator('[role="status"]').inner_text().strip() != ""
+
+    # Retry succeeds and restores coherent readiness.
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    assert plot.evaluate("p => p.dataset.pdfReady") == "true"
+    assert plot.evaluate("p => p.data[0].x.length") == 30
+    assert group.locator('[role="status"]').inner_text().strip() == ""

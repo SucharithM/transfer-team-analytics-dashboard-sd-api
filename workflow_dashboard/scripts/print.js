@@ -34,10 +34,69 @@
     }
   });
 
+  const hasChartError = plot =>
+    plot.dataset.periodError === "true" || plot.dataset.layoutDirty === "true";
+
+  const verifyPlotCoherence = plot => {
+    if (!plot || hasChartError(plot) || plot.dataset.pdfReady !== "true") {
+      throw new Error("Chart not ready for export");
+    }
+    if (
+      !plot._fullLayout ||
+      !Number.isFinite(plot._fullLayout.width) ||
+      plot._fullLayout.width <= 0 ||
+      !Number.isFinite(plot._fullLayout.height) ||
+      plot._fullLayout.height <= 0
+    ) {
+      throw new Error("Chart geometry unavailable for export");
+    }
+    const viewsScript = document.getElementById(plot.id + "-years");
+    if (!viewsScript) return;
+    const card = plot.closest(".chart-container");
+    const pressed = card && card.querySelector('[data-trend-year][aria-pressed="true"]');
+    if (!pressed) throw new Error("Missing active chart period");
+    const periodKey = pressed.dataset.trendYear;
+    if (plot.dataset.confirmedPeriod && plot.dataset.confirmedPeriod !== periodKey) {
+      throw new Error("Chart period does not match selected control");
+    }
+    const views = JSON.parse(viewsScript.textContent);
+    const view = views[periodKey];
+    if (!view) throw new Error("Missing chart view data for selected period");
+    const summary = card.querySelector("[data-trend-summary]");
+    if (summary && typeof view.summary === "string" && summary.textContent !== view.summary) {
+      throw new Error("Chart summary does not match selected period");
+    }
+    const mtdLegend = card.querySelector("[data-trend-mtd-legend]");
+    if (mtdLegend && typeof view.hasMtd === "boolean" && Boolean(mtdLegend.hidden) !== !view.hasMtd) {
+      throw new Error("Chart legend does not match selected period");
+    }
+    const expectedTraces = Array.isArray(view.data) ? view.data : [];
+    const actualTraces = Array.isArray(plot.data) ? plot.data : [];
+    if (actualTraces.length !== expectedTraces.length) {
+      throw new Error("Chart traces do not match selected period");
+    }
+    if (expectedTraces.length > 0 && Array.isArray(expectedTraces[0].x)) {
+      const expectedX = expectedTraces[0].x;
+      const actualX = Array.isArray(actualTraces[0].x) ? actualTraces[0].x : null;
+      if (
+        !actualX ||
+        actualX.length !== expectedX.length ||
+        (expectedX.length > 0 &&
+          (String(actualX[0]) !== String(expectedX[0]) ||
+            String(actualX[actualX.length - 1]) !== String(expectedX[expectedX.length - 1])))
+      ) {
+        throw new Error("Chart data does not match selected period");
+      }
+    }
+  };
+
   const waitForCharts = plots => new Promise((resolve, reject) => {
-    const ready = () => plots.every(plot => plot.dataset.pdfReady === "true");
+    const checkFailed = () => plots.some(hasChartError);
+    const ready = () => plots.every(plot => plot.dataset.pdfReady === "true" && !hasChartError(plot));
+    if (checkFailed()) { reject(new Error("Chart not coherent for export")); return; }
     if (ready()) { resolve(); return; }
     const check = () => {
+      if (checkFailed()) { cleanup(); reject(new Error("Chart not coherent for export")); return; }
       if (ready()) { cleanup(); resolve(); }
     };
     const timer = window.setTimeout(() => {
@@ -68,16 +127,23 @@
       await waitForCharts(plots);
       await document.fonts.ready;
       for (const plot of plots) {
+        verifyPlotCoherence(plot);
         const image = new Image();
         image.className = "pdf-chart";
         image.alt = plot.closest(".chart-container").getAttribute("aria-label") || "";
-        image.src = await Plotly.toImage(plot, {
+        const src = await Plotly.toImage(plot, {
           format: "svg", width: 1000, height: plot._fullLayout.height,
         });
+        if (typeof src !== "string" || !src.startsWith("data:image/")) {
+          throw new Error("Invalid exported chart image");
+        }
+        image.src = src;
         await image.decode();
+        verifyPlotCoherence(plot);
         snapshots.push(image);
         plot.after(image);
       }
+      plots.forEach(verifyPlotCoherence);
       document.body.classList.add("pdf-prepared");
       status.textContent = "";
       window.print();
