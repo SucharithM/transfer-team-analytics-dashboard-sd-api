@@ -1,7 +1,7 @@
 (() => {
   const source = document.getElementById("age-idle-action-data");
   const labelsSource = document.getElementById("age-idle-action-labels");
-  const plot = document.getElementById("plot-age-idle-action-matrix");
+  const plotId = "plot-age-idle-action-matrix";
   const controls = document.getElementById("age-idle-action-controls");
   const drilldown = document.getElementById("age-idle-action-drilldown");
   const title = document.getElementById("age-idle-action-drilldown-title");
@@ -87,10 +87,11 @@
     button.addEventListener("dashboard-select-action-group", () => selectBucket(button, false));
   });
 
-  let plotBound = false;
+  const boundPlots = new WeakSet();
   const bindPlotClick = () => {
-    if (plotBound || !plot || typeof plot.on !== "function") return;
-    plotBound = true;
+    const plot = document.getElementById(plotId);
+    if (!plot || typeof plot.on !== "function" || boundPlots.has(plot)) return;
+    boundPlots.add(plot);
     plot.on("plotly_click", (event) => {
       const point = event.points && event.points[0];
       const packageId = point && point.customdata && point.customdata[0];
@@ -104,9 +105,7 @@
     });
   };
   bindPlotClick();
-  if (plot && !plotBound) {
-    plot.addEventListener("dashboard-chart-ready", bindPlotClick, { once: true });
-  }
+  document.addEventListener("dashboard-chart-ready", bindPlotClick);
 
   clear.addEventListener("click", () => {
     const activeButton =

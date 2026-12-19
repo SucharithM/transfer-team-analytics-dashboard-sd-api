@@ -5,6 +5,11 @@
   const label = button.querySelector(".pdf-button-label");
   const exportControl = button.closest(".pdf-export");
   const yearButtons = document.querySelectorAll('[data-trend-year]');
+  const expectedPlotIds = Array.from(
+    document.querySelectorAll(".chart-container .plotly-graph-div"),
+    el => el.id
+  ).filter(Boolean);
+  const resolveExpectedPlots = () => expectedPlotIds.map(id => document.getElementById(id));
   const messagesSource = document.getElementById("pdf-export-messages");
   const messages = messagesSource ? JSON.parse(messagesSource.textContent) : {
     ready: "Save PDF / Print",
@@ -90,9 +95,14 @@
     }
   };
 
-  const waitForCharts = plots => new Promise((resolve, reject) => {
-    const checkFailed = () => plots.some(hasChartError);
-    const ready = () => plots.every(plot => plot.dataset.pdfReady === "true" && !hasChartError(plot));
+  const waitForCharts = () => new Promise((resolve, reject) => {
+    const checkFailed = () => resolveExpectedPlots().some(plot => plot && hasChartError(plot));
+    const ready = () => {
+      const plots = resolveExpectedPlots();
+      return plots.every(
+        plot => Boolean(plot && plot.classList.contains("js-plotly-plot") && plot.dataset.pdfReady === "true" && !hasChartError(plot))
+      );
+    };
     if (checkFailed()) { reject(new Error("Chart not coherent for export")); return; }
     if (ready()) { resolve(); return; }
     const check = () => {
@@ -123,8 +133,11 @@
       const preparation = { pending: [] };
       document.dispatchEvent(new CustomEvent('dashboard-prepare-print', { detail: preparation }));
       await Promise.all(preparation.pending);
-      const plots = Array.from(document.querySelectorAll(".chart-container .js-plotly-plot"));
-      await waitForCharts(plots);
+      await waitForCharts();
+      const plots = resolveExpectedPlots();
+      if (plots.some(plot => !plot)) {
+        throw new Error("Missing expected chart container");
+      }
       await document.fonts.ready;
       for (const plot of plots) {
         verifyPlotCoherence(plot);

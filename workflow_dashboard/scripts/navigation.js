@@ -20,12 +20,20 @@
   document.addEventListener('dashboard-prepare-print', () => guide.close());
   window.addEventListener('beforeprint', () => guide.close());
   const shell = document.querySelector('.dashboard-tabs');
-  const plots = Array.from(document.querySelectorAll('.chart-container .js-plotly-plot'));
+  const expectedPlotIds = Array.from(
+    document.querySelectorAll('.chart-container .plotly-graph-div'),
+    el => el.id
+  ).filter(Boolean);
+  const currentPlots = () => expectedPlotIds.map(id => document.getElementById(id));
+  const allPlotsReady = () => expectedPlotIds.every(id => {
+    const plot = document.getElementById(id);
+    return Boolean(plot && plot.classList.contains('js-plotly-plot') && plot.dataset.pdfReady === 'true');
+  });
   const reportLabels = new Map(Array.from(shell.querySelectorAll('[data-tab-panel]'),
     panel => [panel, panel.getAttribute('aria-labelledby')]));
   let initialized = false;
   const initialize = () => {
-    if (initialized || !plots.every(plot => plot.dataset.pdfReady === 'true')) return;
+    if (initialized || !allPlotsReady()) return;
     initialized = true;
     const groups = new Map();
     let revision = 0;
@@ -45,8 +53,11 @@
       reportLabels.forEach((_, panel) => { panel.style.opacity = ''; });
       shell.style.minHeight = '';
     };
-    const resizeVisible = () => Promise.all(plots.filter(plot => plot.getClientRects().length)
-      .map(plot => Plotly.Plots.resize(plot).catch(() => {})));
+    const resizeVisible = () => Promise.all(
+      currentPlots()
+        .filter(plot => plot && plot.getClientRects().length && typeof Plotly !== 'undefined' && plot._fullLayout)
+        .map(plot => Plotly.Plots.resize(plot).catch(() => {}))
+    );
     const select = panel => {
       const group = groups.get(panel.dataset.tabPanel);
       group.panels.forEach((item, index) => {

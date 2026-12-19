@@ -608,7 +608,12 @@ def _install_browser_probes(
 def _open(page, path):
     page.goto(path.resolve().as_uri())
     page.wait_for_function(
-        "() => Array.from(document.querySelectorAll('.chart-container .js-plotly-plot')).every(p => p.dataset.pdfReady === 'true')"
+        """() => {
+          const expected = Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'));
+          return expected.length > 0 && expected.every(
+            p => p.classList.contains('js-plotly-plot') && p.dataset.pdfReady === 'true'
+          );
+        }"""
     )
     page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
 

@@ -698,3 +698,100 @@ def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(pag
         """() => ['plot-age-idle-action-matrix', 'plot-submitted-by-workload']
           .every(id => document.getElementById(id).dataset.pdfReady === 'true')"""
     )
+
+
+@pytest.mark.parametrize('scenario', ['sample', 'empty'])
+def test_expected_plotly_containers_match_figure_inventory_and_exclude_status_svg(page, tmp_path, scenario):
+    from workflow_dashboard.charts.embed import FIGURE_ORDER, plot_div_id
+
+    _open(page, _report(tmp_path / f'inventory-{scenario}.html', scenario))
+    expected_ids = [plot_div_id(key) for key in FIGURE_ORDER]
+    container_ids = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'), el => el.id)"
+    )
+    assert len(container_ids) == len(expected_ids) == 14
+    assert len(set(container_ids)) == len(container_ids)
+    assert set(container_ids) == set(expected_ids)
+    assert 'plot-status-mix' not in container_ids
+
+
+@pytest.mark.parametrize('scenario', ['sample', 'empty'])
+def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_ready(page, tmp_path, scenario):
+    path = _report(tmp_path / f'delayed-create-{scenario}.html', scenario)
+    _install_browser_probes(
+        page,
+        plotly_rules=[
+            {'op': 'newPlot', 'plotId': 'plot-age-idle-action-matrix', 'mode': 'holdBefore'},
+            {'op': 'newPlot', 'plotId': 'plot-submitted-by-workload', 'mode': 'holdBefore'},
+        ],
+    )
+    _open_raw(page, path)
+    page.wait_for_function(
+        """() => window.__dashboardProbe.plotly.pending('newPlot').length === 2 &&
+          Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'))
+            .filter(el => el.dataset.pdfReady === 'true').length === 12"""
+    )
+
+    # At 12/14 ready: tabs must NOT be initialized yet.
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+
+    # Triggering Save PDF early (even before tabs-ready reveals the sidebar) must wait instead of printing 12/14 charts.
+    page.evaluate("() => document.getElementById('save-pdf').click()")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => window.printCalls") == 0
+
+    # Release first withheld plot (13/14 ready): tabs and print must STILL wait.
+    assert page.evaluate(
+        "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-age-idle-action-matrix')"
+    ) == 1
+    page.wait_for_function(
+        "() => document.getElementById('plot-age-idle-action-matrix').dataset.pdfReady === 'true'"
+    )
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+    assert page.evaluate("() => window.printCalls") == 0
+
+    # Release second withheld plot (14/14 ready): tabs initialize and print completes with all 14 charts.
+    assert page.evaluate(
+        "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-submitted-by-workload')"
+    ) == 1
+    page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator('.pdf-chart').count() == 14
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator('#save-pdf')).to_be_enabled()
+
+
+def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_pdf(page, tmp_path):
+    path = _report(tmp_path / 'perm-init-fail.html')
+    _install_browser_probes(
+        page,
+        clock=True,
+        plotly_rules=[
+            {'op': 'newPlot', 'plotId': 'plot-submitted-by-workload', 'mode': 'never'},
+        ],
+    )
+    _open_raw(page, path)
+    page.wait_for_function(
+        """() => Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'))
+          .filter(el => el.dataset.pdfReady === 'true').length === 13"""
+    )
+
+    # Fallback report stays readable with all 7 sections visible and controls working.
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+    assert page.locator('[data-tab-panel="sections"]:visible').count() == 7
+    page.locator('[data-action-bucket]:not([disabled])').first.click()
+    expect(page.locator('#age-idle-action-drilldown')).to_be_visible()
+    page.locator('#staff-volume-inspect').select_option(index=1)
+    expect(page.locator('#staff-volume-drilldown')).to_be_visible()
+
+    # Save PDF must not export an incomplete report when the 14th chart never finishes.
+    page.evaluate("() => document.getElementById('save-pdf').click()")
+    page.wait_for_function("() => window.__dashboardProbe.clock.pendingTimers().length > 0")
+    page.evaluate("() => window.__dashboardProbe.clock.advance(30000)")
+    page.wait_for_function(
+        "() => document.getElementById('pdf-export-status').classList.contains('is-error')"
+    )
+    assert page.evaluate("() => window.printCalls") == 0
+    assert page.locator('.pdf-chart').count() == 0
+    assert page.evaluate("() => !document.getElementById('save-pdf').disabled") is True

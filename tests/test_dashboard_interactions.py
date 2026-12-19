@@ -7,7 +7,15 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect
 
-from .test_dashboard_pdf import _open, _prepare, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import (
+    _install_browser_probes,
+    _open,
+    _open_raw,
+    _prepare,
+    _report,
+    browser,
+    page,
+)  # noqa: F401
 
 
 def _settled(page):
@@ -705,3 +713,100 @@ def test_overview_review_all_action_has_explicit_marker_and_empty_report_stays_u
     expect(page.locator("#exceptions-panel")).to_be_visible()
     expect(page.locator("#problem-rows-table")).to_be_focused()
     expect(page.locator("#problem-rows-table .empty-table")).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "release_order",
+    [
+        ("plot-age-idle-action-matrix", "plot-submitted-by-workload"),
+        ("plot-submitted-by-workload", "plot-age-idle-action-matrix"),
+    ],
+)
+def test_delayed_creation_binds_risk_and_staff_clicks_once_in_either_order(
+    page, tmp_path, release_order
+):
+    path = _report(tmp_path / "delayed-clicks.html")
+    _install_browser_probes(
+        page,
+        plotly_rules=[
+            {"op": "newPlot", "plotId": "plot-age-idle-action-matrix", "mode": "holdBefore"},
+            {"op": "newPlot", "plotId": "plot-submitted-by-workload", "mode": "holdBefore"},
+        ],
+    )
+    _open_raw(page, path, fragment="#action-group-backlog_stale")
+    page.wait_for_function("() => window.__dashboardProbe.plotly.pending('newPlot').length === 2")
+
+    # Unrelated chart-ready notifications while both plots are still uncreated must not break binding.
+    page.evaluate("() => document.dispatchEvent(new Event('dashboard-chart-ready'))")
+
+    for plot_id in release_order:
+        assert page.evaluate(
+            "id => window.__dashboardProbe.plotly.releaseMatching('newPlot', id)",
+            plot_id,
+        ) == 1
+        page.wait_for_function(
+            "id => document.getElementById(id).dataset.pdfReady === 'true'",
+            arg=plot_id,
+        )
+        # Repeated ready notifications must not attach duplicate click listeners.
+        page.evaluate("() => document.dispatchEvent(new Event('dashboard-chart-ready'))")
+
+    page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+
+    # Initial Risk deep link activated Risk panel and selected backlog_stale.
+    expect(page.locator("#risk-panel")).to_be_visible()
+    expect(page.locator("#age-idle-action-drilldown")).to_be_visible()
+    expect(page.locator("#action-group-backlog_stale")).to_have_attribute("aria-pressed", "true")
+
+    # Risk point click selects the exact single record.
+    first_risk_id = page.evaluate(
+        """() => {
+          const rows = JSON.parse(document.getElementById('age-idle-action-data').textContent);
+          return rows[0].record_id;
+        }"""
+    )
+    page.evaluate(
+        """id => {
+          const plot = document.getElementById('plot-age-idle-action-matrix');
+          plot.emit('plotly_click', { points: [{ customdata: [id] }] });
+        }""",
+        first_risk_id,
+    )
+    expect(page.locator("#age-idle-action-drilldown-title")).to_have_text("Selected case")
+    expect(page.locator("#age-idle-action-rows tr")).to_have_count(1)
+    expect(page.locator("#age-idle-action-rows td").first).to_have_text(first_risk_id)
+
+    # Staff bar click opens the exact group once (must NOT toggle closed from duplicate handlers).
+    _select_tab(page, "staff-panel")
+    _settled(page)
+    first_staff = page.evaluate(
+        """() => {
+          const select = document.getElementById('staff-volume-inspect');
+          return select.options[1].value;
+        }"""
+    )
+    page.evaluate(
+        """owner => {
+          const plot = document.getElementById('plot-submitted-by-workload');
+          plot.emit('plotly_click', { points: [{ customdata: [owner] }] });
+        }""",
+        first_staff,
+    )
+    expect(page.locator("#staff-volume-drilldown")).to_be_visible()
+    expect(page.locator("#staff-volume-drilldown-title")).to_have_text(first_staff)
+
+    # Second click on same bar toggles closed cleanly.
+    page.evaluate(
+        """owner => {
+          const plot = document.getElementById('plot-submitted-by-workload');
+          plot.emit('plotly_click', { points: [{ customdata: [owner] }] });
+        }""",
+        first_staff,
+    )
+    expect(page.locator("#staff-volume-drilldown")).to_be_hidden()
+
+    # Back/Forward navigation still works after delayed initialization.
+    page.go_back()
+    expect(page.locator("#risk-panel")).to_be_visible()
+    page.go_forward()
+    expect(page.locator("#staff-panel")).to_be_visible()

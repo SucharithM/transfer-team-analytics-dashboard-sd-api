@@ -240,7 +240,7 @@
   (() => {
     const card = document.getElementById("staff-volume-card");
     if (!card) return;
-    const plot = document.getElementById("plot-submitted-by-workload");
+    const plotId = "plot-submitted-by-workload";
     const select = document.getElementById("staff-volume-inspect");
     const status = document.getElementById("staff-volume-status");
 
@@ -273,10 +273,11 @@
       });
     }
 
-    let plotBound = false;
+    const boundPlots = new WeakSet();
     const bindPlotClick = () => {
-      if (plotBound || !plot || typeof plot.on !== "function") return;
-      plotBound = true;
+      const plot = document.getElementById(plotId);
+      if (!plot || typeof plot.on !== "function" || boundPlots.has(plot)) return;
+      boundPlots.add(plot);
       plot.on("plotly_click", (event) => {
         const point = event.points && event.points[0];
         const owner = point && point.customdata && point.customdata[0];
@@ -286,8 +287,6 @@
       });
     };
     bindPlotClick();
-    if (plot && !plotBound) {
-      plot.addEventListener("dashboard-chart-ready", bindPlotClick, { once: true });
-    }
+    document.addEventListener("dashboard-chart-ready", bindPlotClick);
   })();
 })();
