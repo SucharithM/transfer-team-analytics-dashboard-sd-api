@@ -4,9 +4,9 @@ import pandas as pd
 import pytest
 
 from workflow_dashboard.analytics import (
-    _evaluation_type,
     _evaluation_type_summary,
     build_analytics,
+    parse_evaluation_type,
 )
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_html import render_dashboard
@@ -111,15 +111,15 @@ def _summary(
 
 def test_evaluation_type_parser_uses_only_the_first_of_three_clean_parts() -> None:
     assert (
-        _evaluation_type(
+        parse_evaluation_type(
             " Continuing Student Transcript Evaluation | Private Person | Private College "
         )
         == "Continuing Student"
     )
-    assert _evaluation_type("No-Rule | Private Person | Private College") == "No-Rule"
-    assert _evaluation_type("Missing separators") == "Unclassified"
-    assert _evaluation_type("Type | | College") == "Unclassified"
-    assert _evaluation_type(None) == "Unclassified"
+    assert parse_evaluation_type("No-Rule | Private Person | Private College") == "No-Rule"
+    assert parse_evaluation_type("Missing separators") == "Unclassified"
+    assert parse_evaluation_type("Type | | College") == "Unclassified"
+    assert parse_evaluation_type(None) == "Unclassified"
 
 
 def test_evaluation_type_summary_calculates_inventory_backlog_and_medians() -> None:

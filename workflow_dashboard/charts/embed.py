@@ -89,6 +89,68 @@ def embed_figure(
     return plot_html
 
 
+def validate_figure_inventory(
+    figures: Mapping[str, go.Figure],
+    *,
+    expected_order: tuple[str, ...] = FIGURE_ORDER,
+) -> tuple[str, ...]:
+    """Validate required, unexpected, repeated inventory entries and derived div IDs."""
+    seen_order: set[str] = set()
+    repeated_order: list[str] = []
+    for key in expected_order:
+        if key in seen_order:
+            repeated_order.append(key)
+        seen_order.add(key)
+    if repeated_order:
+        raise ValueError(
+            f"Repeated figure inventory entries: {', '.join(sorted(set(repeated_order)))}"
+        )
+
+    derived_ids: dict[str, str] = {}
+    duplicate_ids: list[str] = []
+    for key in expected_order:
+        div_id = plot_div_id(key)
+        if div_id in derived_ids:
+            duplicate_ids.append(f"{div_id} ({derived_ids[div_id]}, {key})")
+        else:
+            derived_ids[div_id] = key
+    if duplicate_ids:
+        raise ValueError(
+            f"Duplicate derived plot div IDs: {', '.join(duplicate_ids)}"
+        )
+
+    missing = [key for key in expected_order if key not in figures]
+    if missing:
+        raise ValueError(f"Missing required figure keys: {', '.join(missing)}")
+
+    unexpected = [key for key in figures if key not in seen_order]
+    if unexpected:
+        raise ValueError(
+            f"Unexpected figure keys outside inventory: {', '.join(sorted(unexpected))}"
+        )
+
+    return tuple(expected_order)
+
+
+def embed_figures(
+    figures: Mapping[str, go.Figure],
+    *,
+    scripts: ScriptRegistry | None = None,
+    expected_order: tuple[str, ...] = FIGURE_ORDER,
+) -> dict[str, str]:
+    """Validate and convert all report figures in canonical order with one Plotly runtime."""
+    ordered_keys = validate_figure_inventory(figures, expected_order=expected_order)
+    divs: dict[str, str] = {}
+    for index, key in enumerate(ordered_keys):
+        divs[key] = embed_figure(
+            key,
+            figures[key],
+            include_plotlyjs=(index == 0),
+            scripts=scripts,
+        )
+    return divs
+
+
 def ordered_figure_keys(figures: Mapping[str, go.Figure]) -> list[str]:
     """Return keys in explicit FIGURE_ORDER followed by any extra keys deterministically."""
     ordered = [key for key in FIGURE_ORDER if key in figures]

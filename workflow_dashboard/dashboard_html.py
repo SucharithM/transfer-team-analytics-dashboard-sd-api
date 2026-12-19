@@ -12,7 +12,7 @@ from . import theme
 from .analytics import AnalyticsBundle
 from .charts.aging import aging_by_step_chart, workflow_aging_matrix_chart
 from .charts.common import format_generated_at
-from .charts.embed import embed_figure, ordered_figure_keys, plot_div_id
+from .charts.embed import FIGURE_ORDER, embed_figures, plot_div_id
 from .charts.risk import age_idle_action_matrix_chart
 from .charts.submissions import (
     staff_heatmap_scale_html,
@@ -200,11 +200,11 @@ def _plot_components(
         ),
     }
 
-    divs: dict[str, str] = {}
+    prepared_figures: dict[str, object] = {}
+    controls_scripts: dict[str, str] = {}
+    meta_htmls: dict[str, str] = {}
     header_controls: dict[str, str] = {}
-    data_history = series_view.daily_history
-    include_plotlyjs: bool | str = True
-    for key in ordered_figure_keys(figures):
+    for key in FIGURE_ORDER:
         fig = figures[key]
         controls_script = ""
         meta_html = ""
@@ -240,34 +240,40 @@ def _plot_components(
                     staff_activity_summaries.get(staff_activity_default, ""),
                     staff_heatmap_scale_html(),
                 )
-        divs[key] = embed_figure(
-            key,
-            fig,
-            include_plotlyjs=include_plotlyjs,
-            scripts=scripts,
-        )
+        prepared_figures[key] = fig
+        controls_scripts[key] = controls_script
+        meta_htmls[key] = meta_html
+
+    raw_divs = embed_figures(prepared_figures, scripts=scripts)
+    divs: dict[str, str] = {}
+    data_history = series_view.daily_history
+    for key in FIGURE_ORDER:
+        fig = prepared_figures[key]
+        div_html = raw_divs[key]
+        controls_script = controls_scripts[key]
+        meta_html = meta_htmls[key]
         if scripts is not None and controls_script:
             scripts.register_fragment(controls_script)
         if key == "age_idle_action_matrix" and fig.data:
-            divs[key] = (
+            div_html = (
                 '<div class="risk-chart-frame"><div class="risk-plot-scroll" tabindex="0" '
                 'role="region" aria-label="Risk plot; scroll horizontally on narrow screens">'
-                + divs[key]
+                + div_html
                 + "</div>"
                 + '<p class="action-matrix-scale">Square-root scale on both axes to separate recent cases</p>'
                 + chart_category_list(fig, key)
                 + "</div>"
             )
         if key in TREND_KEYS or key == "submitted_by_date_activity":
-            divs[key] = (
-                meta_html + '<div class="trend-plot">' + divs[key] + "</div>" + controls_script
+            div_html = (
+                meta_html + '<div class="trend-plot">' + div_html + "</div>" + controls_script
             )
         title = (
             "Open cases by workflow step"
             if key == "overview_steps"
             else chart_content.get(key, chart_content["recent_closures"]).title
         )
-        divs[key] += chart_data(
+        divs[key] = div_html + chart_data(
             key,
             title,
             analytics,
@@ -277,20 +283,11 @@ def _plot_components(
             staff_activity=activity_view,
             time_series=series_view,
         )
-        include_plotlyjs = False
 
     divs["status_mix"] = status_mix_visual(analytics.chart_tables["status_mix"]) + chart_data(
         "status_mix", chart_content["status_mix"].title, analytics, data_history
     )
     return divs, header_controls
-
-
-def _plot_divs(
-    analytics: AnalyticsBundle,
-    history: pd.DataFrame,
-) -> dict[str, str]:
-    divs, _ = _plot_components(analytics, history)
-    return divs
 
 
 def render_dashboard(

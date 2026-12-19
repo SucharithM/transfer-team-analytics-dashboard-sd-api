@@ -452,9 +452,6 @@ def parse_evaluation_type(value: object) -> str:
     return evaluation_type or COMMON.unclassified_evaluation_type
 
 
-_evaluation_type = parse_evaluation_type
-
-
 def _evaluation_type_summary(
     df: pd.DataFrame,
     *,
@@ -499,11 +496,11 @@ def _evaluation_type_summary(
     metric["evaluation_type"] = metric.get(
         "item_label",
         pd.Series(pd.NA, index=metric.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     open_types = in_the_works.get(
         "item_label",
         pd.Series(pd.NA, index=in_the_works.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     open_packages = in_the_works.copy()
     open_packages["evaluation_type"] = open_types
     open_packages["_open_age_days"] = _duration_values(
@@ -521,13 +518,13 @@ def _evaluation_type_summary(
     backlog_types = backlog.get(
         "item_label",
         pd.Series(pd.NA, index=backlog.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
 
     completed = fully_processed.copy()
     completed["evaluation_type"] = completed.get(
         "item_label",
         pd.Series(pd.NA, index=completed.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     completed["completion_days"] = _completion_days(completed)
     completed["_valid_completion"] = (
         completed["completion_days"].notna()

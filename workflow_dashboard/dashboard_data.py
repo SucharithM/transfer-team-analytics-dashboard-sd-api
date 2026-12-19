@@ -3,7 +3,7 @@ import html
 
 import pandas as pd
 
-from .dashboard_content import COMMON, MISSING_SUBMITTER
+from .dashboard_content import COMMON
 from .dashboard_views import (
     StaffActivityView,
     StaffVolumeView,

@@ -388,3 +388,40 @@ def test_generation_from_different_working_directory_embeds_assets(
     for rel_path in SCRIPT_ASSETS:
         assert script_bodies.count(load_script_asset(rel_path)) == 1
     assert "<script src=" not in html_text.lower()
+
+
+def test_invalid_figure_inventory_fails_atomically_preserving_prior_exports_and_history(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts import embed
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_bytes = {
+        name: Path(path).read_bytes()
+        for name, path in first_result["outputs"].items()
+        if name != "history_db"
+    }
+    assert _snapshot_count(args.history_db) == 1
+
+    # Corrupt the expected inventory so figure validation fails during HTML rendering.
+    monkeypatch.setattr(
+        dashboard_html,
+        "embed_figures",
+        lambda figures, **kwargs: embed.embed_figures(
+            {k: v for k, v in figures.items() if k != embed.FIGURE_ORDER[-1]},
+            **kwargs,
+        ),
+    )
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    for name, expected_bytes in prior_bytes.items():
+        assert Path(first_result["outputs"][name]).read_bytes() == expected_bytes
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1

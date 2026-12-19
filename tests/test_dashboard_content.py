@@ -268,13 +268,14 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert 'empty-table' in _table_html(pd.DataFrame())
 
 
-def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
+def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch, tmp_path):
     import pandas as pd
     from workflow_dashboard import dashboard_html
     from workflow_dashboard.charts import embed
     from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
-    analytics = build_analytics(sample_cases(), config=DashboardConfig(backlog_age_days=9), generated_at=GENERATED_AT)
+    cases = sample_cases()
+    analytics = build_analytics(cases, config=DashboardConfig(backlog_age_days=9), generated_at=GENERATED_AT)
     figures = {}
 
     def capture(fig, **kwargs):
@@ -287,8 +288,15 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
         'backlog_count': range(40),
         'median_age_days': [2] * 40,
     })
-    dashboard_html._plot_divs(analytics, history)
+    dashboard_html.render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=history,
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'overview.html',
+    )
     assert len(figures) == 14
+    assert not hasattr(dashboard_html, '_plot_divs')
     assert 'plot-overview-backlog' not in figures
     assert 'plot-backlog-trend' in figures
     weekly = figures['plot-overview-completions'].data[0]
@@ -325,3 +333,46 @@ def test_overview_actions_count_eligible_cases_and_use_configured_threshold(back
     assert ('href="#action-group-backlog_stale"' in markup) == bool(expected)
     assert ('aria-disabled="true"' in markup) == (expected == 0)
     assert 'href="#problem-rows-table"' in markup
+
+
+def test_embed_figures_validates_inventory_and_is_order_independent() -> None:
+    import plotly.graph_objects as go
+    from workflow_dashboard.charts.embed import (
+        FIGURE_ORDER,
+        embed_figures,
+        validate_figure_inventory,
+    )
+    from workflow_dashboard.dashboard_assets import ScriptRegistry
+
+    base_figures = {key: go.Figure() for key in FIGURE_ORDER}
+    permuted_figures = {key: go.Figure() for key in reversed(FIGURE_ORDER)}
+
+    scripts_a = ScriptRegistry()
+    scripts_b = ScriptRegistry()
+    divs_a = embed_figures(base_figures, scripts=scripts_a)
+    divs_b = embed_figures(permuted_figures, scripts=scripts_b)
+    assert list(divs_a) == list(FIGURE_ORDER)
+    assert divs_a == divs_b
+    assert scripts_a.policy() == scripts_b.policy()
+
+    # Missing key rejected.
+    missing = dict(base_figures)
+    missing.pop(FIGURE_ORDER[-1])
+    with pytest.raises(ValueError, match="Missing required figure keys"):
+        validate_figure_inventory(missing)
+
+    # Unexpected key rejected.
+    extra = {**base_figures, "unexpected_chart": go.Figure()}
+    with pytest.raises(ValueError, match="Unexpected figure keys"):
+        validate_figure_inventory(extra)
+
+    # Repeated inventory entry rejected.
+    with pytest.raises(ValueError, match="Repeated figure inventory entries"):
+        validate_figure_inventory(base_figures, expected_order=(*FIGURE_ORDER, FIGURE_ORDER[0]))
+
+    # Duplicate derived div ID (e.g. a_b vs a-b) rejected.
+    with pytest.raises(ValueError, match="Duplicate derived plot div IDs"):
+        validate_figure_inventory(
+            {"a_b": go.Figure(), "a-b": go.Figure()},
+            expected_order=("a_b", "a-b"),
+        )
