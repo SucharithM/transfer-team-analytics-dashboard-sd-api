@@ -558,14 +558,15 @@ def test_report_structure_unique_ids_valid_links_and_plotly_order(tmp_path, scen
     assert markup.count('class="legend-item"') == 6
     assert markup.count('class="plotly-graph-div') == 14
 
-    # Bundled Plotly runtime appears exactly once, before any Plotly.newPlot call.
+    # Bundled Plotly runtime appears exactly once, before any Plotly.newPlot chart initializer.
+    import re
     bundle_indices = [
         idx for idx, body in enumerate(parser.script_bodies)
         if len(body) > 100_000 and 'plotly' in body.lower()
     ]
     plot_indices = [
         idx for idx, body in enumerate(parser.script_bodies)
-        if 'Plotly.newPlot(' in body
+        if re.search(r'Plotly\.newPlot\(\s*"plot-', body)
     ]
     assert len(bundle_indices) == 1
     assert len(plot_indices) == 14
