@@ -266,6 +266,7 @@ def test_observation_chips_preserve_labels_and_escape_html():
 def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
     import pandas as pd
     from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts import embed
     from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
     analytics = build_analytics(sample_cases(), config=DashboardConfig(backlog_age_days=9), generated_at=GENERATED_AT)
@@ -275,7 +276,7 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
         figures[kwargs['div_id']] = fig
         return ''
 
-    monkeypatch.setattr(dashboard_html, 'to_html', capture)
+    monkeypatch.setattr(embed, 'to_html', capture)
     history = pd.DataFrame({
         'generated_at': pd.date_range(end=GENERATED_AT, periods=40, freq='D'),
         'backlog_count': range(40),

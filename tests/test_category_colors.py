@@ -11,7 +11,7 @@ from workflow_dashboard.charts.workload import (
     bar_chart as _bar_chart,
     workload_bar_chart as _workload_bar_chart,
 )
-from workflow_dashboard.dashboard_html import _aging_by_step_chart
+from workflow_dashboard.charts.aging import aging_by_step_chart as _aging_by_step_chart
 
 
 def test_staff_category_charts_use_the_standard_roster_palette() -> None:

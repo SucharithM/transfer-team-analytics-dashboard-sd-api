@@ -12,13 +12,13 @@ from workflow_dashboard.analytics import (
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import (
-    _bar_chart,
-    _closed_by_month_trend,
-    _daily_closures_chart,
-    _line_chart,
-    _table_html,
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
+    daily_closures_chart as _daily_closures_chart,
+    line_chart as _line_chart,
 )
+from workflow_dashboard.charts.workload import bar_chart as _bar_chart
+from workflow_dashboard.dashboard_html import _table_html
 from workflow_dashboard.excel_export import export_workbook
 from workflow_dashboard.history import (
     METRIC_DEFINITION_VERSION,

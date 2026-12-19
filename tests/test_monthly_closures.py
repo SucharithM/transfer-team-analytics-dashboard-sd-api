@@ -1,7 +1,9 @@
 import pandas as pd
 
 from workflow_dashboard.analytics import _closed_by_month
-from workflow_dashboard.dashboard_html import _closed_by_month_trend
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
+)
 
 
 GENERATED_AT = pd.Timestamp("2026-04-15T16:00:00Z")

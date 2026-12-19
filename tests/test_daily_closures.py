@@ -2,9 +2,9 @@ import pandas as pd
 import pytest
 
 from workflow_dashboard.analytics import _daily_closures
-from workflow_dashboard.dashboard_html import (
-    _daily_closures_chart,
-    _recent_closures_chart,
+from workflow_dashboard.charts.trends import (
+    daily_closures_chart as _daily_closures_chart,
+    recent_closures_chart as _recent_closures_chart,
 )
 
 

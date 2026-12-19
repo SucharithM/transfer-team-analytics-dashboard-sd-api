@@ -1,0 +1,96 @@
+"""Plotly HTML conversion with explicit figure ordering, readiness, and CSP collection."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import plotly.graph_objects as go
+from plotly.io import to_html
+
+from ..dashboard_assets import ScriptRegistry
+
+# Explicit figure conversion order independent of dictionary construction order.
+# The first figure embeds the single standalone Plotly runtime library.
+FIGURE_ORDER: tuple[str, ...] = (
+    "overview_steps",
+    "overview_completions",
+    "in_the_works_by_step",
+    "aging_by_step",
+    "workflow_aging_matrix",
+    "age_idle_action_matrix",
+    "owner_workload",
+    "submitted_by_workload",
+    "submitted_by_date_activity",
+    "backlog_trend",
+    "daily_closures",
+    "closed_by_month",
+    "age_trend",
+    "recent_closures",
+)
+
+SCROLLABLE_FIGURE_KEYS: frozenset[str] = frozenset(
+    {
+        "closed_by_month",
+        "daily_closures",
+        "recent_closures",
+        "backlog_trend",
+        "age_trend",
+        "overview_steps",
+        "overview_completions",
+        "in_the_works_by_step",
+        "owner_workload",
+        "submitted_by_workload",
+        "submitted_by_date_activity",
+        "aging_by_step",
+    }
+)
+
+PLOTLY_CONFIG: dict[str, object] = {
+    "responsive": True,
+    "displaylogo": False,
+    "displayModeBar": "hover",
+    "modeBarButtonsToRemove": ["lasso2d", "select2d", "sendChartToCloud"],
+}
+
+PLOT_READY_POST_SCRIPT = (
+    "document.getElementById('{plot_id}').dataset.pdfReady = 'true';"
+    "document.dispatchEvent(new Event('dashboard-chart-ready'));"
+)
+
+
+def plot_div_id(key: str) -> str:
+    return f"plot-{key.replace('_', '-')}"
+
+
+def embed_figure(
+    key: str,
+    fig: go.Figure,
+    *,
+    include_plotlyjs: bool | str = False,
+    scripts: ScriptRegistry | None = None,
+) -> str:
+    """Convert one Plotly figure to standalone HTML and collect its inline script."""
+    plot_html = to_html(
+        fig,
+        include_plotlyjs=include_plotlyjs,
+        full_html=False,
+        div_id=plot_div_id(key),
+        post_script=PLOT_READY_POST_SCRIPT,
+        config=dict(PLOTLY_CONFIG),
+    )
+    if scripts is not None:
+        scripts.register_fragment(plot_html)
+    if key in SCROLLABLE_FIGURE_KEYS:
+        return (
+            '<div class="scrollable-chart" tabindex="0" role="region" '
+            'aria-label="Chart; scroll horizontally on narrow screens">'
+            + plot_html
+            + "</div>"
+        )
+    return plot_html
+
+
+def ordered_figure_keys(figures: Mapping[str, go.Figure]) -> list[str]:
+    """Return keys in explicit FIGURE_ORDER followed by any extra keys deterministically."""
+    ordered = [key for key in FIGURE_ORDER if key in figures]
+    extras = [key for key in figures if key not in FIGURE_ORDER]
+    return ordered + extras

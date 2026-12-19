@@ -9,8 +9,10 @@ from workflow_dashboard.analytics import (
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard.charts.risk import (
+    age_idle_action_matrix_chart as _age_idle_action_matrix_chart,
+)
 from workflow_dashboard.dashboard_html import (
-    _age_idle_action_matrix_chart,
     _age_idle_action_matrix_card,
     render_dashboard,
 )

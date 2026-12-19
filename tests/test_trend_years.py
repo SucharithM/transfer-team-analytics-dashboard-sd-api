@@ -10,11 +10,15 @@ import pytest
 from playwright.sync_api import expect
 
 from workflow_dashboard.analytics import _closed_by_month, _daily_closures
-from workflow_dashboard.dashboard_html import (
-    _closed_by_month_trend, _daily_closures_chart, _empty_figure,
-    _line_chart, _recent_closures_chart, _trend_controls, _trend_views,
-    render_dashboard,
+from workflow_dashboard.charts.common import empty_figure as _empty_figure
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
+    daily_closures_chart as _daily_closures_chart,
+    line_chart as _line_chart,
+    recent_closures_chart as _recent_closures_chart,
+    trend_views as _trend_views,
 )
+from workflow_dashboard.dashboard_html import _trend_controls, render_dashboard
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
 from .test_dashboard_pdf import _open, browser, page  # noqa: F401
 
