@@ -46,7 +46,6 @@ from .dashboard_views import (
 )
 from .dashboard_responsive import RESPONSIVE_SCRIPT
 from .dashboard_observations import (
-    OBSERVATION_SCRIPT,
     format_reason_label,
     observation_controls,
     observation_reason_kind,
@@ -3949,7 +3948,7 @@ def render_dashboard(
             scripts.register_script_asset("scripts/trends.js"),
             scripts.register_script_asset("scripts/chart-data.js"),
             scripts.register_fragment(RESPONSIVE_SCRIPT),
-            scripts.register_fragment(OBSERVATION_SCRIPT),
+            scripts.register_script_asset("scripts/observations.js"),
             scripts.register_fragment(print_script),
         )
     )
