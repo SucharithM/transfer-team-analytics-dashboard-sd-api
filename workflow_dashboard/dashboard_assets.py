@@ -17,6 +17,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 SCRIPT_ASSETS: tuple[str, ...] = (
     "scripts/categories.js",
     "scripts/drilldowns.js",
+    "scripts/risk.js",
 )
 
 _SCRIPT_TAG_RE = re.compile(

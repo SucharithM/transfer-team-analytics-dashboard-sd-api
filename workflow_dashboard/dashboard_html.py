@@ -3291,121 +3291,11 @@ def _age_idle_action_matrix_card(
             </table>
           </div>
         </section>"""
-    card_scripts = f"""
-        <script type="application/json" id="age-idle-action-data">{matrix_data}</script>
-        <script>
-          (() => {{
-            const source = document.getElementById("age-idle-action-data");
-            const plot = document.getElementById("plot-age-idle-action-matrix");
-            const controls = document.getElementById("age-idle-action-controls");
-            const drilldown = document.getElementById("age-idle-action-drilldown");
-            const title = document.getElementById("age-idle-action-drilldown-title");
-            const summary = document.getElementById("age-idle-action-drilldown-summary");
-            const body = document.getElementById("age-idle-action-rows");
-            const clear = document.getElementById("age-idle-action-clear");
-            const buttons = Array.from(
-              controls.querySelectorAll("[data-action-bucket]")
-            );
-            const labels = {_json_for_script(bucket_labels)};
-            const rows = source ? JSON.parse(source.textContent) : [];
-            const scrollBehavior = () =>
-              window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? "auto"
-                : "smooth";
-
-            const scrollToElement = (element, afterScroll) => {{
-              window.requestAnimationFrame(() => {{
-                element.scrollIntoView({{
-                  behavior: scrollBehavior(),
-                  block: "start",
-                }});
-                if (afterScroll) afterScroll();
-              }});
-            }};
-
-            const sortRows = (values) => values.slice().sort((left, right) =>
-              right.idle_days - left.idle_days ||
-              right.age_days - left.age_days ||
-              left.record_id.localeCompare(right.record_id)
-            );
-
-            const appendCell = (row, value) => {{
-              const cell = document.createElement("td");
-              cell.textContent = value;
-              row.appendChild(cell);
-            }};
-
-            const renderRows = (
-              values,
-              heading,
-              activeBucket,
-              scrollToDrilldown = false
-            ) => {{
-              const selected = sortRows(values);
-              body.replaceChildren();
-              selected.forEach((record) => {{
-                const row = document.createElement("tr");
-                appendCell(row, record.record_id);
-                appendCell(row, record.item_label);
-                appendCell(row, record.step_name);
-                appendCell(row, `${{record.age_label}} days`);
-                appendCell(row, `${{record.idle_label}} days`);
-                appendCell(row, record.last_activity_at);
-                body.appendChild(row);
-              }});
-              buttons.forEach((button) => {{
-                button.setAttribute(
-                  "aria-pressed",
-                  button.dataset.actionBucket === activeBucket ? "true" : "false"
-                );
-              }});
-              title.textContent = heading;
-              summary.textContent =
-                `${{selected.length.toLocaleString()}} case${{selected.length === 1 ? "" : "s"}}`;
-              drilldown.hidden = false;
-              if (scrollToDrilldown) scrollToElement(drilldown);
-            }};
-
-            const selectBucket = (button, scroll) => {{
-              const bucket = button.dataset.actionBucket;
-              renderRows(
-                rows.filter((record) => record.action_bucket === bucket),
-                labels[bucket], bucket, scroll
-              );
-            }};
-            buttons.forEach((button) => {{
-              button.addEventListener("click", () => selectBucket(button, true));
-              button.addEventListener("dashboard-select-action-group", () => selectBucket(button, false));
-            }});
-
-            if (plot && typeof plot.on === "function") {{
-              plot.on("plotly_click", (event) => {{
-                const point = event.points && event.points[0];
-                const packageId = point && point.customdata && point.customdata[0];
-                if (!packageId) return;
-                const selected = rows.find(
-                  (record) => record.record_id === String(packageId)
-                );
-                if (selected) {{
-                  renderRows([selected], "Selected case", selected.action_bucket);
-                }}
-              }});
-            }}
-
-            clear.addEventListener("click", () => {{
-              const activeButton =
-                buttons.find(
-                  (button) => button.getAttribute("aria-pressed") === "true"
-                ) || buttons.find((button) => !button.disabled);
-              drilldown.hidden = true;
-              body.replaceChildren();
-              buttons.forEach((button) => button.setAttribute("aria-pressed", "false"));
-              scrollToElement(controls, () => {{
-                if (activeButton) activeButton.focus({{ preventScroll: true }});
-              }});
-            }});
-          }})();
-        </script>"""
+    labels_data = _json_for_script(bucket_labels)
+    card_scripts = (
+        f'\n        <script type="application/json" id="age-idle-action-data">{matrix_data}</script>'
+        f'\n        <script type="application/json" id="age-idle-action-labels">{labels_data}</script>'
+    )
     if scripts is not None:
         scripts.register_fragment(card_scripts)
     return card_body + card_scripts + "\n      </div>\n    "
@@ -4125,6 +4015,7 @@ def render_dashboard(
     application_scripts_html = "\n  ".join(
         (
             scripts.register_fragment(TOOLTIP_SCRIPT),
+            scripts.register_script_asset("scripts/risk.js"),
             scripts.register_script_asset("scripts/drilldowns.js"),
             scripts.register_fragment(NAVIGATION_SCRIPT),
             scripts.register_script_asset("scripts/categories.js"),
