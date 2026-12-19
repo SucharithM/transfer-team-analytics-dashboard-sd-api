@@ -16,6 +16,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 # Packaging parses this literal tuple without importing the dashboard.
 SCRIPT_ASSETS: tuple[str, ...] = (
     "scripts/categories.js",
+    "scripts/drilldowns.js",
 )
 
 _SCRIPT_TAG_RE = re.compile(

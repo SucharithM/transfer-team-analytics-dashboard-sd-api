@@ -584,11 +584,13 @@ def test_staff_drilldown_uses_shared_open_case_rows_with_canonical_owners(tmp_pa
 
     _, report_path = _render_report(tmp_path, df=df)
     markup = report_path.read_text(encoding="utf-8")
-    staff_payload = json.loads(
-        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+    assert markup.count('id="open-case-drilldown-data"') == 1
+    assert 'id="staff-volume-drilldown-data"' not in markup
+    shared_payload = json.loads(
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
-    assert staff_payload == [row.to_staff_dict() for row in rows]
+    assert shared_payload == [row.to_dict() for row in rows]
     for summary_row in staff_volume.rows:
-        matching = [item for item in staff_payload if item["owner"] == summary_row.owner]
+        matching = [item for item in shared_payload if item["owner"] == summary_row.owner]
         assert len(matching) == summary_row.open_count
         assert sum(1 for item in matching if item["is_backlog"]) == summary_row.backlog_count

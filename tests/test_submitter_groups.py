@@ -233,7 +233,7 @@ def test_submitter_identity_aligns_observations_and_drilldown_without_mutating_f
 
     # Staff drilldown JSON uses the same canonical owner for both open cases.
     staff_payload = json.loads(
-        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
     alex_rows = [row["record_id"] for row in staff_payload if row["owner"] == "Alex Smith"]
     assert sorted(alex_rows) == ["open-alex-1", "open-alex-2"]
@@ -378,7 +378,7 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     from workflow_dashboard.dashboard_html import _plot_components
 
     staff_payload = json.loads(
-        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
     drilldown_backlog = {
         owner: sum(1 for row in staff_payload if row["owner"] == owner and row["is_backlog"])

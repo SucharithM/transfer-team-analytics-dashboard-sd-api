@@ -27,7 +27,6 @@ from .dashboard_print import export_script
 from .dashboard_data import DATA_SCRIPT, chart_data
 from .dashboard_views import (
     EvaluationSummaryView,
-    OpenCaseRow,
     StaffActivityView,
     StaffVolumeView,
     TimeSeriesView,
@@ -3646,8 +3645,6 @@ def _evaluation_type_card(
     analytics: AnalyticsBundle,
     *,
     evaluation_view: EvaluationSummaryView | None = None,
-    open_case_rows: tuple[OpenCaseRow, ...] | None = None,
-    scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the Evaluation progress card with sorting and open-case drilldown."""
     table_copy = content.EVALUATION_TYPE_TABLE
@@ -3683,14 +3680,7 @@ def _evaluation_type_card(
       </div>
     """
 
-    rows = (
-        open_case_rows
-        if open_case_rows is not None
-        else prepare_open_case_rows(analytics)
-    )
-    drilldown_rows = [row.to_evaluation_dict() for row in rows]
-    drilldown_json = _json_for_script(drilldown_rows)
-    card_body = f"""
+    return f"""
       <div class="table-container evaluation-type-table-container" id="evaluation-type-summary-table" role="region" aria-label="{html.escape(table_copy.title)}">
         <div class="table-card-header">
           <div class="card-heading">
@@ -3707,6 +3697,7 @@ def _evaluation_type_card(
           {table_markup}
         </div>
         <section class="action-matrix-drilldown eval-type-drilldown" id="evaluation-type-drilldown"
+                 data-backlog-days="{html.escape(backlog_days, quote=True)}"
                  aria-labelledby="evaluation-type-drilldown-title" hidden>
           <div class="action-drilldown-heading">
             <div>
@@ -3741,213 +3732,9 @@ def _evaluation_type_card(
               <tbody id="evaluation-type-drilldown-rows"></tbody>
             </table>
           </div>
-        </section>"""
-    card_scripts = f"""
-        <script type="application/json" id="evaluation-type-drilldown-data">{drilldown_json}</script>
-        <script>
-          (() => {{
-            const card = document.getElementById("evaluation-type-summary-table");
-            if (!card) return;
-            const table = card.querySelector(".evaluation-type-table");
-            const tbody = table && table.querySelector("tbody");
-            const sortButtons = Array.from(card.querySelectorAll(".table-sort-button"));
-            const source = document.getElementById("evaluation-type-drilldown-data");
-            const drilldown = document.getElementById("evaluation-type-drilldown");
-            const title = document.getElementById("evaluation-type-drilldown-title");
-            const summary = document.getElementById("evaluation-type-drilldown-summary");
-            const rowsBody = document.getElementById("evaluation-type-drilldown-rows");
-            const clearButton = document.getElementById("evaluation-type-drilldown-clear");
-            const filterButtons = Array.from(card.querySelectorAll("[data-eval-filter]"));
-            const openCases = source ? JSON.parse(source.textContent) : [];
-            const backlogDays = {_json_for_script(backlog_days)};
-            let selectedType = null;
-            let activeFilter = "all";
-
-            const scrollBehavior = () =>
-              window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? "auto"
-                : "smooth";
-
-            const scrollToElement = (element, afterScroll) => {{
-              window.requestAnimationFrame(() => {{
-                element.scrollIntoView({{
-                  behavior: scrollBehavior(),
-                  block: "nearest",
-                }});
-                if (afterScroll) afterScroll();
-              }});
-            }};
-
-            const attrName = (key) => "data-sort-" + key;
-
-            const sortTable = (key, type, direction) => {{
-              if (!tbody) return;
-              const rows = Array.from(tbody.querySelectorAll("tr"));
-              rows.sort((left, right) => {{
-                const rawLeft = left.getAttribute(attrName(key)) || "";
-                const rawRight = right.getAttribute(attrName(key)) || "";
-                if (type === "number") {{
-                  const leftMissing = rawLeft === "";
-                  const rightMissing = rawRight === "";
-                  if (leftMissing && rightMissing) {{
-                    return (left.getAttribute("data-sort-type") || "").localeCompare(
-                      right.getAttribute("data-sort-type") || ""
-                    );
-                  }}
-                  if (leftMissing) return 1;
-                  if (rightMissing) return -1;
-                  const diff = Number(rawLeft) - Number(rawRight);
-                  if (diff !== 0) return direction === "ascending" ? diff : -diff;
-                }} else {{
-                  const diff = rawLeft.localeCompare(rawRight);
-                  if (diff !== 0) return direction === "ascending" ? diff : -diff;
-                }}
-                return (left.getAttribute("data-sort-type") || "").localeCompare(
-                  right.getAttribute("data-sort-type") || ""
-                );
-              }});
-              rows.forEach((row) => tbody.appendChild(row));
-              sortButtons.forEach((button) => {{
-                const header = button.closest("th");
-                if (!header) return;
-                header.setAttribute(
-                  "aria-sort",
-                  button.dataset.sortKey === key ? direction : "none"
-                );
-              }});
-            }};
-
-            sortButtons.forEach((button) => {{
-              button.addEventListener("click", () => {{
-                const header = button.closest("th");
-                const current = header ? header.getAttribute("aria-sort") : "none";
-                const key = button.dataset.sortKey;
-                const type = button.dataset.sortType;
-                let next;
-                if (current === "none") {{
-                  next = type === "text" ? "ascending" : "descending";
-                }} else {{
-                  next = current === "descending" ? "ascending" : "descending";
-                }}
-                sortTable(key, type, next);
-              }});
-            }});
-
-            const sortCases = (values) => values.slice().sort((left, right) => {{
-              const leftAge = left.age_days === null ? -Infinity : left.age_days;
-              const rightAge = right.age_days === null ? -Infinity : right.age_days;
-              if (rightAge !== leftAge) return rightAge - leftAge;
-              const leftIdle = left.idle_days === null ? -Infinity : left.idle_days;
-              const rightIdle = right.idle_days === null ? -Infinity : right.idle_days;
-              if (rightIdle !== leftIdle) return rightIdle - leftIdle;
-              return left.record_id.localeCompare(right.record_id);
-            }});
-
-            const appendCell = (row, value) => {{
-              const cell = document.createElement("td");
-              cell.textContent = value;
-              row.appendChild(cell);
-            }};
-
-            const syncRowSelection = (activeType) => {{
-              if (!tbody) return;
-              tbody.querySelectorAll("tr").forEach((row) => {{
-                const isSelected = activeType !== null && row.dataset.evalType === activeType;
-                row.classList.toggle("is-selected", isSelected);
-                const trigger = row.querySelector(".eval-type-trigger");
-                if (trigger) trigger.setAttribute("aria-expanded", String(isSelected));
-              }});
-            }};
-
-            const renderDrilldown = (evalType, filter, shouldScroll) => {{
-              const allTypeCases = openCases.filter((item) => item.evaluation_type === evalType);
-              const backlogCases = allTypeCases.filter((item) => item.is_backlog);
-              const chosenFilter = filter === "backlog" && backlogCases.length > 0 ? "backlog" : "all";
-              const visible = sortCases(chosenFilter === "backlog" ? backlogCases : allTypeCases);
-              selectedType = evalType;
-              activeFilter = chosenFilter;
-
-              rowsBody.replaceChildren();
-              visible.forEach((record) => {{
-                const row = document.createElement("tr");
-                appendCell(row, record.record_id);
-                appendCell(row, record.item_label);
-                appendCell(row, record.step_name);
-                appendCell(row, record.age_label);
-                appendCell(row, record.idle_label);
-                appendCell(row, record.last_activity_at);
-                rowsBody.appendChild(row);
-              }});
-
-              filterButtons.forEach((button) => {{
-                const mode = button.dataset.evalFilter;
-                if (mode === "all") {{
-                  button.textContent = `All open (${{allTypeCases.length.toLocaleString()}})`;
-                  button.disabled = allTypeCases.length === 0;
-                }} else {{
-                  button.textContent = `Backlog (>${{backlogDays}} days) (${{backlogCases.length.toLocaleString()}})`;
-                  button.disabled = backlogCases.length === 0;
-                }}
-                button.setAttribute("aria-pressed", String(mode === chosenFilter));
-              }});
-
-              title.textContent = evalType;
-              summary.textContent =
-                chosenFilter === "backlog"
-                  ? `Showing ${{visible.length.toLocaleString()}} backlog case${{visible.length === 1 ? "" : "s"}} of ${{allTypeCases.length.toLocaleString()}} open`
-                  : `${{visible.length.toLocaleString()}} open case${{visible.length === 1 ? "" : "s"}} · ${{backlogCases.length.toLocaleString()}} in backlog`;
-              drilldown.hidden = false;
-              syncRowSelection(evalType);
-              if (shouldScroll) scrollToElement(drilldown);
-            }};
-
-            const closeDrilldown = (restoreFocus) => {{
-              const prevType = selectedType;
-              selectedType = null;
-              drilldown.hidden = true;
-              rowsBody.replaceChildren();
-              syncRowSelection(null);
-              if (restoreFocus && prevType && tbody) {{
-                const trigger = Array.from(tbody.querySelectorAll(".eval-type-trigger")).find(
-                  (button) => button.dataset.evalType === prevType
-                );
-                if (trigger) trigger.focus({{ preventScroll: true }});
-              }}
-            }};
-
-            if (tbody) {{
-              tbody.addEventListener("click", (event) => {{
-                const trigger = event.target.closest(".eval-type-trigger");
-                if (trigger) {{
-                  const type = trigger.dataset.evalType;
-                  if (selectedType === type) closeDrilldown(false);
-                  else renderDrilldown(type, "all", true);
-                  return;
-                }}
-                if (window.getSelection && String(window.getSelection()).trim()) return;
-                const row = event.target.closest('tr[data-clickable="true"]');
-                if (!row) return;
-                const type = row.dataset.evalType;
-                if (selectedType === type) closeDrilldown(false);
-                else renderDrilldown(type, "all", true);
-              }});
-            }}
-
-            filterButtons.forEach((button) => {{
-              button.addEventListener("click", () => {{
-                if (!selectedType || button.disabled) return;
-                renderDrilldown(selectedType, button.dataset.evalFilter, false);
-              }});
-            }});
-
-            if (clearButton) {{
-              clearButton.addEventListener("click", () => closeDrilldown(true));
-            }}
-          }})();
-        </script>"""
-    if scripts is not None:
-        scripts.register_fragment(card_scripts)
-    return card_body + card_scripts + "\n      </div>\n    "
+        </section>
+      </div>
+    """
 
 
 def _staff_volume_count_pill(
@@ -3983,8 +3770,6 @@ def _staff_volume_card(
     df: pd.DataFrame,
     *,
     staff_volume: StaffVolumeView | None = None,
-    open_case_rows: tuple[OpenCaseRow, ...] | None = None,
-    scripts: ScriptRegistry | None = None,
 ) -> str:
     """Render the stacked Submission volume by staff card with inline open-case drilldown."""
     chart_copy = content.CHART_CONTENT["submitted_by_workload"].formatted(
@@ -4034,15 +3819,7 @@ def _staff_volume_card(
         else ""
     )
 
-    rows = (
-        open_case_rows
-        if open_case_rows is not None
-        else prepare_open_case_rows(analytics, staff_volume=volume_view, df=df)
-    )
-    drilldown_rows = [row.to_staff_dict() for row in rows]
-    drilldown_json = _json_for_script(drilldown_rows)
-
-    card_body = f"""
+    return f"""
       <div class="chart-container staff-volume-card" id="staff-volume-card"
            role="region" aria-label="{html.escape(chart_copy.title)}">
         <div class="card-heading">
@@ -4054,6 +3831,7 @@ def _staff_volume_card(
         <p class="staff-inspect-status" id="staff-volume-status" role="status" aria-live="polite"></p>
         {div}
         <section class="action-matrix-drilldown staff-volume-drilldown" id="staff-volume-drilldown"
+                 data-backlog-days="{html.escape(backlog_days, quote=True)}"
                  aria-labelledby="staff-volume-drilldown-title" hidden>
           <div class="action-drilldown-heading">
             <div>
@@ -4088,149 +3866,9 @@ def _staff_volume_card(
               <tbody id="staff-volume-drilldown-rows"></tbody>
             </table>
           </div>
-        </section>"""
-    card_scripts = f"""
-        <script type="application/json" id="staff-volume-drilldown-data">{drilldown_json}</script>
-        <script>
-          (() => {{
-            const card = document.getElementById("staff-volume-card");
-            if (!card) return;
-            const plot = document.getElementById("plot-submitted-by-workload");
-            const select = document.getElementById("staff-volume-inspect");
-            const status = document.getElementById("staff-volume-status");
-            const source = document.getElementById("staff-volume-drilldown-data");
-            const drilldown = document.getElementById("staff-volume-drilldown");
-            const title = document.getElementById("staff-volume-drilldown-title");
-            const summary = document.getElementById("staff-volume-drilldown-summary");
-            const rowsBody = document.getElementById("staff-volume-drilldown-rows");
-            const clearButton = document.getElementById("staff-volume-drilldown-clear");
-            const filterButtons = Array.from(card.querySelectorAll("[data-staff-filter]"));
-            const openCases = source ? JSON.parse(source.textContent) : [];
-            const backlogDays = {_json_for_script(backlog_days)};
-            let selectedOwner = null;
-
-            const scrollBehavior = () =>
-              window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? "auto"
-                : "smooth";
-
-            const scrollToElement = (element, afterScroll) => {{
-              window.requestAnimationFrame(() => {{
-                element.scrollIntoView({{
-                  behavior: scrollBehavior(),
-                  block: "nearest",
-                }});
-                if (afterScroll) afterScroll();
-              }});
-            }};
-
-            const sortCases = (values) => values.slice().sort((left, right) => {{
-              const leftAge = left.age_days === null ? -Infinity : left.age_days;
-              const rightAge = right.age_days === null ? -Infinity : right.age_days;
-              if (rightAge !== leftAge) return rightAge - leftAge;
-              const leftIdle = left.idle_days === null ? -Infinity : left.idle_days;
-              const rightIdle = right.idle_days === null ? -Infinity : right.idle_days;
-              if (rightIdle !== leftIdle) return rightIdle - leftIdle;
-              return left.record_id.localeCompare(right.record_id);
-            }});
-
-            const appendCell = (row, value) => {{
-              const cell = document.createElement("td");
-              cell.textContent = value;
-              row.appendChild(cell);
-            }};
-
-            const closeDrilldown = (restoreFocus) => {{
-              selectedOwner = null;
-              drilldown.hidden = true;
-              rowsBody.replaceChildren();
-              if (select) select.value = "";
-              if (status) status.textContent = "";
-              if (restoreFocus && select) select.focus({{ preventScroll: true }});
-            }};
-
-            const renderDrilldown = (owner, filter, shouldScroll) => {{
-              const allOwnerCases = openCases.filter((item) => item.owner === owner);
-              if (!allOwnerCases.length) {{
-                selectedOwner = null;
-                drilldown.hidden = true;
-                rowsBody.replaceChildren();
-                if (select) select.value = "";
-                if (status) status.textContent = `All cases for ${{owner}} are completed`;
-                return;
-              }}
-              if (status) status.textContent = "";
-              const backlogCases = allOwnerCases.filter((item) => item.is_backlog);
-              const chosenFilter = filter === "backlog" && backlogCases.length > 0 ? "backlog" : "all";
-              const visible = sortCases(chosenFilter === "backlog" ? backlogCases : allOwnerCases);
-              selectedOwner = owner;
-              if (select) select.value = owner;
-
-              rowsBody.replaceChildren();
-              visible.forEach((record) => {{
-                const row = document.createElement("tr");
-                appendCell(row, record.record_id);
-                appendCell(row, record.item_label);
-                appendCell(row, record.step_name);
-                appendCell(row, record.age_label);
-                appendCell(row, record.idle_label);
-                appendCell(row, record.last_activity_at);
-                rowsBody.appendChild(row);
-              }});
-
-              filterButtons.forEach((button) => {{
-                const mode = button.dataset.staffFilter;
-                if (mode === "all") {{
-                  button.textContent = `All open (${{allOwnerCases.length.toLocaleString()}})`;
-                  button.disabled = allOwnerCases.length === 0;
-                }} else {{
-                  button.textContent = `Backlog (>${{backlogDays}} days) (${{backlogCases.length.toLocaleString()}})`;
-                  button.disabled = backlogCases.length === 0;
-                }}
-                button.setAttribute("aria-pressed", String(mode === chosenFilter));
-              }});
-
-              title.textContent = owner;
-              summary.textContent =
-                chosenFilter === "backlog"
-                  ? `Showing ${{visible.length.toLocaleString()}} backlog case${{visible.length === 1 ? "" : "s"}} of ${{allOwnerCases.length.toLocaleString()}} open`
-                  : `${{visible.length.toLocaleString()}} open case${{visible.length === 1 ? "" : "s"}} · ${{backlogCases.length.toLocaleString()}} in backlog`;
-              drilldown.hidden = false;
-              if (shouldScroll) scrollToElement(drilldown);
-            }};
-
-            if (select) {{
-              select.addEventListener("change", () => {{
-                if (!select.value) closeDrilldown(false);
-                else renderDrilldown(select.value, "all", true);
-              }});
-            }}
-
-            if (plot && typeof plot.on === "function") {{
-              plot.on("plotly_click", (event) => {{
-                const point = event.points && event.points[0];
-                const owner = point && point.customdata && point.customdata[0];
-                if (!owner) return;
-                if (selectedOwner === String(owner)) closeDrilldown(false);
-                else renderDrilldown(String(owner), "all", true);
-              }});
-            }}
-
-            filterButtons.forEach((button) => {{
-              button.addEventListener("click", () => {{
-                if (!selectedOwner || button.disabled) return;
-                renderDrilldown(selectedOwner, button.dataset.staffFilter, false);
-              }});
-            }});
-
-            if (clearButton) {{
-              clearButton.addEventListener("click", () => closeDrilldown(true));
-            }}
-          }})();
-        </script>"""
-    if scripts is not None:
-        scripts.register_fragment(card_scripts)
-    return card_body + card_scripts + "\n      </div>\n    "
+        </section>
+      </div>
+    """
 
 
 _OBSERVATION_SORT_SPECS: dict[str, tuple[str, str, str]] = {
@@ -4524,6 +4162,9 @@ def render_dashboard(
     open_case_rows = prepare_open_case_rows(
         analytics, staff_volume=staff_volume, df=df
     )
+    open_case_data_script = scripts.register_json_script(
+        "open-case-drilldown-data", [row.to_dict() for row in open_case_rows]
+    )
     matrix_card = _age_idle_action_matrix_card(
         divs["age_idle_action_matrix"],
         analytics.chart_tables["age_idle_action_matrix"],
@@ -4532,21 +4173,18 @@ def render_dashboard(
     evaluation_type_card = _evaluation_type_card(
         analytics,
         evaluation_view=evaluation_view,
-        open_case_rows=open_case_rows,
-        scripts=scripts,
     )
     staff_volume_card = _staff_volume_card(
         divs["submitted_by_workload"],
         analytics,
         df,
         staff_volume=staff_volume,
-        open_case_rows=open_case_rows,
-        scripts=scripts,
     )
     print_script = export_script(_json_for_script)
     application_scripts_html = "\n  ".join(
         (
             scripts.register_fragment(TOOLTIP_SCRIPT),
+            scripts.register_script_asset("scripts/drilldowns.js"),
             scripts.register_fragment(NAVIGATION_SCRIPT),
             scripts.register_script_asset("scripts/categories.js"),
             scripts.register_fragment(TREND_SCRIPT),
@@ -4666,6 +4304,7 @@ def render_dashboard(
     <span class="university-name">UMass Lowell</span>
     <span class="university-team">Office of the Registrar · Transfer Credit Team</span>
   </header>
+  {open_case_data_script}
   <main class="dashboard-shell">
     <div class="dashboard-tabs" id="dashboard-tabs">
     <aside class="dashboard-sidebar" aria-label="Report navigation">

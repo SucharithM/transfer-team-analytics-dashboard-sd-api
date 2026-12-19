@@ -291,7 +291,11 @@ def test_single_type_summary_omits_footer_and_formats_partial_coverage() -> None
     assert _evaluation_type_count_pill(single) == "1 type · 2,000 cases"
 
 
-def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> None:
+def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty(
+    tmp_path,
+) -> None:
+    from workflow_dashboard.dashboard_html import render_dashboard
+
     df = _packages()
     df["step_name"] = "Transcript Evaluator"
     df["status"] = "InProgress"
@@ -311,10 +315,26 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     assert 'id="evaluation-type-drilldown"' in card_html
     assert 'data-eval-filter="all"' in card_html
     assert 'data-eval-filter="backlog"' in card_html
+    assert 'id="evaluation-type-drilldown-data"' not in card_html
+
+    report_html = render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "eval-shared.html",
+    ).read_text(encoding="utf-8")
+    assert report_html.count('id="open-case-drilldown-data"') == 1
+    assert 'id="evaluation-type-drilldown-data"' not in report_html
+    assert 'id="staff-volume-drilldown-data"' not in report_html
+    assert report_html.index('id="open-case-drilldown-data"') < report_html.index('id="evaluation-types-panel"')
+    assert report_html.index('id="open-case-drilldown-data"') < report_html.index('id="staff-panel"')
+    risk_slice = report_html.split('id="risk-panel"', 1)[1].split('id="evaluation-types-panel"', 1)[0]
+    assert 'id="open-case-drilldown-data"' not in risk_slice
     payload = json.loads(
-        card_html.split('id="evaluation-type-drilldown-data">')[1].split("</script>")[0]
+        report_html.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
-    assert len(payload) == 4  # 4 open cases in _packages()
+    assert len(payload) == 4  # 4 open cases in _packages(), zero completed records
     by_id = {item["record_id"]: item for item in payload}
     assert by_id["nr-open-old"]["evaluation_type"] == "No-Rule"
     assert by_id["nr-open-old"]["is_backlog"] is True
@@ -334,6 +354,18 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     assert "Included statuses: Needs Review, In Progress, Completed" in empty_card
     assert 'id="evaluation-type-drilldown"' not in empty_card
     assert _evaluation_type_count_pill(pd.DataFrame()) == "0 cases"
+
+    empty_report = render_dashboard(
+        df=df.iloc[0:0],
+        analytics=empty_analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "empty-shared.html",
+    ).read_text(encoding="utf-8")
+    assert empty_report.count('id="open-case-drilldown-data"') == 1
+    assert json.loads(
+        empty_report.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    ) == []
 
 
 @pytest.mark.parametrize("width", [1440, 1024, 720, 390])
@@ -588,18 +620,17 @@ def test_prepare_open_case_rows_reconciles_nonconsecutive_indexes_nulls_and_risk
         output_path=report_path,
     )
     markup = report_path.read_text(encoding="utf-8")
-    eval_payload = json.loads(
-        markup.split('id="evaluation-type-drilldown-data">')[1].split("</script>")[0]
-    )
-    staff_payload = json.loads(
-        markup.split('id="staff-volume-drilldown-data">')[1].split("</script>")[0]
+    assert markup.count('id="open-case-drilldown-data"') == 1
+    assert 'id="evaluation-type-drilldown-data"' not in markup
+    assert 'id="staff-volume-drilldown-data"' not in markup
+    shared_payload = json.loads(
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
     risk_payload = json.loads(
         markup.split('id="age-idle-action-data">')[1].split("</script>")[0]
     )
 
-    assert eval_payload == [row.to_evaluation_dict() for row in rows]
-    assert staff_payload == [row.to_staff_dict() for row in rows]
+    assert shared_payload == [row.to_dict() for row in rows]
     assert "never-export-me" not in markup
     assert len(risk_payload) == 2  # Null-timing open case excluded from Risk
     for risk_row in risk_payload:
@@ -611,3 +642,51 @@ def test_prepare_open_case_rows_reconciles_nonconsecutive_indexes_nulls_and_risk
     assert df.attrs == {"source_marker": "untouched"}
     pd.testing.assert_frame_equal(analytics.in_the_works, original_open)
     pd.testing.assert_frame_equal(analytics.backlog, original_backlog)
+
+
+def test_shared_open_case_payload_round_trips_special_characters_safely(tmp_path) -> None:
+    from workflow_dashboard.dashboard_html import render_dashboard
+
+    tricky_label = 'No-Rule | O\'Brien & "Lee" </script> <img src=x> — Café | Uni'
+    tricky_owner = 'Renée O\'Connor & <Alex> </script>'
+    df = pd.DataFrame(
+        [
+            {
+                "record_id": 'pkg-"<&>"-1',
+                "item_label": tricky_label,
+                "step_name": "Review & <Verify>",
+                "status": "InProgress",
+                "owner": tricky_owner,
+                "is_terminal": False,
+                "submitted_at": "2026-07-10T16:00:00Z",
+                "last_activity_at": "2026-07-28T16:00:00Z",
+                "age_days": 20.0,
+                "idle_days": 2.0,
+            }
+        ]
+    )
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(backlog_age_days=7.0),
+        generated_at=pd.Timestamp("2026-07-30T16:00:00Z"),
+    )
+    markup = render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "special-chars.html",
+    ).read_text(encoding="utf-8")
+
+    raw_json_fragment = markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    assert "</script>" not in raw_json_fragment.lower()
+    assert "<" not in raw_json_fragment
+    assert ">" not in raw_json_fragment
+    assert "&" not in raw_json_fragment
+
+    payload = json.loads(raw_json_fragment)
+    assert len(payload) == 1
+    assert payload[0]["record_id"] == 'pkg-"<&>"-1'
+    assert payload[0]["item_label"] == tricky_label
+    assert payload[0]["step_name"] == "Review & <Verify>"
+    assert payload[0]["owner"] == tricky_owner
