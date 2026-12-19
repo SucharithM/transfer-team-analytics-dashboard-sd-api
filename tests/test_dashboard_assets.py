@@ -14,7 +14,14 @@ from playwright.sync_api import expect
 from workflow_dashboard import dashboard_assets, diagnostics
 from workflow_dashboard.dashboard_assets import SCRIPT_ASSETS, load_script_asset
 
-from .test_dashboard_pdf import _open, _report, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_pdf import (
+    _install_browser_probes,
+    _open,
+    _report,
+    _select_tab,
+    browser,
+    page,
+)  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = REPO_ROOT / "packaging" / "WorkflowTransferDashboard.spec"
@@ -155,3 +162,71 @@ def test_copied_standalone_html_from_foreign_cwd_runs_bundled_category_script_of
         assert errors == []
         assert requests == []
         assert value.evaluate("window.cspViolations") == []
+
+
+def test_category_toggle_reconciles_failures_partial_mutations_and_rapid_clicks(page, tmp_path):
+    _install_browser_probes(page)
+    _open(page, _report(tmp_path / "category-recovery.html"))
+    _select_tab(page, "risk-panel")
+
+    button = page.locator(".action-matrix-card .chart-category-list button").first
+    expect(button).to_have_attribute("aria-pressed", "true")
+
+    # 1. Rejected restyle keeps aria-pressed true (matching actual trace), zero page errors, focus preserved.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'reject', message: 'restyle rejected' })"
+    )
+    button.focus()
+    page.keyboard.press("Enter")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(button).to_have_attribute("aria-pressed", "true")
+    expect(button).to_be_focused()
+    assert page.evaluate("() => document.getElementById('plot-age-idle-action-matrix').data[0].visible !== 'legendonly'") is True
+
+    # 2. Synchronous throw in restyle keeps aria-pressed true with zero page errors.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'throwSync', message: 'restyle sync throw' })"
+    )
+    page.keyboard.press("Space")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(button).to_have_attribute("aria-pressed", "true")
+    expect(button).to_be_focused()
+
+    # 3. Partial mutation followed by rejection reconciles button with actual trace visibility.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'reject', afterCall: true, message: 'partial restyle fail' })"
+    )
+    button.click()
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    reconciled = page.evaluate(
+        """() => {
+          const btn = document.querySelector('.action-matrix-card .chart-category-list button');
+          const plot = document.getElementById('plot-age-idle-action-matrix');
+          const actual = plot.data[0].visible !== 'legendonly' && plot.data[0].visible !== false;
+          return { pressed: btn.getAttribute('aria-pressed'), actual };
+        }"""
+    )
+    assert reconciled["pressed"] == str(reconciled["actual"]).lower()
+
+    # 4. Rapid overlapping toggles serialize and preserve final user intent (odd=3 clicks -> opposite of start).
+    start_visible = reconciled["actual"]
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'holdBefore' })"
+    )
+    button.click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('restyle', 'plot-age-idle-action-matrix').length === 1"
+    )
+    button.click()
+    button.click()
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('restyle', 'plot-age-idle-action-matrix')")
+    expected_final = not start_visible
+    page.wait_for_function(
+        """expected => {
+          const btn = document.querySelector('.action-matrix-card .chart-category-list button');
+          const plot = document.getElementById('plot-age-idle-action-matrix');
+          const actual = plot.data[0].visible !== 'legendonly' && plot.data[0].visible !== false;
+          return actual === expected && btn.getAttribute('aria-pressed') === String(expected);
+        }""",
+        arg=expected_final,
+    )

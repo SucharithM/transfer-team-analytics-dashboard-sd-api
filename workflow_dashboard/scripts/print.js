@@ -98,43 +98,54 @@
       throw new Error("Chart geometry unavailable for export");
     }
     const viewsScript = document.getElementById(plot.id + "-years");
-    if (!viewsScript) return;
-    const card = plot.closest(".chart-container");
-    const pressed = card && card.querySelector('[data-trend-year][aria-pressed="true"]');
-    if (!pressed) throw new Error("Missing active chart period");
-    const periodKey = pressed.dataset.trendYear;
-    if (plot.dataset.confirmedPeriod && plot.dataset.confirmedPeriod !== periodKey) {
-      throw new Error("Chart period does not match selected control");
-    }
-    const views = JSON.parse(viewsScript.textContent);
-    const view = views[periodKey];
-    if (!view) throw new Error("Missing chart view data for selected period");
-    const summary = card.querySelector("[data-trend-summary]");
-    if (summary && typeof view.summary === "string" && summary.textContent !== view.summary) {
-      throw new Error("Chart summary does not match selected period");
-    }
-    const mtdLegend = card.querySelector("[data-trend-mtd-legend]");
-    if (mtdLegend && typeof view.hasMtd === "boolean" && Boolean(mtdLegend.hidden) !== !view.hasMtd) {
-      throw new Error("Chart legend does not match selected period");
-    }
-    const expectedTraces = Array.isArray(view.data) ? view.data : [];
-    const actualTraces = Array.isArray(plot.data) ? plot.data : [];
-    if (actualTraces.length !== expectedTraces.length) {
-      throw new Error("Chart traces do not match selected period");
-    }
-    if (expectedTraces.length > 0 && Array.isArray(expectedTraces[0].x)) {
-      const expectedX = expectedTraces[0].x;
-      const actualX = Array.isArray(actualTraces[0].x) ? actualTraces[0].x : null;
-      if (
-        !actualX ||
-        actualX.length !== expectedX.length ||
-        (expectedX.length > 0 &&
-          (String(actualX[0]) !== String(expectedX[0]) ||
-            String(actualX[actualX.length - 1]) !== String(expectedX[expectedX.length - 1])))
-      ) {
-        throw new Error("Chart data does not match selected period");
+    if (viewsScript) {
+      const card = plot.closest(".chart-container");
+      const pressed = card && card.querySelector('[data-trend-year][aria-pressed="true"]');
+      if (!pressed) throw new Error("Missing active chart period");
+      const periodKey = pressed.dataset.trendYear;
+      if (plot.dataset.confirmedPeriod && plot.dataset.confirmedPeriod !== periodKey) {
+        throw new Error("Chart period does not match selected control");
+      }
+      const views = JSON.parse(viewsScript.textContent);
+      const view = views[periodKey];
+      if (!view) throw new Error("Missing chart view data for selected period");
+      const summary = card.querySelector("[data-trend-summary]");
+      if (summary && typeof view.summary === "string" && summary.textContent !== view.summary) {
+        throw new Error("Chart summary does not match selected period");
+      }
+      const mtdLegend = card.querySelector("[data-trend-mtd-legend]");
+      if (mtdLegend && typeof view.hasMtd === "boolean" && Boolean(mtdLegend.hidden) !== !view.hasMtd) {
+        throw new Error("Chart legend does not match selected period");
+      }
+      const expectedTraces = Array.isArray(view.data) ? view.data : [];
+      const actualTraces = Array.isArray(plot.data) ? plot.data : [];
+      if (actualTraces.length !== expectedTraces.length) {
+        throw new Error("Chart traces do not match selected period");
+      }
+      if (expectedTraces.length > 0 && Array.isArray(expectedTraces[0].x)) {
+        const expectedX = expectedTraces[0].x;
+        const actualX = Array.isArray(actualTraces[0].x) ? actualTraces[0].x : null;
+        if (
+          !actualX ||
+          actualX.length !== expectedX.length ||
+          (expectedX.length > 0 &&
+            (String(actualX[0]) !== String(expectedX[0]) ||
+              String(actualX[actualX.length - 1]) !== String(expectedX[expectedX.length - 1])))
+        ) {
+          throw new Error("Chart data does not match selected period");
+        }
       }
     }
+    const categoryButtons = document.querySelectorAll(`.category-toggle[aria-controls="${plot.id}"]`);
+    categoryButtons.forEach(toggle => {
+      const idx = Number(toggle.dataset.categoryIndex);
+      const trace = Array.isArray(plot.data) ? plot.data[idx] : null;
+      if (!trace) return;
+      const actualVisible = trace.visible !== "legendonly" && trace.visible !== false;
+      if (toggle.getAttribute("aria-pressed") !== String(actualVisible)) {
+        throw new Error("Chart legend does not match trace visibility");
+      }
+    });
   };
 
   const waitForCharts = attempt => new Promise((resolve, reject) => {

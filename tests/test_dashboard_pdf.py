@@ -1170,3 +1170,73 @@ def test_print_isolates_late_rejection_thrown_print_and_long_open_dialog(page, t
     page.wait_for_function("() => window.printCalls === 2")
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     expect(page.locator("#save-pdf")).to_be_enabled()
+
+
+def test_print_coordinates_pending_legend_toggles_and_simultaneous_period_changes(
+    page, tmp_path
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    _, path = _render_staff_report(tmp_path)
+    _install_browser_probes(page, clock=True)
+    _open(page, path)
+
+    # Open a Risk drilldown so we verify drilldown state survives print coordination.
+    _select_tab(page, "risk-panel")
+    page.locator("[data-action-bucket]:not([disabled])").first.click()
+    expect(page.locator("#age-idle-action-drilldown")).to_be_visible()
+
+    # Hold a legend toggle on Risk AND start Save PDF: print must wait and disable legend controls during capture.
+    legend_button = page.locator(".action-matrix-card .chart-category-list button").first
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'holdBefore' })"
+    )
+    legend_button.click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('restyle', 'plot-age-idle-action-matrix').length === 1"
+    )
+
+    page.locator("#save-pdf").click()
+    expect(legend_button).to_be_disabled()
+    # Wait long enough that uncoordinated print would capture images before restyle settles.
+    page.evaluate("() => new Promise(r => setTimeout(r, 400))")
+    assert page.evaluate("() => window.printCalls") == 0
+    assert page.evaluate("() => window.__dashboardProbe.plotly.imageCaptures.length") == 0
+
+    # Release legend toggle -> print captures updated visibility ('legendonly') matching aria-pressed='false'.
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('restyle', 'plot-age-idle-action-matrix')")
+    page.wait_for_function("() => window.printCalls === 1")
+    risk_capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-age-idle-action-matrix').pop()"
+    )
+    assert risk_capture["visibleTraces"][0] == "legendonly"
+    expect(legend_button).to_have_attribute("aria-pressed", "false")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(legend_button).to_be_enabled()
+    expect(page.locator("#age-idle-action-drilldown")).to_be_visible()
+
+    # Simultaneous period update failure + valid legend toggle: period failure leaves legend toggle intact.
+    _select_tab(page, "staff-panel")
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+          window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'holdBefore' });
+        }"""
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.evaluate("() => document.querySelector('.action-matrix-card .chart-category-list button').click()")
+    page.wait_for_function(
+        """() => window.__dashboardProbe.plotly.pending('react', 'plot-submitted-by-date-activity').length === 1 &&
+          window.__dashboardProbe.plotly.pending('restyle', 'plot-age-idle-action-matrix').length === 1"""
+    )
+    page.locator("#save-pdf").click()
+    # Reject the period update (which rolls back cleanly to 2026) and succeed the legend toggle (back to visible).
+    page.evaluate("() => window.__dashboardProbe.plotly.rejectMatching('react', 'plot-submitted-by-date-activity', 'period fail')")
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('restyle', 'plot-age-idle-action-matrix')")
+    page.wait_for_function("() => window.printCalls === 2")
+    assert page.evaluate("() => document.getElementById('plot-age-idle-action-matrix').data[0].visible === true") is True
+    expect(legend_button).to_have_attribute("aria-pressed", "true")
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute("aria-pressed", "true")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
