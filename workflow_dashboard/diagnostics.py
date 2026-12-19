@@ -67,11 +67,11 @@ CODE_FILES = ('__init__.py', 'diagnostics.py', 'diagnostics_ui.py', 'build_ident
     'api_client.py', 'generation.py', 'config.py', 'normalization.py', 'analytics.py',
     'history.py', 'dashboard_html.py', 'dashboard_assets.py', 'dashboard_content.py',
     'dashboard_data.py', 'dashboard_drilldowns.py', 'dashboard_views.py', 'dashboard_observations.py',
-    'dashboard_responsive.py', 'excel_export.py',
-    'dashboard_navigation.py', 'dashboard_print.py', 'dashboard_tooltips.py',
+    'excel_export.py', 'dashboard_navigation.py',
     'scripts/categories.js', 'scripts/drilldowns.js', 'scripts/risk.js',
     'scripts/trends.js', 'scripts/chart-data.js', 'scripts/observations.js',
     'scripts/tooltips.js', 'scripts/responsive.js', 'scripts/navigation.js',
+    'scripts/print.js',
     'security_utils.py', 'theme.py', 'styles.css', 'number_format.py',
     'time_utils.py', '__main__.py')
 _current = ContextVar('safe_diagnostic_emitter', default=None)

@@ -22,7 +22,6 @@ from .dashboard_assets import (
     json_for_script,
 )
 from .dashboard_navigation import tab_bar
-from .dashboard_print import export_script
 from .dashboard_data import chart_data
 from .dashboard_drilldowns import open_case_drilldown_section
 from .dashboard_views import (
@@ -3935,7 +3934,14 @@ def render_dashboard(
         df,
         staff_volume=staff_volume,
     )
-    print_script = export_script(_json_for_script)
+    print_messages_script = scripts.register_json_script(
+        "pdf-export-messages",
+        {
+            "ready": content.PAGE.save_pdf,
+            "preparing": content.PAGE.preparing_pdf,
+            "error": content.PAGE.pdf_error,
+        },
+    )
     application_scripts_html = "\n  ".join(
         (
             scripts.register_script_asset("scripts/tooltips.js"),
@@ -3947,7 +3953,8 @@ def render_dashboard(
             scripts.register_script_asset("scripts/chart-data.js"),
             scripts.register_script_asset("scripts/responsive.js"),
             scripts.register_script_asset("scripts/observations.js"),
-            scripts.register_fragment(print_script),
+            print_messages_script,
+            scripts.register_script_asset("scripts/print.js"),
         )
     )
     # Build CSP strictly from explicitly registered scripts before any report tables are rendered.

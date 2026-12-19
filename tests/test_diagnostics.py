@@ -169,7 +169,7 @@ def test_runtime_metadata_has_only_approved_technical_fields(monkeypatch):
 
 
 @pytest.mark.parametrize("changed_file", [
-    "desktop.py", "dashboard_navigation.py", "dashboard_print.py", "dashboard_tooltips.py",
+    "desktop.py", "dashboard_navigation.py", "scripts/print.js", "scripts/tooltips.js",
     "dashboard_assets.py", "dashboard_views.py", "scripts/categories.js",
     "theme.py", "styles.css",
 ])
