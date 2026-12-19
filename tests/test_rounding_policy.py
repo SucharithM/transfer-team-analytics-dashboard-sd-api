@@ -363,13 +363,14 @@ def test_open_case_rows_keep_raw_sort_numbers_and_half_up_labels() -> None:
     assert tie_down.idle_label == "—"
     assert tie_down.is_backlog is False
 
-    for projection in (tie_up.to_evaluation_dict(), tie_up.to_staff_dict()):
-        assert projection["age_days"] == pytest.approx(23.05)
-        assert projection["idle_days"] == pytest.approx(2.25)
-        assert projection["age_label"] == "23.1 days"
-        assert projection["idle_label"] == "2.3 days"
-    for projection in (tie_down.to_evaluation_dict(), tie_down.to_staff_dict()):
-        assert projection["age_days"] == pytest.approx(23.04)
-        assert projection["idle_days"] is None
-        assert projection["age_label"] == "23.0 days"
-        assert projection["idle_label"] == "—"
+    tie_up_dict = tie_up.to_dict()
+    assert tie_up_dict["age_days"] == pytest.approx(23.05)
+    assert tie_up_dict["idle_days"] == pytest.approx(2.25)
+    assert tie_up_dict["age_label"] == "23.1 days"
+    assert tie_up_dict["idle_label"] == "2.3 days"
+
+    tie_down_dict = tie_down.to_dict()
+    assert tie_down_dict["age_days"] == pytest.approx(23.04)
+    assert tie_down_dict["idle_days"] is None
+    assert tie_down_dict["age_label"] == "23.0 days"
+    assert tie_down_dict["idle_label"] == "—"

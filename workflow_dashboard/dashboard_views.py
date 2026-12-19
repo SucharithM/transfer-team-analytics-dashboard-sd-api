@@ -886,34 +886,6 @@ class OpenCaseRow:
             "is_backlog": self.is_backlog,
         }
 
-    def to_evaluation_dict(self) -> dict[str, object]:
-        return {
-            "evaluation_type": self.evaluation_type,
-            "record_id": self.record_id,
-            "item_label": self.item_label,
-            "step_name": self.step_name,
-            "age_days": self.age_days,
-            "idle_days": self.idle_days,
-            "age_label": self.age_label,
-            "idle_label": self.idle_label,
-            "last_activity_at": self.last_activity_at,
-            "is_backlog": self.is_backlog,
-        }
-
-    def to_staff_dict(self) -> dict[str, object]:
-        return {
-            "owner": self.owner,
-            "record_id": self.record_id,
-            "item_label": self.item_label,
-            "step_name": self.step_name,
-            "age_days": self.age_days,
-            "idle_days": self.idle_days,
-            "age_label": self.age_label,
-            "idle_label": self.idle_label,
-            "last_activity_at": self.last_activity_at,
-            "is_backlog": self.is_backlog,
-        }
-
 
 def _clean_text(value: object, *, missing: str = "") -> str:
     if value is None or pd.isna(value):

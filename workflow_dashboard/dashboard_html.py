@@ -29,7 +29,7 @@ from .charts.trends import (
     view_has_mtd,
 )
 from .charts.workload import bar_chart, workload_bar_chart
-from .dashboard_assets import ScriptRegistry
+from .dashboard_assets import SCRIPT_ASSETS, ScriptRegistry
 from .dashboard_components import (
     chart_category_list,
     daily_closures_legend,
@@ -65,19 +65,6 @@ from .dashboard_views import (
     prepare_staff_volume,
     prepare_time_series,
 )
-
-APPLICATION_SCRIPT_ASSETS: tuple[str, ...] = (
-    "scripts/tooltips.js",
-    "scripts/risk.js",
-    "scripts/drilldowns.js",
-    "scripts/navigation.js",
-    "scripts/categories.js",
-    "scripts/trends.js",
-    "scripts/chart-data.js",
-    "scripts/responsive.js",
-    "scripts/observations.js",
-)
-
 
 def _plot_components(
     analytics: AnalyticsBundle,
@@ -365,9 +352,8 @@ def render_dashboard(
     )
     application_scripts_html = "\n  ".join(
         (
-            *(scripts.register_script_asset(asset) for asset in APPLICATION_SCRIPT_ASSETS),
             print_messages_script,
-            scripts.register_script_asset("scripts/print.js"),
+            *(scripts.register_script_asset(asset) for asset in SCRIPT_ASSETS),
         )
     )
     # Build CSP strictly from explicitly registered scripts before report tables render.
