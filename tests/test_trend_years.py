@@ -23,7 +23,7 @@ from workflow_dashboard.dashboard_components import (
 )
 from workflow_dashboard.dashboard_html import render_dashboard
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
-from .test_dashboard_pdf import _open, browser, page  # noqa: F401
+from .test_dashboard_pdf import _install_browser_probes, _open, browser, page  # noqa: F401
 
 
 AS_OF = pd.Timestamp('2027-01-06T16:00:00Z')
@@ -293,3 +293,41 @@ def test_monthly_labels_clear_the_title_and_fit_after_year_changes(page, tmp_pat
     artifact_dir = os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR')
     if artifact_dir:
         plot.screenshot(path=str(Path(artifact_dir) / f'monthly-labels-{width}.png'))
+
+
+def test_browser_probes_isolate_react_and_resize_overrides(page, tmp_path):
+    _install_browser_probes(page)
+    _open(page, _report(tmp_path / 'probe-trends.html'))
+    _select_tab(page, 'trends-panel')
+
+    # Manual release on Plotly.react
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' })"
+    )
+    group = page.locator('[aria-label="Year for Cases completed by month"]')
+    group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length === 1"
+    )
+    assert group.get_by_role('button', name='2027', exact=True).get_attribute('aria-pressed') == 'true'
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')")
+    expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+
+    # Rejection and synchronous throw modes are isolated to single calls.
+    result = page.evaluate(
+        """async () => {
+          const plot = document.getElementById('plot-closed-by-month');
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-closed-by-month', { mode: 'reject', message: 'resize boom' });
+          let resizeErr = null;
+          try { await Plotly.Plots.resize(plot); } catch (e) { resizeErr = e.message; }
+
+          window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'throwSync', message: 'sync boom' });
+          let syncErr = null;
+          try { Plotly.react(plot, plot.data, plot.layout, plot._context); } catch (e) { syncErr = e.message; }
+
+          // Next call passes cleanly without lingering override.
+          await Plotly.Plots.resize(plot);
+          return { resizeErr, syncErr };
+        }"""
+    )
+    assert result == {'resizeErr': 'resize boom', 'syncErr': 'sync boom'}

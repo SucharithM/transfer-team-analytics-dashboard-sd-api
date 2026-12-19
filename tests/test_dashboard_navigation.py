@@ -14,7 +14,14 @@ from workflow_dashboard.dashboard_html import render_dashboard
 from .test_age_idle_action_matrix import _case, _analytics
 
 # Reuse the existing opt-in Chrome/Edge setup and synthetic report generator.
-from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import (
+    _install_browser_probes,
+    _open,
+    _open_raw,
+    _report,
+    browser,
+    page,
+)  # noqa: F401
 
 
 def test_navigation_preserves_report_headings_and_components(tmp_path):
@@ -646,3 +653,48 @@ def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(pa
         'plot-age-idle-action-matrix',
         'plot-age-idle-action-matrix',
     ]
+
+
+def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(page, tmp_path):
+    path = _report(tmp_path / 'probe-delay-modes.html')
+    _install_browser_probes(
+        page,
+        plotly_rules=[
+            {'op': 'newPlot', 'plotId': 'plot-age-idle-action-matrix', 'mode': 'holdBefore'},
+            {'op': 'newPlot', 'plotId': 'plot-submitted-by-workload', 'mode': 'holdAfter'},
+        ],
+    )
+    _open_raw(page, path)
+    page.wait_for_function(
+        """() => window.__dashboardProbe.plotly.pending('newPlot').length === 2"""
+    )
+
+    state = page.evaluate(
+        """() => {
+          const beforeEl = document.getElementById('plot-age-idle-action-matrix');
+          const afterEl = document.getElementById('plot-submitted-by-workload');
+          return {
+            beforeHasClass: beforeEl.classList.contains('js-plotly-plot'),
+            beforeHasOn: typeof beforeEl.on === 'function',
+            beforeReady: beforeEl.dataset.pdfReady || null,
+            afterHasClass: afterEl.classList.contains('js-plotly-plot'),
+            afterHasOn: typeof afterEl.on === 'function',
+            afterReady: afterEl.dataset.pdfReady || null,
+          };
+        }"""
+    )
+    # Delayed creation has not invoked original newPlot yet; delayed completion has.
+    assert state == {
+        'beforeHasClass': False,
+        'beforeHasOn': False,
+        'beforeReady': None,
+        'afterHasClass': True,
+        'afterHasOn': True,
+        'afterReady': None,
+    }
+
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('newPlot')") == 2
+    page.wait_for_function(
+        """() => ['plot-age-idle-action-matrix', 'plot-submitted-by-workload']
+          .every(id => document.getElementById(id).dataset.pdfReady === 'true')"""
+    )
