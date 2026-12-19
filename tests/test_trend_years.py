@@ -18,7 +18,10 @@ from workflow_dashboard.charts.trends import (
     recent_closures_chart as _recent_closures_chart,
     trend_views as _trend_views,
 )
-from workflow_dashboard.dashboard_html import _trend_controls, render_dashboard
+from workflow_dashboard.dashboard_components import (
+    trend_controls as _trend_controls,
+)
+from workflow_dashboard.dashboard_html import render_dashboard
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
 from .test_dashboard_pdf import _open, browser, page  # noqa: F401
 

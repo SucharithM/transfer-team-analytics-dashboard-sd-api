@@ -18,7 +18,9 @@ from workflow_dashboard.charts.trends import (
     line_chart as _line_chart,
 )
 from workflow_dashboard.charts.workload import bar_chart as _bar_chart
-from workflow_dashboard.dashboard_html import _table_html
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
+)
 from workflow_dashboard.excel_export import export_workbook
 from workflow_dashboard.history import (
     METRIC_DEFINITION_VERSION,

@@ -6,7 +6,9 @@ import pytest
 from playwright.sync_api import expect
 
 from workflow_dashboard import theme
-from workflow_dashboard.dashboard_html import _table_html
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
+)
 
 from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
 

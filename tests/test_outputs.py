@@ -1,11 +1,13 @@
 from openpyxl import load_workbook
 import pandas as pd
 
-from workflow_dashboard.dashboard_html import (
-    _latest_daily_history,
-    _line_chart,
-    _table_html,
-    render_dashboard,
+from workflow_dashboard.charts.trends import line_chart as _line_chart
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
+)
+from workflow_dashboard.dashboard_views import (
+    latest_daily_history as _latest_daily_history,
 )
 from workflow_dashboard.excel_export import export_workbook
 

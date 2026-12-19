@@ -34,10 +34,12 @@ from workflow_dashboard.api_client import (
     records_from_source,
 )
 from workflow_dashboard.config import DEFAULT_API_URL, DashboardConfig, load_config
-from workflow_dashboard.dashboard_html import (
-    _latest_daily_history,
-    _workflow_aging_matrix_chart,
-    render_dashboard,
+from workflow_dashboard.charts.aging import (
+    workflow_aging_matrix_chart as _workflow_aging_matrix_chart,
+)
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_views import (
+    latest_daily_history as _latest_daily_history,
 )
 from workflow_dashboard.desktop_preferences import save_output_directory
 from workflow_dashboard.excel_export import export_workbook

@@ -13,7 +13,10 @@ from playwright.sync_api import expect, sync_playwright
 from workflow_dashboard.analytics import build_analytics
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_content import PAGE
-from workflow_dashboard.dashboard_html import _content_security_policy, render_dashboard
+from workflow_dashboard.dashboard_assets import (
+    content_security_policy_for_markup as _content_security_policy,
+)
+from workflow_dashboard.dashboard_html import render_dashboard
 
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 from .test_outputs import _history_frames
@@ -164,12 +167,12 @@ def test_content_security_policy_deduplicates_hashes_in_deterministic_order():
 def test_report_policy_blocks_added_scripts_and_connections(
     page, tmp_path, monkeypatch
 ):
-    from workflow_dashboard import dashboard_html
+    from workflow_dashboard import dashboard_sections
 
-    table_html = dashboard_html._table_html
+    table_html = dashboard_sections.observation_table_html
     monkeypatch.setattr(
-        dashboard_html,
-        "_table_html",
+        dashboard_sections,
+        "observation_table_html",
         lambda *args, **kwargs: table_html(*args, **kwargs)
         + "<script>window.renderInjectionRan = true;</script>",
     )
@@ -490,13 +493,13 @@ def test_registered_script_policy_excludes_injected_table_script_statically(
     tmp_path, monkeypatch
 ):
     import html as html_lib
-    from workflow_dashboard import dashboard_html
+    from workflow_dashboard import dashboard_sections
 
     injected_body = "window.renderInjectionStatic = true;"
-    table_html = dashboard_html._table_html
+    table_html = dashboard_sections.observation_table_html
     monkeypatch.setattr(
-        dashboard_html,
-        "_table_html",
+        dashboard_sections,
+        "observation_table_html",
         lambda *args, **kwargs: table_html(*args, **kwargs) + f"<script>{injected_body}</script>",
     )
     markup = _report(tmp_path / "static-csp.html").read_text(encoding="utf-8")

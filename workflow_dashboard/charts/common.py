@@ -11,7 +11,6 @@ import plotly.graph_objects as go
 
 from .. import dashboard_content as content
 from .. import theme
-from ..dashboard_observations import observation_value
 from ..time_utils import dashboard_timestamp
 
 PRIMARY = theme.value("primary")
@@ -60,8 +59,14 @@ def workflow_step_role_color(value: object) -> str:
     return theme.value(f"role-{workflow_step_role(value)}")
 
 
+def _status_label(value: object) -> str:
+    if value is None or pd.isna(value) or not str(value).strip():
+        return "No status"
+    return content.status_display_label(str(value).strip())
+
+
 def status_bar_token(value: object) -> str:
-    key = category_key(observation_value("status", value))
+    key = category_key(_status_label(value))
     if key == "completed":
         return "status-bar-completed"
     if key == "needs review":
@@ -82,7 +87,7 @@ def category_color(
     """Resolve one stable color from semantic dimension and category label."""
     key = category_key(value)
     if dimension == "status":
-        key = category_key(observation_value("status", value))
+        key = category_key(_status_label(value))
         if key.startswith("other (") and key.endswith(" statuses)"):
             return theme.value("status-other")
         return STATUS_COLORS.get(key, stable_fallback_color(value))

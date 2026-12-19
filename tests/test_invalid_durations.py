@@ -3,7 +3,9 @@ import pytest
 
 from workflow_dashboard.analytics import build_analytics
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import _table_html
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
+)
 from workflow_dashboard.normalization import normalize_records
 
 GENERATED_AT = pd.Timestamp("2026-07-22T16:00:00Z")

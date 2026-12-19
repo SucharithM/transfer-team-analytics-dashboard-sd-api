@@ -1,6 +1,11 @@
 import json
 import pandas as pd
-from workflow_dashboard.dashboard_html import _table_html, _age_idle_action_matrix_card
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
+)
+from workflow_dashboard.dashboard_sections import (
+    age_idle_action_matrix_card as _age_idle_action_matrix_card,
+)
 from workflow_dashboard.dashboard_observations import observation_controls
 from .test_age_idle_action_matrix import _analytics, _case
 

@@ -123,7 +123,9 @@ def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
     priority_region, = [shape for shape in chart.layout.shapes if shape.type == "rect"]
     assert priority_region.x0 == math.sqrt(8)
     assert priority_region.y0 == math.sqrt(4)
-    from workflow_dashboard.dashboard_html import _age_idle_action_matrix_card
+    from workflow_dashboard.dashboard_sections import (
+        age_idle_action_matrix_card as _age_idle_action_matrix_card,
+    )
     card = _age_idle_action_matrix_card('', analytics.chart_tables['age_idle_action_matrix'])
     assert 'Up to 8 days · Active' in card
     assert 'Over 8 days · Idle' in card

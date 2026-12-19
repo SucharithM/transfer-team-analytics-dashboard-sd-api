@@ -17,9 +17,9 @@ from workflow_dashboard.charts.submissions import (
     submitted_by_date_activity_views as _submitted_by_date_activity_views,
     submitted_by_workload_chart as _submitted_by_workload_chart,
 )
-from workflow_dashboard.dashboard_html import (
-    _ordered_submitters,
-    render_dashboard,
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_views import (
+    ordered_submitters as _ordered_submitters,
 )
 from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
 from .test_dashboard_interactions import _settled
@@ -365,7 +365,9 @@ def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, 
 
 
 def test_staff_counts_and_activity_summaries_exclude_missing_names() -> None:
-    from workflow_dashboard.dashboard_html import _staff_volume_count_pill
+    from workflow_dashboard.dashboard_sections import (
+        staff_volume_count_pill as _staff_volume_count_pill,
+    )
 
     # Count pill: no missing (singular & plural), with missing (zero, singular, plural), empty
     assert _staff_volume_count_pill(pd.DataFrame(columns=["owner", "count"])) == "0 cases"

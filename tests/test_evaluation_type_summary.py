@@ -9,11 +9,11 @@ from workflow_dashboard.analytics import (
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import (
-    _evaluation_type_card,
-    _evaluation_type_count_pill,
-    _evaluation_type_summary_html,
-    render_dashboard,
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_sections import (
+    evaluation_type_card as _evaluation_type_card,
+    evaluation_type_count_pill as _evaluation_type_count_pill,
+    evaluation_type_summary_html as _evaluation_type_summary_html,
 )
 from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
 from .test_dashboard_interactions import _settled

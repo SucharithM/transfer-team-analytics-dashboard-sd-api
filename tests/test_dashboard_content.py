@@ -14,7 +14,10 @@ from workflow_dashboard.dashboard_content import (
     WORKFLOW_PHASES,
     WORKBOOK,
 )
-from workflow_dashboard.dashboard_html import _kpi_html, _process_guide_html
+from workflow_dashboard.dashboard_components import (
+    kpi_html as _kpi_html,
+    process_guide_html as _process_guide_html,
+)
 
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
@@ -231,7 +234,9 @@ def test_executive_help_avoids_technical_and_timezone_jargon():
 
 def test_observation_chips_preserve_labels_and_escape_html():
     import pandas as pd
-    from workflow_dashboard.dashboard_html import _table_html
+    from workflow_dashboard.dashboard_observations import (
+        observation_table_html as _table_html,
+    )
 
     statuses = ["In Progress", "InProgress", "Needs Review", "NeedsReview", "Completed",
                 '<Unknown & "pending">', None, pd.NA, float("nan"), ""]
@@ -299,7 +304,9 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
 @pytest.mark.parametrize('backlog,idle,expected', [(7, 3, 2), (9, 4, 1), (7, 100, 0)])
 def test_overview_actions_count_eligible_cases_and_use_configured_threshold(backlog, idle, expected):
     import re
-    from workflow_dashboard.dashboard_html import _overview_actions_html
+    from workflow_dashboard.dashboard_components import (
+        overview_actions_html as _overview_actions_html,
+    )
     from .test_age_idle_action_matrix import _case, _analytics
 
     cases = [
