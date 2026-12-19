@@ -22,7 +22,6 @@ from .dashboard_assets import (
     json_for_script,
 )
 from .dashboard_navigation import NAVIGATION_SCRIPT, tab_bar
-from .dashboard_tooltips import TOOLTIP_SCRIPT
 from .dashboard_print import export_script
 from .dashboard_data import chart_data
 from .dashboard_drilldowns import open_case_drilldown_section
@@ -44,7 +43,6 @@ from .dashboard_views import (
     recent_closures_series,
     staff_activity_summary,
 )
-from .dashboard_responsive import RESPONSIVE_SCRIPT
 from .dashboard_observations import (
     format_reason_label,
     observation_controls,
@@ -3940,14 +3938,14 @@ def render_dashboard(
     print_script = export_script(_json_for_script)
     application_scripts_html = "\n  ".join(
         (
-            scripts.register_fragment(TOOLTIP_SCRIPT),
+            scripts.register_script_asset("scripts/tooltips.js"),
             scripts.register_script_asset("scripts/risk.js"),
             scripts.register_script_asset("scripts/drilldowns.js"),
             scripts.register_fragment(NAVIGATION_SCRIPT),
             scripts.register_script_asset("scripts/categories.js"),
             scripts.register_script_asset("scripts/trends.js"),
             scripts.register_script_asset("scripts/chart-data.js"),
-            scripts.register_fragment(RESPONSIVE_SCRIPT),
+            scripts.register_script_asset("scripts/responsive.js"),
             scripts.register_script_asset("scripts/observations.js"),
             scripts.register_fragment(print_script),
         )
