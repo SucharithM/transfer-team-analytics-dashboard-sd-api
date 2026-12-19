@@ -370,3 +370,68 @@ def test_trend_sync_throw_and_monthly_legend_recovery(page, tmp_path):
     monthly_group.get_by_role('button', name='All years', exact=True).click()
     expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
     expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
+
+
+def test_hung_chart_update_retires_rebuilds_element_and_ignores_late_completion(page, tmp_path):
+    _install_browser_probes(page, clock=True)
+    _open(page, _report(tmp_path / 'hung-update.html'))
+    _select_tab(page, 'trends-panel')
+
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    # Hold Plotly.react indefinitely before calling original (simulates a stalled update).
+    page.evaluate(
+        """() => {
+          window.__originalMonthlyEl = document.getElementById('plot-closed-by-month');
+          window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' });
+        }"""
+    )
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length === 1"
+    )
+    assert monthly_group.get_attribute('aria-busy') == 'true'
+
+    # Advance past the chart update deadline (15s): attempt must retire, isolate old node, rebuild 2027, and unlock UI.
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        """() => document.querySelector('[aria-label="Year for Cases completed by month"]').getAttribute('aria-busy') === null &&
+          document.getElementById('plot-closed-by-month').dataset.pdfReady === 'true'"""
+    )
+    isolated = page.evaluate(
+        """() => {
+          const live = document.getElementById('plot-closed-by-month');
+          return {
+            replaced: live !== window.__originalMonthlyEl,
+            oldDetached: !window.__originalMonthlyEl.isConnected,
+            oldId: window.__originalMonthlyEl.id,
+            liveTicks: live.layout.xaxis.ticktext,
+          };
+        }"""
+    )
+    assert isolated == {
+        'replaced': True,
+        'oldDetached': True,
+        'oldId': '',
+        'liveTicks': ['Jan 27 (MTD)'],
+    }
+    expect(monthly_group.get_by_role('button', name='2027', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() != ''
+
+    # Retry succeeds (switches to All years) and print must NOT be blocked by the abandoned promise.
+    monthly_group.get_by_role('button', name='All years', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.data[0].x.length') == 2
+
+    # Releasing the old abandoned call after retry MUST NOT overwrite live plot, button, status, or readiness.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.data[0].x.length') == 2
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.dataset.pdfReady') == 'true'
+    assert monthly_group.locator('[role="status"]').inner_text().strip() == ''
+
+    # Save PDF succeeds immediately without waiting on the abandoned promise.
+    page.locator('#save-pdf').click()
+    page.wait_for_function("() => window.printCalls === 1")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator('#save-pdf')).to_be_enabled()

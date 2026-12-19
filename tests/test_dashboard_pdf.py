@@ -1048,3 +1048,125 @@ def test_print_refuses_inconsistent_chart_and_exports_matching_period_after_retr
     assert "Peak Dec 2026" not in print_call["summaries"]["plot-submitted-by-date-activity"]
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     expect(page.locator("#save-pdf")).to_be_enabled()
+
+
+@pytest.mark.parametrize("stalled_stage", ["pending", "toImage", "decode"])
+def test_print_preparation_enforces_single_deadline_across_stalled_stages(
+    page, tmp_path, stalled_stage
+):
+    _install_browser_probes(page, clock=True)
+    _open(page, _report(tmp_path / f"stall-{stalled_stage}.html"))
+
+    if stalled_stage == "pending":
+        page.evaluate(
+            """() => {
+              document.addEventListener('dashboard-prepare-print', event => {
+                if (window.__stallOnce) return;
+                window.__stallOnce = true;
+                event.detail.pending.push(new Promise(resolve => { window.__releaseLatePending = resolve; }));
+              });
+            }"""
+        )
+    elif stalled_stage == "toImage":
+        # Stall on the 3rd plot so 2 images are already built when the deadline expires.
+        page.evaluate(
+            """() => {
+              window.__dashboardProbe.plotly.setRule('toImage', 'plot-in-the-works-by-step', { mode: 'holdBefore' });
+            }"""
+        )
+    elif stalled_stage == "decode":
+        page.evaluate(
+            "() => window.__dashboardProbe.imageDecode.setRule({ mode: 'hold', once: true })"
+        )
+
+    page.locator("#save-pdf").click()
+    if stalled_stage == "toImage":
+        page.wait_for_function(
+            "() => window.__dashboardProbe.plotly.pending('toImage', 'plot-in-the-works-by-step').length === 1"
+        )
+        assert page.locator(".pdf-chart").count() >= 1
+    elif stalled_stage == "decode":
+        page.wait_for_function("() => window.__dashboardProbe.imageDecode.hasPending()")
+    else:
+        page.wait_for_function("() => typeof window.__releaseLatePending === 'function'")
+
+    # Advance past the single 30s preparation budget.
+    page.evaluate("() => window.__dashboardProbe.clock.advance(30000)")
+    expect(page.locator("#pdf-export-status")).to_have_text(PAGE.pdf_error)
+    assert page.evaluate("() => window.printCalls") == 0
+    assert page.locator(".pdf-chart").count() == 0
+    expect(page.locator("#save-pdf")).to_be_enabled()
+    expect(page.locator("#save-pdf")).to_be_focused()
+
+    # Releasing the abandoned work AFTER timeout must NOT insert stray images or call print.
+    if stalled_stage == "pending":
+        page.evaluate("() => window.__releaseLatePending()")
+    elif stalled_stage == "toImage":
+        page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('toImage')")
+    elif stalled_stage == "decode":
+        page.evaluate("() => window.__dashboardProbe.imageDecode.release()")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => window.printCalls") == 0
+    assert page.locator(".pdf-chart").count() == 0
+
+    # Clean retry succeeds.
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator(".pdf-chart").count() == 14
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
+
+
+def test_print_isolates_late_rejection_thrown_print_and_long_open_dialog(page, tmp_path):
+    _install_browser_probes(page, clock=True)
+    _open(page, _report(tmp_path / "print-isolation.html"))
+
+    # 1. Timeout on stalled toImage, start retry, then late-reject old toImage during retry.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('toImage', 'plot-overview-steps', { mode: 'holdBefore' })"
+    )
+    page.locator("#save-pdf").click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('toImage', 'plot-overview-steps').length === 1"
+    )
+    old_token = page.evaluate(
+        "() => window.__dashboardProbe.plotly.pending('toImage', 'plot-overview-steps')[0].id"
+    )
+    page.evaluate("() => window.__dashboardProbe.clock.advance(30000)")
+    expect(page.locator("#pdf-export-status")).to_have_text(PAGE.pdf_error)
+
+    # Hold retry on second plot so we can reject the old abandoned attempt while retry is active.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('toImage', 'plot-overview-completions', { mode: 'holdBefore' })"
+    )
+    page.locator("#save-pdf").click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('toImage', 'plot-overview-completions').length === 1"
+    )
+    page.evaluate("id => window.__dashboardProbe.plotly.reject(id, 'late old failure')", old_token)
+    page.evaluate("() => new Promise(r => requestAnimationFrame(r))")
+    # Active retry must remain locked and unaffected by the old rejection.
+    expect(page.locator("#save-pdf")).to_be_disabled()
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('toImage', 'plot-overview-completions')")
+    page.wait_for_function("() => window.printCalls === 1")
+
+    # 2. Dialog staying open beyond 30s preparation budget must NOT trigger timeout or tear down print DOM.
+    page.evaluate("() => window.__dashboardProbe.clock.advance(60000)")
+    assert page.evaluate("() => document.body.classList.contains('pdf-prepared')") is True
+    assert page.locator(".pdf-chart").count() == 14
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
+
+    # 3. Thrown window.print() restores screen state cleanly and allows retry.
+    page.evaluate("() => window.__dashboardProbe.print.setMode('throw', 'print dialog blocked')")
+    page.locator("#save-pdf").click()
+    expect(page.locator("#pdf-export-status")).to_have_text(PAGE.pdf_error)
+    assert page.locator(".pdf-chart").count() == 0
+    assert page.evaluate("() => document.body.classList.contains('pdf-prepared')") is False
+    expect(page.locator("#save-pdf")).to_be_enabled()
+
+    page.evaluate("() => window.__dashboardProbe.print.setMode('pass')")
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 2")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
