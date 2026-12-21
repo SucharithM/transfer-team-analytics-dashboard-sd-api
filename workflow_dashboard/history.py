@@ -27,7 +27,8 @@ from .time_utils import (
 
 
 HISTORY_SCHEMA_VERSION = 4
-METRIC_DEFINITION_VERSION = 14
+METRIC_DEFINITION_VERSION = 15
+_LEGACY_NOT_RECORDED_MAX_VERSION = 13
 
 SNAPSHOT_COLUMNS = [
     "run_id",
@@ -168,7 +169,7 @@ def build_metric_definition(
         "metrics": {
             "backlog_age_days": float(config.backlog_age_days),
             "terminal_steps": _sorted_unique(config.terminal_steps),
-            "submitter_grouping": "individual_submitters_and_distinct_missing",
+            "submitter_grouping": "individual_submitters_and_stable_distinct_missing",
             "stale_idle_days": int(config.stale_idle_days),
             "old_age_days": int(config.old_age_days),
             "minimum_wait_completeness": float(
@@ -748,7 +749,11 @@ def load_history(
     if not snapshots.empty:
         _apply_parsed_history_dates(snapshots, table_name="snapshot_metrics")
     if not owners.empty:
-        owners["owner"] = owners["owner"].replace("Not recorded", MISSING_SUBMITTER)
+        legacy_mask = owners["metric_definition_version"] <= _LEGACY_NOT_RECORDED_MAX_VERSION
+        if legacy_mask.any():
+            owners.loc[legacy_mask, "owner"] = owners.loc[legacy_mask, "owner"].replace(
+                "Not recorded", MISSING_SUBMITTER
+            )
         _apply_parsed_history_dates(owners, table_name="owner_workload_history")
     if not monthly_completion.empty:
         _apply_parsed_history_dates(

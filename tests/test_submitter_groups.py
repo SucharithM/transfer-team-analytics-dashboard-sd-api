@@ -74,8 +74,8 @@ def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_p
     config = DashboardConfig()
     analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
     definition = build_metric_definition(config, df, source='fixture')
-    assert definition.metric_definition_version == 14
-    assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_distinct_missing'
+    assert definition.metric_definition_version == 15
+    assert definition.values['metrics']['submitter_grouping'] == 'individual_submitters_and_stable_distinct_missing'
     db = tmp_path / 'history.sqlite'
     store_snapshot(db, analytics, definition, source='fixture')
     _, owners, _ = load_history(db, source='fixture', definition_hash=definition.definition_hash)
@@ -87,23 +87,123 @@ def test_new_staff_definition_round_trips_groups_without_mixing_old_series(tmp_p
 
 
 def test_earlier_missing_name_labels_keep_the_same_history_series(tmp_path):
+    import hashlib
+    import json
+    from workflow_dashboard.history import MetricDefinition
+
     df = sample_cases()
     df.loc[df.index[0], 'owner'] = None
     config = DashboardConfig()
     analytics = build_analytics(df, config=config, generated_at=GENERATED_AT)
-    definition = build_metric_definition(config, df, source='fixture')
-    prepared = prepare_snapshot(analytics, definition, source='fixture')
+    v14_def = build_metric_definition(config, df, source='fixture')
+    v13_payload = v14_def.values
+    v13_payload['metric_definition_version'] = 13
+    v13_payload['metrics']['submitter_grouping'] = 'individual_submitters_and_not_recorded'
+    v13_json = json.dumps(v13_payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    v13_def = MetricDefinition(
+        metric_definition_version=13,
+        definition_json=v13_json,
+        definition_hash=hashlib.sha256(v13_json.encode('utf-8')).hexdigest(),
+    )
+    prepared = prepare_snapshot(analytics, v13_def, source='fixture')
     earlier = replace(prepared, owner_counts=(("Not recorded", 1),))
     db = tmp_path / 'history.sqlite'
     store_prepared_snapshot(db, earlier)
-    current = store_snapshot(db, analytics, definition, source='fixture')
+    current = store_snapshot(db, analytics, v13_def, source='fixture')
 
-    snapshots, owners, _ = load_history(db, source='fixture', definition_hash=definition.definition_hash)
+    snapshots, owners, _ = load_history(db, source='fixture', definition_hash=v13_def.definition_hash)
     assert set(snapshots.run_id) == {prepared.run_id, current}
     missing = owners.loc[owners.owner.eq('Missing Name Data')]
     assert set(missing.run_id) == {prepared.run_id, current}
     assert missing.in_the_works_count.tolist() == [1, 1]
     assert 'Not recorded' not in set(owners.owner)
+
+
+def test_v14_literal_not_recorded_submitter_stays_distinct_across_subsequent_exports(tmp_path):
+    import sqlite3
+    from openpyxl import load_workbook
+    from workflow_dashboard.dashboard_content import WORKBOOK
+    from workflow_dashboard.generation import generate_dashboard
+
+    raw_records = [
+        {
+            "packageID": "nr-1",
+            "workflowName": "Transfer Credit",
+            "itemLabel": "No-Rule Transcript Evaluation | Literal NR 1 | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": "Not recorded",
+            "submissionDate": "2026-10-01T12:00:00Z",
+            "lastActivityDate": "2026-10-02T12:00:00Z",
+        },
+        {
+            "packageID": "nr-2",
+            "workflowName": "Transfer Credit",
+            "itemLabel": "No-Rule Transcript Evaluation | Literal NR 2 | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": "Not recorded",
+            "submissionDate": "2026-10-01T13:00:00Z",
+            "lastActivityDate": "2026-10-02T13:00:00Z",
+        },
+        {
+            "packageID": "blank-1",
+            "workflowName": "Transfer Credit",
+            "itemLabel": "No-Rule Transcript Evaluation | Blank | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": "",
+            "submissionDate": "2026-10-01T14:00:00Z",
+            "lastActivityDate": "2026-10-02T14:00:00Z",
+        },
+    ]
+    db_path = tmp_path / "history.sqlite"
+    config = DashboardConfig(output_dir=tmp_path / "out", history_db_path=db_path)
+    meta = {"pagination_validated": True, "pages_fetched": 1, "records_fetched": len(raw_records)}
+
+    first = generate_dashboard(
+        config,
+        raw_records,
+        meta,
+        source="fixture",
+        generated_at=pd.Timestamp("2026-10-10T15:00:00Z"),
+    )
+    second = generate_dashboard(
+        config,
+        raw_records,
+        meta,
+        source="fixture",
+        generated_at=pd.Timestamp("2026-10-11T15:00:00Z"),
+    )
+
+    # Verify SQLite keeps both rows distinct without translating "Not recorded" under v14.
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute(
+            "SELECT owner, in_the_works_count FROM owner_workload_history ORDER BY generated_at, owner"
+        ).fetchall()
+    assert stored == [
+        ("Missing Name Data", 1),
+        ("Not recorded", 2),
+        ("Missing Name Data", 1),
+        ("Not recorded", 2),
+    ]
+
+    # Verify the second workbook (which reloads run 1 from SQLite) keeps both owners separate in both runs.
+    wb = load_workbook(second["outputs"]["excel"], data_only=True)
+    ws = wb[WORKBOOK.sheet_names["owner_history"]]
+    headers = [cell for cell in next(ws.iter_rows(values_only=True))]
+    owner_idx = headers.index("owner")
+    count_idx = headers.index("in_the_works_count")
+    run_idx = headers.index("run_id")
+    by_run: dict[str, list[tuple[str, int]]] = {}
+    for row in list(ws.iter_rows(values_only=True))[1:]:
+        if row[run_idx] is None:
+            continue
+        by_run.setdefault(str(row[run_idx]), []).append((str(row[owner_idx]), int(row[count_idx])))
+    assert len(by_run) == 2
+    for entries in by_run.values():
+        assert sorted(entries) == [("Missing Name Data", 1), ("Not recorded", 2)]
+    assert first["outputs"]["excel"] != second["outputs"]["excel"]
 
 
 def test_action_day_labels_match_nondefault_threshold_in_plot_and_hover():
@@ -324,18 +424,18 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
         ]
     )
     assert _submitter_counts(_submitter_names(cases)).set_index("owner")["count"].to_dict() == {
-        "MISSING NAME DATA": 1,
+        "Missing Name Data (named)": 1,
         "Missing Name Data": 1,
     }
 
     config = DashboardConfig()
     analytics = build_analytics(cases, config=config, generated_at=GENERATED_AT)
     assert analytics.chart_tables["submitted_by_workload"].set_index("owner")["count"].to_dict() == {
-        "MISSING NAME DATA": 1,
+        "Missing Name Data (named)": 1,
         "Missing Name Data": 1,
     }
     assert analytics.chart_tables["owner_workload"].set_index("owner")["count"].to_dict() == {
-        "MISSING NAME DATA": 1,
+        "Missing Name Data (named)": 1,
         "Missing Name Data": 1,
     }
 
@@ -345,7 +445,7 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     store_snapshot(db, analytics, definition, source="fixture")
     _, owners, _ = load_history(db, source="fixture", definition_hash=definition.definition_hash)
     assert owners.set_index("owner")["in_the_works_count"].to_dict() == {
-        "MISSING NAME DATA": 1,
+        "Missing Name Data (named)": 1,
         "Missing Name Data": 1,
     }
 
@@ -362,7 +462,7 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     wb = load_workbook(workbook_path, data_only=True)
     ws = wb[WORKBOOK.sheet_names["submitted_by_activity"]]
     excel_owners = {row[0]: row[1] for row in list(ws.iter_rows(values_only=True))[1:] if row[0]}
-    assert excel_owners == {"MISSING NAME DATA": 1, "Missing Name Data": 1}
+    assert excel_owners == {"Missing Name Data (named)": 1, "Missing Name Data": 1}
 
     # HTML keeps both groups separate and counts only the non-blank literal as a named submitter.
     markup = render_dashboard(
@@ -375,7 +475,7 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     owner_select = re.search(r'<select id="observation-owner">(.*?)</select>', markup, re.DOTALL)
     assert owner_select is not None
     options = re.findall(r'<option value="([^"]*)">', owner_select.group(1))
-    assert options == ["", "MISSING NAME DATA", "Missing Name Data"]
+    assert options == ["", "Missing Name Data (named)", "Missing Name Data"]
     assert "1 named submitter · 2 cases" in markup
     assert "2 submissions · 1 active named submitter" in markup
 
@@ -388,14 +488,14 @@ def test_capitalized_missing_name_literal_stays_separate_from_blank_in_analytics
     )
     drilldown_backlog = {
         owner: sum(1 for row in staff_payload if row["owner"] == owner and row["is_backlog"])
-        for owner in ("MISSING NAME DATA", "Missing Name Data")
+        for owner in ("Missing Name Data (named)", "Missing Name Data")
     }
-    assert drilldown_backlog == {"MISSING NAME DATA": 1, "Missing Name Data": 1}
+    assert drilldown_backlog == {"Missing Name Data (named)": 1, "Missing Name Data": 1}
 
     divs, _ = _plot_components(analytics, pd.DataFrame())
     workload_div = divs["submitted_by_workload"]
     # customdata entries: [owner, total, open, completed, backlog, share]
-    assert '["MISSING NAME DATA","1","1","0","1","50.0%"]' in workload_div
+    assert '["Missing Name Data (named)","1","1","0","1","50.0%"]' in workload_div
     assert '["Missing Name Data","1","1","0","1","50.0%"]' in workload_div
 
 
@@ -576,11 +676,12 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
     # Raw input frame is never mutated.
     pd.testing.assert_frame_equal(cases, original_cases)
 
-    # Disambiguated groups: "Missing Name Data (named)" kept for the literal name,
-    # colliding "Missing Name Data" gets "(named 2)", near-match untouched, blank gets "Missing Name Data".
+    # Reversible population-independent collision shift:
+    # literal "Missing Name Data" always maps to "(named)", literal "(named)" always maps to "(named 2)",
+    # near-match stays untouched, and blank maps exclusively to "Missing Name Data".
     expected_totals = {
-        "Missing Name Data (named 2)": 2,
-        "Missing Name Data (named)": 1,
+        "Missing Name Data (named)": 2,
+        "Missing Name Data (named 2)": 1,
         "Missing Name Data Jr.": 1,
         "Missing Name Data": 1,
     }
@@ -595,8 +696,8 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
         .set_index("owner")["count"]
         .to_dict()
         == {
-            "Missing Name Data (named 2)": 1,
             "Missing Name Data (named)": 1,
+            "Missing Name Data (named 2)": 1,
             "Missing Name Data Jr.": 1,
             "Missing Name Data": 1,
         }
@@ -606,21 +707,21 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
     labels = list(expected_totals)
     colors = dict(zip(labels, category_colors(labels, "staff_uniform")))
     assert colors["Missing Name Data"] == theme.value("workload-staff-missing")
-    for named_label in ("Missing Name Data (named 2)", "Missing Name Data (named)", "Missing Name Data Jr."):
+    for named_label in ("Missing Name Data (named)", "Missing Name Data (named 2)", "Missing Name Data Jr."):
         assert colors[named_label] != theme.value("workload-staff-missing")
     assert _category_color("MISSING NAME DATA", "staff") != theme.value("staff-missing")
     assert _category_color("Missing Name Data", "staff") == theme.value("staff-missing")
 
-    # SQLite history stores unique (run_id, owner) rows under v14 without breaking old v13 reads.
+    # SQLite history stores unique (run_id, owner) rows under v15 without breaking old v13/v14 reads.
     definition = build_metric_definition(config, cases, source="fixture")
-    assert definition.metric_definition_version == 14
-    assert definition.values["metrics"]["submitter_grouping"] == "individual_submitters_and_distinct_missing"
+    assert definition.metric_definition_version == 15
+    assert definition.values["metrics"]["submitter_grouping"] == "individual_submitters_and_stable_distinct_missing"
     db = tmp_path / "history.sqlite"
     store_snapshot(db, analytics, definition, source="fixture")
     _, owners, _ = load_history(db, source="fixture", definition_hash=definition.definition_hash)
     assert owners.set_index("owner")["in_the_works_count"].to_dict() == {
-        "Missing Name Data (named 2)": 1,
         "Missing Name Data (named)": 1,
+        "Missing Name Data (named 2)": 1,
         "Missing Name Data Jr.": 1,
         "Missing Name Data": 1,
     }
@@ -652,6 +753,7 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
     assert owner_select is not None
     options = re.findall(r'<option value="([^"]*)">', owner_select.group(1))
     # Exceptions contain the 3 flagged open rows (near-match is not flagged); Missing Name Data stays last.
+    # Named options sort alphabetically (' (named 2)' precedes ' (named)' in ASCII because ' ' < ')').
     assert options == [
         "",
         "Missing Name Data (named 2)",
@@ -663,8 +765,8 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
     staff_options = re.findall(r'<option value="([^"]*)">', staff_select.group(1))
     assert staff_options == [
         "",
-        "Missing Name Data (named 2)",
         "Missing Name Data (named)",
+        "Missing Name Data (named 2)",
         "Missing Name Data Jr.",
         "Missing Name Data",
     ]
@@ -672,9 +774,9 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
         markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
     by_id = {row["record_id"]: row for row in staff_payload}
-    assert by_id["open-lit-pad"]["owner"] == "Missing Name Data (named 2)"
+    assert by_id["open-lit-pad"]["owner"] == "Missing Name Data (named)"
     assert by_id["open-lit-pad"]["is_backlog"] is True
-    assert by_id["open-disamb-literal"]["owner"] == "Missing Name Data (named)"
+    assert by_id["open-disamb-literal"]["owner"] == "Missing Name Data (named 2)"
     assert by_id["open-near-match"]["owner"] == "Missing Name Data Jr."
     assert by_id["open-near-match"]["is_backlog"] is False
     assert by_id["open-blank"]["owner"] == "Missing Name Data"
@@ -694,3 +796,227 @@ def test_exact_missing_name_literal_and_disambiguated_collision_reconcile_across
         output_path=tmp_path / "missing-only.html",
     ).read_text(encoding="utf-8")
     assert "0 named submitters · 1 case" in mo_markup
+
+
+def test_collision_family_identities_stay_stable_across_multiple_snapshots_and_excel_reload(
+    tmp_path,
+):
+    from openpyxl import load_workbook
+    from workflow_dashboard.dashboard_content import WORKBOOK
+    from workflow_dashboard.generation import generate_dashboard
+
+    def _rec(pkg_id: str, owner: object) -> dict[str, object]:
+        return {
+            "packageID": pkg_id,
+            "workflowName": "Transfer Credit",
+            "itemLabel": f"No-Rule Transcript Evaluation | {pkg_id} | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": owner,
+            "submissionDate": "2026-10-01T12:00:00Z",
+            "lastActivityDate": "2026-10-02T12:00:00Z",
+        }
+
+    # 4 snapshots where literal "(named)" and "(named 2)" appear, disappear, and reappear
+    # with whitespace and case variants.
+    runs = [
+        (
+            pd.Timestamp("2026-10-10T15:00:00Z"),
+            [
+                _rec("r1-blank", ""),
+                _rec("r1-lit", "Missing Name Data"),
+            ],
+            {
+                "Missing Name Data": 1,
+                "Missing Name Data (named)": 1,
+            },
+        ),
+        (
+            pd.Timestamp("2026-10-11T15:00:00Z"),
+            [
+                _rec("r2-blank", "   "),
+                _rec("r2-lit-1", "  MISSING   name  DATA "),
+                _rec("r2-lit-2", "Missing Name Data"),
+                _rec("r2-named", "Missing Name Data (named)"),
+                _rec("r2-named2", "Missing Name Data (named 2)"),
+            ],
+            {
+                "Missing Name Data": 1,
+                "Missing Name Data (named)": 2,
+                "Missing Name Data (named 2)": 1,
+                "Missing Name Data (named 3)": 1,
+            },
+        ),
+        (
+            pd.Timestamp("2026-10-12T15:00:00Z"),
+            [
+                _rec("r3-blank", None),
+                _rec("r3-lit", "missing name data"),
+            ],
+            {
+                "Missing Name Data": 1,
+                "Missing Name Data (named)": 1,
+            },
+        ),
+        (
+            pd.Timestamp("2026-10-13T15:00:00Z"),
+            [
+                _rec("r4-blank", ""),
+                _rec("r4-lit", "MISSING NAME DATA"),
+                _rec("r4-named-upper", "  MISSING   NAME DATA  (NAMED) "),
+                _rec("r4-named-1-untouched", "Missing Name Data (named 1)"),
+            ],
+            {
+                "Missing Name Data": 1,
+                "Missing Name Data (named)": 1,
+                "Missing Name Data (named 2)": 1,
+                "Missing Name Data (named 1)": 1,
+            },
+        ),
+    ]
+
+    db_path = tmp_path / "history.sqlite"
+    config = DashboardConfig(output_dir=tmp_path / "out", history_db_path=db_path)
+    last_result = None
+    for ts, recs, _ in runs:
+        meta = {"pagination_validated": True, "pages_fetched": 1, "records_fetched": len(recs)}
+        last_result = generate_dashboard(config, recs, meta, source="fixture", generated_at=ts)
+
+    assert last_result is not None
+    # Verify raw CSV preserves unshifted source submitter text.
+    raw_csv = pd.read_csv(last_result["outputs"]["csv"], keep_default_na=False)
+    assert set(raw_csv["owner"]) == {
+        "",
+        "MISSING NAME DATA",
+        "MISSING   NAME DATA  (NAMED)",
+        "Missing Name Data (named 1)",
+    }
+
+    # Verify Excel Owner History after reloading all prior runs from SQLite.
+    wb = load_workbook(last_result["outputs"]["excel"], data_only=True)
+    ws = wb[WORKBOOK.sheet_names["owner_history"]]
+    headers = [cell for cell in next(ws.iter_rows(values_only=True))]
+    date_idx = headers.index("snapshot_date")
+    owner_idx = headers.index("owner")
+    count_idx = headers.index("in_the_works_count")
+    by_date: dict[str, dict[str, int]] = {}
+    for row in list(ws.iter_rows(values_only=True))[1:]:
+        if row[date_idx] is None:
+            continue
+        day = str(row[date_idx])[:10]
+        by_date.setdefault(day, {})[str(row[owner_idx])] = int(row[count_idx])
+
+    assert by_date == {
+        "2026-10-10": runs[0][2],
+        "2026-10-11": runs[1][2],
+        "2026-10-12": runs[2][2],
+        "2026-10-13": runs[3][2],
+    }
+
+
+def test_numeric_suffix_grammar_is_strictly_ascii_and_handles_carries_and_long_digits(
+    tmp_path,
+):
+    import json
+    from pathlib import Path
+    from openpyxl import load_workbook
+    from workflow_dashboard.analytics import canonical_submitter, stable_collision_submitter_label
+    from workflow_dashboard.dashboard_content import WORKBOOK
+    from workflow_dashboard.generation import generate_dashboard
+    from workflow_dashboard.history import build_metric_definition, load_history
+    from workflow_dashboard.normalization import normalize_records
+
+    long_digits = "9" * 4301
+    long_incremented = "1" + "0" * 4301
+
+    assert stable_collision_submitter_label("missing name data (named 9)") == "Missing Name Data (named 10)"
+    assert stable_collision_submitter_label("missing name data (named 19)") == "Missing Name Data (named 20)"
+    assert stable_collision_submitter_label("missing name data (named 99)") == "Missing Name Data (named 100)"
+    assert stable_collision_submitter_label(f"missing name data (named {long_digits})") == (
+        f"Missing Name Data (named {long_incremented})"
+    )
+    # Non-ASCII digits and non-canonical leading zeros must NOT match the ASCII shift grammar.
+    assert stable_collision_submitter_label("missing name data (named 2\u0660)") is None
+    assert stable_collision_submitter_label("missing name data (named 2\uff10)") is None
+    assert stable_collision_submitter_label("missing name data (named 02)") is None
+    assert stable_collision_submitter_label("missing name data (named 0)") is None
+    assert stable_collision_submitter_label("missing name data (named 1)") is None
+
+    def _rec(pkg_id: str, owner: object) -> dict[str, object]:
+        return {
+            "packageID": pkg_id,
+            "workflowName": "Transfer Credit",
+            "itemLabel": f"No-Rule Transcript Evaluation | {pkg_id} | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": owner,
+            "submissionDate": "2026-10-01T12:00:00Z",
+            "lastActivityDate": "2026-10-02T12:00:00Z",
+        }
+
+    records = [
+        _rec("case-blank", ""),
+        _rec("case-ascii-20", "Missing Name Data (named 20)"),
+        _rec("case-arabic-20", "Missing Name Data (named 2\u0660)"),
+        _rec("case-fullwidth-20", "Missing Name Data (named 2\uff10)"),
+        _rec("case-carry-9", "Missing Name Data (named 9)"),
+        _rec("case-carry-99", "Missing Name Data (named 99)"),
+        _rec("case-leading-zero", "Missing Name Data (named 02)"),
+        _rec("case-long-digits", f"Missing Name Data (named {long_digits})"),
+    ]
+    expected_by_id = {
+        "case-blank": "Missing Name Data",
+        "case-ascii-20": "Missing Name Data (named 21)",
+        "case-arabic-20": "Missing Name Data (named 2\u0660)",
+        "case-fullwidth-20": "Missing Name Data (named 2\uff10)",
+        "case-carry-9": "Missing Name Data (named 10)",
+        "case-carry-99": "Missing Name Data (named 100)",
+        "case-leading-zero": "Missing Name Data (named 02)",
+        "case-long-digits": f"Missing Name Data (named {long_incremented})",
+    }
+
+    db_path = tmp_path / "history.sqlite"
+    config = DashboardConfig(output_dir=tmp_path / "out", history_db_path=db_path)
+    result = generate_dashboard(
+        config,
+        records,
+        {"pagination_validated": True, "pages_fetched": 1, "records_fetched": len(records)},
+        source="fixture",
+        generated_at=pd.Timestamp("2026-10-14T15:00:00Z"),
+    )
+
+    # Raw CSV retains every exact source string untouched.
+    raw_csv = pd.read_csv(result["outputs"]["csv"], keep_default_na=False)
+    assert dict(zip(raw_csv["record_id"], raw_csv["owner"])) == {
+        r["packageID"]: r["submittedBy"] for r in records
+    }
+
+    # HTML drilldown payload reconciles case ID membership and named submitter headcount (7 named, 1 blank).
+    html_text = Path(result["outputs"]["html"]).read_text(encoding="utf-8")
+    assert "7 named submitters · 8 cases" in html_text
+    payload = json.loads(
+        html_text.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    )
+    assert {row["record_id"]: row["owner"] for row in payload} == expected_by_id
+
+    # SQLite history reload and Excel Owner History preserve all 8 groups separately with count 1 each.
+    df = normalize_records(records, config)
+    definition = build_metric_definition(config, df, source="fixture")
+    _, owners, _ = load_history(db_path, source="fixture", definition_hash=definition.definition_hash)
+    assert owners.set_index("owner")["in_the_works_count"].to_dict() == {
+        label: 1 for label in expected_by_id.values()
+    }
+    wb = load_workbook(result["outputs"]["excel"], data_only=True)
+    ws = wb[WORKBOOK.sheet_names["owner_history"]]
+    headers = list(next(ws.iter_rows(values_only=True)))
+    owner_idx = headers.index("owner")
+    count_idx = headers.index("in_the_works_count")
+    excel_owners = {
+        str(row[owner_idx]): int(row[count_idx])
+        for row in list(ws.iter_rows(values_only=True))[1:]
+        if row[owner_idx] is not None
+    }
+    assert excel_owners == {label: 1 for label in expected_by_id.values()}
+    assert canonical_submitter(f"Missing Name Data (named {long_digits})") == (
+        f"Missing Name Data (named {long_incremented})"
+    )

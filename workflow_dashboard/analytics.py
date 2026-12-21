@@ -843,42 +843,50 @@ def _normalized_submitter_series(df: pd.DataFrame) -> pd.Series:
     )
 
 
-def _disambiguate_missing_literal(used_keys: set[str]) -> str:
-    """Return a deterministic named label that collides with neither missing nor other names."""
-    candidate = f"{MISSING_SUBMITTER} (named)"
-    if candidate.casefold() not in used_keys:
-        return candidate
-    suffix = 2
-    while True:
-        candidate = f"{MISSING_SUBMITTER} (named {suffix})"
-        if candidate.casefold() not in used_keys:
-            return candidate
-        suffix += 1
+_MISSING_COLLISION_RE = re.compile(
+    rf"^{re.escape(MISSING_SUBMITTER.casefold())}(?: \(named(?: ([2-9][0-9]*|1[0-9]+))?\))?$"
+)
+
+
+def _increment_ascii_decimal(digits: str) -> str:
+    """Increment a canonical non-empty ASCII decimal string without int conversion."""
+    chars = list(digits)
+    for idx in range(len(chars) - 1, -1, -1):
+        if chars[idx] < "9":
+            chars[idx] = chr(ord(chars[idx]) + 1)
+            return "".join(chars)
+        chars[idx] = "0"
+    return "1" + "".join(chars)
+
+
+def stable_collision_submitter_label(key: str) -> str | None:
+    """Return a population-independent, reversible label for the missing-name collision family."""
+    match = _MISSING_COLLISION_RE.fullmatch(key)
+    if match is None:
+        return None
+    if match.group(1) is not None:
+        return f"{MISSING_SUBMITTER} (named {_increment_ascii_decimal(match.group(1))})"
+    if key.endswith(" (named)"):
+        return f"{MISSING_SUBMITTER} (named 2)"
+    return f"{MISSING_SUBMITTER} (named)"
+
+
+def _submitter_display_map_from_series(names: pd.Series) -> dict[str, str]:
+    """Map normalized submitter keys to canonical display names from a pre-normalized series."""
+    named: dict[str, str] = {}
+    for name in sorted(value for value in names.unique() if value):
+        # Pick the same spelling for case variants regardless of API record order.
+        key = name.casefold()
+        if key in named:
+            continue
+        collision_label = stable_collision_submitter_label(key)
+        named[key] = collision_label if collision_label is not None else name
+    return {"": MISSING_SUBMITTER, **named}
 
 
 def submitter_display_map(df: pd.DataFrame) -> dict[str, str]:
     """Map normalized submitter keys to canonical display names for a population."""
-    names = _normalized_submitter_series(df)
-    named: dict[str, str] = {}
-    for name in sorted(value for value in names.unique() if value):
-        # Pick the same spelling for case variants regardless of API record order.
-        named.setdefault(name.casefold(), name)
-
-    colliding_keys = [
-        key for key, label in named.items() if label == MISSING_SUBMITTER
-    ]
-    if colliding_keys:
-        used_keys = {
-            label.casefold()
-            for key, label in named.items()
-            if key not in colliding_keys
-        } | {MISSING_SUBMITTER.casefold()}
-        for key in colliding_keys:
-            disambiguated = _disambiguate_missing_literal(used_keys)
-            named[key] = disambiguated
-            used_keys.add(disambiguated.casefold())
-
-    return {"": MISSING_SUBMITTER, **named}
+    return _submitter_display_map_from_series(_normalized_submitter_series(df))
 
 
 def canonical_submitter(
@@ -892,14 +900,15 @@ def canonical_submitter(
     key = cleaned.casefold()
     if display_names is not None and key in display_names:
         return display_names[key]
-    if cleaned == MISSING_SUBMITTER:
-        return f"{MISSING_SUBMITTER} (named)"
+    collision_label = stable_collision_submitter_label(key)
+    if collision_label is not None:
+        return collision_label
     return cleaned
 
 
 def _submitter_names(df: pd.DataFrame) -> pd.Series:
     names = _normalized_submitter_series(df)
-    display_names = submitter_display_map(df)
+    display_names = _submitter_display_map_from_series(names)
     return names.str.casefold().map(display_names)
 
 

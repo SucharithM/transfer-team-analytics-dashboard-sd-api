@@ -17,6 +17,7 @@ from .analytics import (
     canonical_submitter,
     normalize_submitter_text,
     parse_evaluation_type,
+    stable_collision_submitter_label,
     submitter_display_map,
 )
 from .number_format import format_one_decimal
@@ -120,7 +121,11 @@ def canonical_submitter_map(
                 continue
             normalized = normalize_submitter_text(owner)
             if normalized:
-                mapping.setdefault(normalized.casefold(), normalized)
+                key = normalized.casefold()
+                # Never feed already-shifted collision labels back in as raw keys.
+                if stable_collision_submitter_label(key) is not None:
+                    continue
+                mapping.setdefault(key, normalized)
     mapping[""] = content.MISSING_SUBMITTER
     return mapping
 

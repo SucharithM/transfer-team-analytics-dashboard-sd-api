@@ -27,9 +27,6 @@ STATUS_COLORS = {
     "in progress": theme.value("status-progress"),
     "no status": theme.value("status-missing"),
 }
-STAFF_COLORS = {
-    content.MISSING_SUBMITTER.casefold(): theme.value("staff-missing"),
-}
 AGING_RISK_COLORS = tuple(theme.value(f"risk-{index}") for index in range(1, 7))
 
 
