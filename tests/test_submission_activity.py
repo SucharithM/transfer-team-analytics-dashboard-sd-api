@@ -21,8 +21,8 @@ from workflow_dashboard.dashboard_html import render_dashboard
 from workflow_dashboard.dashboard_views import (
     ordered_submitters as _ordered_submitters,
 )
+from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
-    _install_browser_probes,
     _open,
     _select_tab,
     browser,
@@ -662,7 +662,7 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(page, tm
 def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page, tmp_path) -> None:
     _, path = _render_report(tmp_path)
     page.set_viewport_size({"width": 1440, "height": 900})
-    _install_browser_probes(page)
+    install_browser_probes(page, clock=True)
     _open(page, path)
     _select_tab(page, "staff-panel")
     _settled(page)
@@ -747,13 +747,84 @@ def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page,
     assert "Peak Dec 2026 (5)" in summary.inner_text()
     expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
 
+    # Second failure path: initial resize times out, replacement newPlot succeeds, then
+    # replacement resize rejects -> Last 30 days UI/data/table/width must all commit coherently
+    # with layoutDirty='true' (never leaving 30-day data under the 2026 heading).
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'never' });
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'recovery resize failed', once: false });
+        }"""
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function("() => window.__dashboardProbe.clock.pendingTimers().length > 0")
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Period for Cases submitted by staff and date\"]').getAttribute('aria-busy') === null"
+    )
+    second_state = plot.evaluate(
+        """p => ({
+          xLength: p.data[0].x.length,
+          lastDate: p.data[0].customdata[0][p.data[0].customdata[0].length - 1][1],
+          minWidth: p.dataset.minWidth || '',
+          cssWidth: p.style.getPropertyValue('--plot-min-width'),
+          confirmedPeriod: p.dataset.confirmedPeriod || '',
+          pdfReady: p.dataset.pdfReady,
+          layoutDirty: p.dataset.layoutDirty || '',
+          periodError: p.dataset.periodError || '',
+        })"""
+    )
+    assert second_state == {
+        "xLength": 30,
+        "lastDate": "2026-12-13",
+        "minWidth": "1036",
+        "cssWidth": "1036px",
+        "confirmedPeriod": "recent_30d",
+        "pdfReady": "false",
+        "layoutDirty": "true",
+        "periodError": "",
+    }
+    expect(group.get_by_role("button", name="Last 30 days", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute(
+        "aria-pressed", "false"
+    )
+    assert "Peak Dec 2026" not in summary.inner_text()
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(6)
+    assert group.locator('[role="status"]').inner_text().strip() != ""
+
+    # Print stays safely blocked while replacement layout is still dirty.
+    page.locator("#save-pdf").click()
+    expect(page.locator("#pdf-export-status")).to_have_class("pdf-export-status is-error")
+    assert page.evaluate("window.printCalls") == 0
+
+    # Once resize works again, switching away and returning recovers layout and allows 14-image print.
+    page.evaluate("() => window.__dashboardProbe.plotly.clearRules('resize')")
+    _select_tab(page, "overview-panel")
+    _select_tab(page, "staff-panel")
+    _settled(page)
+    page.wait_for_function(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady === 'true'"
+    )
+    assert group.locator('[role="status"]').inner_text().strip() == ""
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator(".pdf-chart").count() == 14
+    capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert capture["selectedPeriod"] == "recent_30d"
+    assert capture["xLength"] == 30
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
 
 def test_staff_heatmap_failed_react_rolls_back_and_withholds_ready_when_rollback_fails(
     page, tmp_path
 ) -> None:
     _, path = _render_report(tmp_path)
     page.set_viewport_size({"width": 1440, "height": 900})
-    _install_browser_probes(page)
+    install_browser_probes(page)
     _open(page, path)
     _select_tab(page, "staff-panel")
     _settled(page)

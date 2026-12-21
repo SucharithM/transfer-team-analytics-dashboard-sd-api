@@ -14,8 +14,8 @@ from playwright.sync_api import expect
 from workflow_dashboard import dashboard_assets, diagnostics
 from workflow_dashboard.dashboard_assets import SCRIPT_ASSETS, load_script_asset
 
+from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
-    _install_browser_probes,
     _open,
     _report,
     _select_tab,
@@ -184,7 +184,7 @@ def test_copied_standalone_html_from_foreign_cwd_runs_bundled_category_script_of
 
 
 def test_category_toggle_reconciles_failures_partial_mutations_and_rapid_clicks(page, tmp_path):
-    _install_browser_probes(page)
+    install_browser_probes(page)
     _open(page, _report(tmp_path / "category-recovery.html"))
     _select_tab(page, "risk-panel")
 

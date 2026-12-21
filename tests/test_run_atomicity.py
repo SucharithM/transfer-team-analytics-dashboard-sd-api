@@ -390,9 +390,11 @@ def test_generation_from_different_working_directory_embeds_assets(
     assert "<script src=" not in html_text.lower()
 
 
+@pytest.mark.parametrize("fault_kind", ["unexpected_key", "missing_first_key"])
 def test_invalid_figure_inventory_fails_atomically_preserving_prior_exports_and_history(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, fault_kind
 ) -> None:
+    import plotly.graph_objects as go
     from workflow_dashboard import dashboard_html
     from workflow_dashboard.charts import embed
 
@@ -406,15 +408,22 @@ def test_invalid_figure_inventory_fails_atomically_preserving_prior_exports_and_
     }
     assert _snapshot_count(args.history_db) == 1
 
-    # Corrupt the expected inventory so figure validation fails during HTML rendering.
-    monkeypatch.setattr(
-        dashboard_html,
-        "embed_figures",
-        lambda figures, **kwargs: embed.embed_figures(
-            {k: v for k, v in figures.items() if k != embed.FIGURE_ORDER[-1]},
-            **kwargs,
-        ),
-    )
+    # Inject faults into the original figure mapping BEFORE key projection/validation.
+    original_builder = dashboard_html._build_report_figures
+    if fault_kind == "unexpected_key":
+        monkeypatch.setattr(
+            dashboard_html,
+            "_build_report_figures",
+            lambda *a, **kw: {**original_builder(*a, **kw), "unexpected_chart": go.Figure()},
+        )
+    else:
+        monkeypatch.setattr(
+            dashboard_html,
+            "_build_report_figures",
+            lambda *a, **kw: {
+                k: v for k, v in original_builder(*a, **kw).items() if k != embed.FIGURE_ORDER[0]
+            },
+        )
 
     assert cli.run_command(args) == 2
     error_output = capsys.readouterr().out

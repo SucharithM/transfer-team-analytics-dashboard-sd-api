@@ -376,3 +376,50 @@ def test_embed_figures_validates_inventory_and_is_order_independent() -> None:
             {"a_b": go.Figure(), "a-b": go.Figure()},
             expected_order=("a_b", "a-b"),
         )
+
+
+def test_real_renderer_validates_figure_inventory_before_key_projection(monkeypatch) -> None:
+    import pandas as pd
+    import plotly.graph_objects as go
+    from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts.embed import FIGURE_ORDER
+    from .test_age_idle_action_matrix import _analytics, _case
+
+    analytics = _analytics([_case("c1", age_days=5, idle_days=1)], DashboardConfig())
+    original_builder = dashboard_html._build_report_figures
+
+    # 1. Injecting an unexpected figure key into the original mapping must raise ValueError, not drop it.
+    monkeypatch.setattr(
+        dashboard_html,
+        "_build_report_figures",
+        lambda *args, **kwargs: {
+            **original_builder(*args, **kwargs),
+            "unexpected_chart": go.Figure(),
+        },
+    )
+    with pytest.raises(ValueError, match="Unexpected figure keys"):
+        dashboard_html._plot_components(analytics, pd.DataFrame())
+
+    # 2. Removing the first required key must raise validation ValueError, not raw KeyError.
+    monkeypatch.setattr(
+        dashboard_html,
+        "_build_report_figures",
+        lambda *args, **kwargs: {
+            k: v
+            for k, v in original_builder(*args, **kwargs).items()
+            if k != FIGURE_ORDER[0]
+        },
+    )
+    with pytest.raises(ValueError, match="Missing required figure keys"):
+        dashboard_html._plot_components(analytics, pd.DataFrame())
+
+
+def test_build_report_figures_type_hints_resolve_cleanly() -> None:
+    import typing
+    import plotly.graph_objects as go
+    from workflow_dashboard import dashboard_content, dashboard_html
+
+    hints = typing.get_type_hints(dashboard_html._build_report_figures)
+    assert hints["chart_content"] == dict[str, dashboard_content.ChartContent]
+    assert hints["staff_activity_views"] == dict[str, go.Figure]
+    assert hints["return"] == dict[str, go.Figure]

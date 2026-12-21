@@ -15,6 +15,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 # Explicit package-relative offline JavaScript assets in runtime execution order.
 # Packaging parses this literal tuple without importing the dashboard.
 SCRIPT_ASSETS: tuple[str, ...] = (
+    "scripts/chart-runtime.js",
     "scripts/tooltips.js",
     "scripts/risk.js",
     "scripts/drilldowns.js",

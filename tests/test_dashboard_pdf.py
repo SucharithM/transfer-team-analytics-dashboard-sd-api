@@ -2,10 +2,12 @@
 
 import base64
 import hashlib
+import html
 from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 
 import pandas as pd
 import pytest
@@ -231,378 +233,7 @@ def _open_raw(page, path, *, fragment=""):
     page.goto(path.resolve().as_uri() + fragment)
 
 
-def _install_browser_probes(
-    page,
-    *,
-    plotly_rules=(),
-    clock=False,
-    clock_min_managed_ms=1000,
-):
-    """Install test-scoped Plotly, print-spy, and optional controlled-clock probes."""
-    config_json = json.dumps(
-        {
-            "plotlyRules": list(plotly_rules),
-            "clock": bool(clock),
-            "clockMinManagedMs": int(clock_min_managed_ms),
-        }
-    )
-    page.add_init_script(
-        f"""(() => {{
-  const config = {config_json};
-  const plotlyRules = config.plotlyRules.map(rule => ({{ once: true, ...rule }}));
-  const plotlyCalls = [];
-  const imageCaptures = [];
-  const pendingMap = new Map();
-  let seqCounter = 0;
-  let tokenCounter = 0;
-
-  const resolvePlotId = target => {{
-    if (typeof target === 'string') return target;
-    if (target && typeof target.id === 'string') return target.id;
-    return '';
-  }};
-
-  const capturePlotState = target => {{
-    const plot = typeof target === 'string' ? document.getElementById(target) : target;
-    const plotId = resolvePlotId(target);
-    const card = plot && plot.closest ? plot.closest('.chart-container') : null;
-    const pressed = card ? card.querySelector('[data-trend-year][aria-pressed="true"]') : null;
-    const summary = card ? card.querySelector('[data-trend-summary]') : null;
-    const mtd = card ? card.querySelector('[data-trend-mtd-legend]') : null;
-    const firstTrace = plot && Array.isArray(plot.data) && plot.data[0] ? plot.data[0] : null;
-    const xVals = firstTrace && Array.isArray(firstTrace.x) ? firstTrace.x : [];
-    const visibleTraces = plot && Array.isArray(plot.data)
-      ? plot.data.map(trace => trace.visible === undefined ? true : trace.visible)
-      : [];
-    return {{
-      plotId,
-      xLength: xVals.length,
-      xFirst: xVals.length ? String(xVals[0]) : null,
-      xLast: xVals.length ? String(xVals[xVals.length - 1]) : null,
-      visibleTraces,
-      selectedPeriod: pressed ? pressed.dataset.trendYear : null,
-      selectedLabel: pressed ? pressed.textContent : null,
-      summaryText: summary ? summary.textContent : null,
-      mtdLegendHidden: mtd ? Boolean(mtd.hidden) : null,
-      minWidth: plot && plot.dataset ? (plot.dataset.minWidth || null) : null,
-      clientWidth: plot ? plot.clientWidth : null,
-      fullLayoutWidth: plot && plot._fullLayout ? plot._fullLayout.width : null,
-      fullLayoutHeight: plot && plot._fullLayout ? plot._fullLayout.height : null,
-    }};
-  }};
-
-  const takeRule = (op, plotId) => {{
-    for (let i = 0; i < plotlyRules.length; i++) {{
-      const rule = plotlyRules[i];
-      if (rule.op !== op) continue;
-      if (rule.plotId && rule.plotId !== '*' && rule.plotId !== plotId) continue;
-      if (rule.once !== false) plotlyRules.splice(i, 1);
-      return rule;
-    }}
-    return null;
-  }};
-
-  const wrapMethod = (op, originalFn) => function(target, ...rest) {{
-    const plotId = resolvePlotId(target);
-    const seq = ++seqCounter;
-    const callRecord = {{ seq, op, plotId }};
-    plotlyCalls.push(callRecord);
-    if (op === 'toImage') {{
-      imageCaptures.push(capturePlotState(target));
-    }}
-    const rule = takeRule(op, plotId);
-    if (!rule || rule.mode === 'pass') {{
-      return originalFn(target, ...rest);
-    }}
-    if (rule.mode === 'throwSync') {{
-      throw new Error(rule.message || ('Synthetic sync throw in ' + op));
-    }}
-    if (rule.mode === 'reject') {{
-      if (rule.afterCall) {{
-        return Promise.resolve(originalFn(target, ...rest)).then(() =>
-          Promise.reject(new Error(rule.message || ('Synthetic post-call rejection in ' + op)))
-        );
-      }}
-      return Promise.reject(new Error(rule.message || ('Synthetic rejection in ' + op)));
-    }}
-    if (rule.mode === 'never') {{
-      if (rule.afterCall) {{
-        Promise.resolve(originalFn(target, ...rest)).catch(() => {{}});
-      }}
-      return new Promise(() => {{}});
-    }}
-    if (rule.mode === 'holdBefore') {{
-      const tokenId = ++tokenCounter;
-      return new Promise((resolve, reject) => {{
-        pendingMap.set(tokenId, {{
-          id: tokenId,
-          op,
-          plotId,
-          mode: 'holdBefore',
-          release: () => {{
-            pendingMap.delete(tokenId);
-            try {{
-              Promise.resolve(originalFn(target, ...rest)).then(resolve, reject);
-            }} catch (err) {{
-              reject(err);
-            }}
-          }},
-          reject: msg => {{
-            pendingMap.delete(tokenId);
-            reject(new Error(msg || rule.message || ('Synthetic held rejection in ' + op)));
-          }},
-        }});
-      }});
-    }}
-    if (rule.mode === 'holdAfter') {{
-      const tokenId = ++tokenCounter;
-      return Promise.resolve(originalFn(target, ...rest)).then(result => new Promise((resolve, reject) => {{
-        pendingMap.set(tokenId, {{
-          id: tokenId,
-          op,
-          plotId,
-          mode: 'holdAfter',
-          release: () => {{
-            pendingMap.delete(tokenId);
-            resolve(result);
-          }},
-          reject: msg => {{
-            pendingMap.delete(tokenId);
-            reject(new Error(msg || rule.message || ('Synthetic post-call held rejection in ' + op)));
-          }},
-        }});
-      }}));
-    }}
-    return originalFn(target, ...rest);
-  }};
-
-  const instrumentPlotly = lib => {{
-    if (!lib || lib.__dashboardProbeWrapped) return lib;
-    lib.__dashboardProbeWrapped = true;
-    const origNewPlot = lib.newPlot.bind(lib);
-    const origReact = lib.react.bind(lib);
-    const origRestyle = lib.restyle.bind(lib);
-    const origToImage = lib.toImage.bind(lib);
-    lib.newPlot = wrapMethod('newPlot', origNewPlot);
-    lib.react = wrapMethod('react', origReact);
-    lib.restyle = wrapMethod('restyle', origRestyle);
-    lib.toImage = wrapMethod('toImage', origToImage);
-    if (lib.Plots && typeof lib.Plots.resize === 'function') {{
-      const origResize = lib.Plots.resize.bind(lib.Plots);
-      lib.Plots.resize = wrapMethod('resize', origResize);
-    }}
-    return lib;
-  }};
-
-  let currentPlotly = window.Plotly;
-  if (currentPlotly) {{
-    instrumentPlotly(currentPlotly);
-  }} else {{
-    Object.defineProperty(window, 'Plotly', {{
-      configurable: true,
-      get() {{ return currentPlotly; }},
-      set(val) {{
-        currentPlotly = instrumentPlotly(val);
-      }},
-    }});
-  }}
-
-  // Print spy (preserves window.printCalls compatibility)
-  const printState = {{
-    mode: 'pass',
-    throwMessage: 'Synthetic print failure',
-    calls: [],
-  }};
-  window.printCalls = 0;
-  window.print = () => {{
-    if (printState.mode === 'throw') {{
-      throw new Error(printState.throwMessage);
-    }}
-    window.printCalls++;
-    const summaries = {{}};
-    document.querySelectorAll('[data-trend-summary]').forEach(el => {{
-      summaries[el.dataset.trendSummary] = el.textContent;
-    }});
-    const pressed = {{}};
-    document.querySelectorAll('[data-trend-year][aria-pressed="true"]').forEach(btn => {{
-      pressed[btn.getAttribute('aria-controls')] = btn.dataset.trendYear;
-    }});
-    printState.calls.push({{
-      index: window.printCalls,
-      pdfPrepared: document.body.classList.contains('pdf-prepared'),
-      pdfChartCount: document.querySelectorAll('.pdf-chart').length,
-      summaries,
-      pressed,
-    }});
-  }};
-
-  // Optional controlled clock for deterministic deadline testing
-  let clockApi = null;
-  if (config.clock) {{
-    const origSetTimeout = window.setTimeout.bind(window);
-    const origClearTimeout = window.clearTimeout.bind(window);
-    const origDateNow = Date.now.bind(Date);
-    const origPerfNow = performance.now.bind(performance);
-    const minManaged = config.clockMinManagedMs;
-    let virtualOffset = 0;
-    let nextTimerId = 900000;
-    const timers = new Map();
-
-    const nowDate = () => origDateNow() + virtualOffset;
-    const nowPerf = () => origPerfNow() + virtualOffset;
-    Date.now = nowDate;
-    performance.now = nowPerf;
-
-    window.setTimeout = (fn, delay = 0, ...args) => {{
-      const ms = Number(delay) || 0;
-      if (ms < minManaged) {{
-        return origSetTimeout(fn, ms, ...args);
-      }}
-      const id = ++nextTimerId;
-      timers.set(id, {{
-        id,
-        fn,
-        args,
-        delay: ms,
-        fireAt: nowPerf() + ms,
-      }});
-      return id;
-    }};
-    window.clearTimeout = id => {{
-      if (timers.has(id)) {{
-        timers.delete(id);
-        return;
-      }}
-      origClearTimeout(id);
-    }};
-    clockApi = {{
-      advance: ms => {{
-        const target = nowPerf() + Number(ms);
-        while (true) {{
-          let earliest = null;
-          for (const entry of timers.values()) {{
-            if (entry.fireAt <= target && (!earliest || entry.fireAt < earliest.fireAt)) {{
-              earliest = entry;
-            }}
-          }}
-          if (!earliest) break;
-          timers.delete(earliest.id);
-          const delta = earliest.fireAt - nowPerf();
-          if (delta > 0) virtualOffset += delta;
-          if (typeof earliest.fn === 'function') {{
-            earliest.fn(...earliest.args);
-          }}
-        }}
-        const rem = target - nowPerf();
-        if (rem > 0) virtualOffset += rem;
-      }},
-      pendingTimers: () => Array.from(timers.values()).map(t => ({{
-        id: t.id,
-        delay: t.delay,
-        remaining: Math.max(0, t.fireAt - nowPerf()),
-      }})),
-    }};
-  }}
-
-  // Optional Image.prototype.decode override support
-  const origDecode = HTMLImageElement.prototype.decode;
-  let decodeRule = null;
-  let decodePending = null;
-  HTMLImageElement.prototype.decode = function(...args) {{
-    if (!decodeRule) return origDecode.apply(this, args);
-    const rule = decodeRule;
-    if (rule.once !== false) decodeRule = null;
-    if (rule.mode === 'reject') {{
-      return Promise.reject(new Error(rule.message || 'Synthetic decode rejection'));
-    }}
-    if (rule.mode === 'hold') {{
-      return new Promise((resolve, reject) => {{
-        decodePending = {{
-          release: () => {{
-            decodePending = null;
-            origDecode.apply(this, args).then(resolve, reject);
-          }},
-          reject: msg => {{
-            decodePending = null;
-            reject(new Error(msg || 'Synthetic held decode rejection'));
-          }},
-        }};
-      }});
-    }}
-    if (rule.mode === 'never') {{
-      return new Promise(() => {{}});
-    }}
-    return origDecode.apply(this, args);
-  }};
-
-  window.__dashboardProbe = {{
-    plotly: {{
-      calls: plotlyCalls,
-      imageCaptures,
-      setRule: (op, plotId, rule) => {{
-        plotlyRules.push({{ once: true, op, plotId, ...rule }});
-      }},
-      clearRules: op => {{
-        for (let i = plotlyRules.length - 1; i >= 0; i--) {{
-          if (!op || plotlyRules[i].op === op) plotlyRules.splice(i, 1);
-        }}
-      }},
-      pending: (op, plotId) => Array.from(pendingMap.values())
-        .filter(item => (!op || item.op === op) && (!plotId || item.plotId === plotId))
-        .map(item => ({{ id: item.id, op: item.op, plotId: item.plotId, mode: item.mode }})),
-      release: id => {{
-        const entry = pendingMap.get(id);
-        if (entry) entry.release();
-        return Boolean(entry);
-      }},
-      reject: (id, message) => {{
-        const entry = pendingMap.get(id);
-        if (entry) entry.reject(message);
-        return Boolean(entry);
-      }},
-      releaseMatching: (op, plotId) => {{
-        let count = 0;
-        for (const entry of Array.from(pendingMap.values())) {{
-          if ((!op || entry.op === op) && (!plotId || entry.plotId === plotId)) {{
-            entry.release();
-            count++;
-          }}
-        }}
-        return count;
-      }},
-      rejectMatching: (op, plotId, message) => {{
-        let count = 0;
-        for (const entry of Array.from(pendingMap.values())) {{
-          if ((!op || entry.op === op) && (!plotId || entry.plotId === plotId)) {{
-            entry.reject(message);
-            count++;
-          }}
-        }}
-        return count;
-      }},
-    }},
-    print: {{
-      get calls() {{ return printState.calls; }},
-      setMode: (mode, message) => {{
-        printState.mode = mode;
-        if (message) printState.throwMessage = message;
-      }},
-      reset: () => {{
-        printState.mode = 'pass';
-        printState.calls.length = 0;
-        window.printCalls = 0;
-      }},
-    }},
-    clock: clockApi,
-    imageDecode: {{
-      setRule: rule => {{ decodeRule = rule; }},
-      hasPending: () => Boolean(decodePending),
-      release: () => {{ if (decodePending) decodePending.release(); }},
-      reject: msg => {{ if (decodePending) decodePending.reject(msg); }},
-    }},
-  }};
-}})();"""
-    )
+from .browser_probes import install_browser_probes as _install_browser_probes
 
 
 def _open(page, path):
@@ -1240,3 +871,610 @@ def test_print_coordinates_pending_legend_toggles_and_simultaneous_period_change
     expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute("aria-pressed", "true")
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     expect(page.locator("#save-pdf")).to_be_enabled()
+
+
+def _same_month_multi_year_staff_report(tmp_path):
+    """Build a Staff activity report with identical Nov/Dec columns in 2026 (6 cases) and 2025 (2 cases)."""
+    generated_at = pd.Timestamp("2026-12-20T17:00:00Z")
+    rows = [
+        {"record_id": "y26-1", "owner": "Alex Smith", "submitted_at": pd.Timestamp("2026-11-05T14:00:00Z")},
+        {"record_id": "y26-2", "owner": "Alex Smith", "submitted_at": pd.Timestamp("2026-11-12T14:00:00Z")},
+        {"record_id": "y26-3", "owner": "Alex Smith", "submitted_at": pd.Timestamp("2026-11-18T14:00:00Z")},
+        {"record_id": "y26-4", "owner": "Alex Smith", "submitted_at": pd.Timestamp("2026-12-03T14:00:00Z")},
+        {"record_id": "y26-5", "owner": "Morgan Lee", "submitted_at": pd.Timestamp("2026-12-08T14:00:00Z")},
+        {"record_id": "y26-6", "owner": "Morgan Lee", "submitted_at": pd.Timestamp("2026-12-14T14:00:00Z")},
+        {"record_id": "y25-1", "owner": "Alex Smith", "submitted_at": pd.Timestamp("2025-11-10T14:00:00Z")},
+        {"record_id": "y25-2", "owner": "Morgan Lee", "submitted_at": pd.Timestamp("2025-12-11T14:00:00Z")},
+    ]
+    records = pd.DataFrame(
+        [
+            {
+                "record_id": r["record_id"],
+                "item_label": f"No-Rule Transcript Evaluation | {r['record_id']} | U",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "is_terminal": False,
+                "owner": r["owner"],
+                "submitted_at": r["submitted_at"],
+                "last_activity_at": generated_at - pd.Timedelta(days=2),
+                "age_days": float((generated_at - r["submitted_at"]).days),
+                "idle_days": 2.0,
+            }
+            for r in rows
+        ]
+    )
+    analytics = build_analytics(records, config=DashboardConfig(), generated_at=generated_at)
+    output = tmp_path / "same-month-staff.html"
+    render_dashboard(
+        df=records,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=output,
+    )
+    return output
+
+
+def test_late_rollback_with_identical_month_labels_cannot_corrupt_live_chart_or_print(
+    page, tmp_path
+):
+    path = _same_month_multi_year_staff_report(tmp_path)
+    _install_browser_probes(page, clock=True, track_resize_listeners=True)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+
+    baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    summary = page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    expect(summary).to_contain_text("6 submissions")
+
+    # 1. Select 2025: reject primary react AND hold rollback react past the 15s deadline.
+    page.evaluate(
+        """() => {
+          window.__origStaffEl = document.getElementById('plot-submitted-by-date-activity');
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'update failed' });
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+        }"""
+    )
+    group.get_by_role("button", name="2025", exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-submitted-by-date-activity').length === 1"
+    )
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        """() => document.querySelector('[aria-label="Period for Cases submitted by staff and date"]').getAttribute('aria-busy') === null &&
+          document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady === 'true'"""
+    )
+    assert page.evaluate("() => document.getElementById('plot-submitted-by-date-activity') !== window.__origStaffEl") is True
+    assert page.evaluate("() => !window.__origStaffEl.isConnected") is True
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+    # 2. Retry 2025 cleanly: heading, confirmedPeriod, accessible rows, and live heatmap agree on 2 submissions.
+    group.get_by_role("button", name="2025", exact=True).click()
+    expect(group.get_by_role("button", name="2025", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(summary).to_contain_text("2 submissions")
+
+    # 3. Release the abandoned 2026 rollback BEFORE capture: live heatmap MUST stay on 2025 data.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-submitted-by-date-activity')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    live_customdata = page.evaluate(
+        "() => document.getElementById('plot-submitted-by-date-activity').data[0].customdata"
+    )
+    assert all("2025" in cell[1] for row in live_customdata for cell in row)
+    assert sum(cell[2] for row in live_customdata for cell in row) == 2
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+    # 4. Save PDF succeeds once and captures authentic 2025 heatmap values (2 submissions, Nov/Dec 2025).
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert capture["selectedPeriod"] == "2025"
+    assert "2 submissions" in capture["summaryText"]
+    assert all("2025" in cell[1] for row in capture["firstTraceCustomdata"] for cell in row)
+    assert sum(cell[2] for row in capture["firstTraceCustomdata"] for cell in row) == 2
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+    # 5. Late rollback released DURING image generation also cannot corrupt the live plot or capture.
+    group.get_by_role("button", name="2026", exact=True).click()
+    expect(group.get_by_role("button", name="2026", exact=True)).to_have_attribute("aria-pressed", "true")
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'update failed 2' });
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+        }"""
+    )
+    group.get_by_role("button", name="2025", exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-submitted-by-date-activity').length === 1"
+    )
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady === 'true'"
+    )
+    group.get_by_role("button", name="2025", exact=True).click()
+    expect(group.get_by_role("button", name="2025", exact=True)).to_have_attribute("aria-pressed", "true")
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('toImage', 'plot-overview-steps', { mode: 'holdBefore' })"
+    )
+    page.locator("#save-pdf").click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('toImage', 'plot-overview-steps').length === 1"
+    )
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-submitted-by-date-activity')") == 1
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('toImage', 'plot-overview-steps')")
+    page.wait_for_function("() => window.printCalls === 2")
+    capture2 = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert all("2025" in cell[1] for row in capture2["firstTraceCustomdata"] for cell in row)
+    assert sum(cell[2] for row in capture2["firstTraceCustomdata"] for cell in row) == 2
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+    # 6. Direct print-coherence guard: same Nov/Dec x-labels but 2026 z/customdata under 2025 heading MUST yield 0 print calls.
+    page.evaluate(
+        """() => {
+          const plot = document.getElementById('plot-submitted-by-date-activity');
+          const views = JSON.parse(document.getElementById('plot-submitted-by-date-activity-years').textContent);
+          plot.data[0].z = views['2026'].data[0].z;
+          plot.data[0].customdata = views['2026'].data[0].customdata;
+        }"""
+    )
+    page.locator("#save-pdf").click()
+    expect(page.locator("#pdf-export-status")).to_have_text(PAGE.pdf_error)
+    assert page.evaluate("() => window.printCalls") == 2
+    assert page.locator(".pdf-chart").count() == 0
+    expect(page.locator("#save-pdf")).to_be_enabled()
+    expect(page.locator("#save-pdf")).to_be_focused()
+
+    # Clean retry switches back to coherent 2026 -> 2025 and prints exactly once more.
+    group.get_by_role("button", name="2026", exact=True).click()
+    group.get_by_role("button", name="2025", exact=True).click()
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 3")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+
+def test_late_risk_legend_restyle_after_timeout_cannot_override_newer_toggles_or_print(
+    page, tmp_path
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    _, path = _render_staff_report(tmp_path)
+    _install_browser_probes(page, clock=True, track_resize_listeners=True)
+    _open(page, path)
+
+    baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
+    _select_tab(page, "risk-panel")
+    page.locator("[data-action-bucket]:not([disabled])").first.click()
+    expect(page.locator("#age-idle-action-drilldown")).to_be_visible()
+
+    legend_button = page.locator(".action-matrix-card .chart-category-list button").first
+    category_name = legend_button.locator(".category-name").inner_text()
+    expect(legend_button).to_have_attribute("aria-pressed", "true")
+
+    # 1. Hold initial hide restyle past the 15s timeout -> old Risk plot isolated and rebuilt visible.
+    page.evaluate(
+        """() => {
+          window.__origRiskEl = document.getElementById('plot-age-idle-action-matrix');
+          window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'holdBefore' });
+        }"""
+    )
+    legend_button.click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('restyle', 'plot-age-idle-action-matrix').length === 1"
+    )
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        """() => document.getElementById('plot-age-idle-action-matrix') !== window.__origRiskEl &&
+          document.getElementById('plot-age-idle-action-matrix').dataset.pdfReady === 'true'"""
+    )
+    assert page.evaluate("() => !window.__origRiskEl.isConnected") is True
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+    expect(legend_button).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#age-idle-action-drilldown")).to_be_visible()
+
+    # 2. Toggle twice successfully (hide -> show, ending visible).
+    legend_button.click()
+    expect(legend_button).to_have_attribute("aria-pressed", "false")
+    legend_button.click()
+    expect(legend_button).to_have_attribute("aria-pressed", "true")
+
+    # 3. Release old held hide restyle -> MUST NOT affect live Risk plot, button, accessible rows, or listeners.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('restyle', 'plot-age-idle-action-matrix')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    state = page.evaluate(
+        """() => {
+          const plot = document.getElementById('plot-age-idle-action-matrix');
+          const drilldownRows = Array.from(document.querySelectorAll('#age-idle-action-rows tr'));
+          return {
+            dataVisible: plot.data[0].visible !== 'legendonly' && plot.data[0].visible !== false,
+            fullVisible: plot._fullData[0].visible !== 'legendonly' && plot._fullData[0].visible !== false,
+            drilldownRowsCount: drilldownRows.length,
+            allDrilldownRowsVisible: drilldownRows.every(r => !r.hidden),
+          };
+        }"""
+    )
+    assert state["dataVisible"] is True
+    assert state["fullVisible"] is True
+    assert state["drilldownRowsCount"] > 0
+    assert state["allDrilldownRowsVisible"] is True
+    assert category_name != ""
+    expect(legend_button).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+    # 4. Risk plotly_click binding survived replacement onto the rebuilt node.
+    clicked_id = page.evaluate(
+        """() => {
+          const plot = document.getElementById('plot-age-idle-action-matrix');
+          const pkgId = plot.data[0].customdata[0][0];
+          plot.emit('plotly_click', { points: [{ customdata: [pkgId] }] });
+          return pkgId;
+        }"""
+    )
+    expect(page.locator("#age-idle-action-drilldown-title")).to_have_text("Selected case")
+    expect(page.locator("#age-idle-action-rows")).to_contain_text(clicked_id)
+
+    # 5. Pending print + simultaneous independent year change on Staff activity with another timed-out Risk click.
+    _select_tab(page, "staff-panel")
+    staff_group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('restyle', 'plot-age-idle-action-matrix', { mode: 'holdBefore' });
+          window.__dashboardProbe.plotly.setRule('react', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+        }"""
+    )
+    page.evaluate("() => document.querySelector('.action-matrix-card .chart-category-list button').click()")
+    page.evaluate("() => document.querySelector('.action-matrix-card .chart-category-list button').click()")
+    page.evaluate("() => document.querySelector('.action-matrix-card .chart-category-list button').click()")
+    staff_group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        """() => window.__dashboardProbe.plotly.pending('restyle', 'plot-age-idle-action-matrix').length === 1 &&
+          window.__dashboardProbe.plotly.pending('react', 'plot-submitted-by-date-activity').length === 1"""
+    )
+    page.locator("#save-pdf").click()
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-submitted-by-date-activity')")
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function("() => window.printCalls === 1")
+    risk_capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-age-idle-action-matrix').pop()"
+    )
+    staff_capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert risk_capture["visibleTraces"][0] == "legendonly"
+    assert risk_capture["fullVisibleTraces"][0] == "legendonly"
+    assert staff_capture["selectedPeriod"] == "recent_30d"
+    expect(legend_button).to_have_attribute("aria-pressed", "false")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('restyle', 'plot-age-idle-action-matrix')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+
+@pytest.mark.parametrize(
+    "fault_mode",
+    ["empty_selector", "partial_dom", "duplicate_dom", "empty_inventory", "duplicate_inventory"],
+)
+def test_invalid_empty_partial_and_duplicate_plot_inventory_blocks_print_and_preserves_fallback(
+    page, tmp_path, fault_mode
+):
+    report_path = _report(tmp_path / f"inventory-{fault_mode}.html")
+    markup = report_path.read_text(encoding="utf-8")
+    if fault_mode == "empty_inventory":
+        markup = re.sub(
+            r'(<script type="application/json" id="dashboard-plot-inventory">).*?(</script>)',
+            r"\1[]\2",
+            markup,
+            count=1,
+            flags=re.DOTALL,
+        )
+        new_csp = html.escape(_content_security_policy(markup), quote=True)
+        markup = re.sub(
+            r'(<meta http-equiv="Content-Security-Policy" content=")[^"]*(")',
+            rf"\1{new_csp}\2",
+            markup,
+            count=1,
+        )
+        report_path.write_text(markup, encoding="utf-8")
+    elif fault_mode == "duplicate_inventory":
+        markup = re.sub(
+            r'(<script type="application/json" id="dashboard-plot-inventory">)\[([^\]]+)\](</script>)',
+            r'\1["plot-overview-steps","plot-overview-steps"]\3',
+            markup,
+            count=1,
+            flags=re.DOTALL,
+        )
+        new_csp = html.escape(_content_security_policy(markup), quote=True)
+        markup = re.sub(
+            r'(<meta http-equiv="Content-Security-Policy" content=")[^"]*(")',
+            rf"\1{new_csp}\2",
+            markup,
+            count=1,
+        )
+        report_path.write_text(markup, encoding="utf-8")
+    elif fault_mode == "empty_selector":
+        page.add_init_script(
+            """(() => {
+              const origQSA = Document.prototype.querySelectorAll;
+              Document.prototype.querySelectorAll = function(sel) {
+                if (sel === '.chart-container .plotly-graph-div') return [];
+                return origQSA.call(this, sel);
+              };
+            })();"""
+        )
+    elif fault_mode == "partial_dom":
+        page.add_init_script(
+            """(() => {
+              const origQSA = Document.prototype.querySelectorAll;
+              Document.prototype.querySelectorAll = function(sel) {
+                const list = origQSA.call(this, sel);
+                if (sel === '.chart-container .plotly-graph-div') {
+                  return Array.from(list).slice(0, Math.max(0, list.length - 1));
+                }
+                return list;
+              };
+            })();"""
+        )
+    elif fault_mode == "duplicate_dom":
+        page.add_init_script(
+            """(() => {
+              const origQSA = Document.prototype.querySelectorAll;
+              Document.prototype.querySelectorAll = function(sel) {
+                const list = origQSA.call(this, sel);
+                if (sel === '.chart-container .plotly-graph-div' && list.length > 1) {
+                  const arr = Array.from(list);
+                  arr[arr.length - 1] = arr[0];
+                  return arr;
+                }
+                return list;
+              };
+            })();"""
+        )
+
+    _install_browser_probes(page)
+    _open_raw(page, report_path)
+    page.wait_for_function(
+        "() => document.getElementById('plot-recent-closures')?.dataset.pdfReady === 'true'"
+    )
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+    assert page.locator("#overview-panel").is_visible()
+    assert page.locator("#trends-panel").is_visible()
+
+    # Even if Save PDF is invoked directly in fallback mode, print must refuse with 0 print calls and 0 images.
+    page.evaluate("() => document.getElementById('save-pdf').click()")
+    page.wait_for_function(
+        "expected => document.getElementById('pdf-export-status').textContent === expected",
+        arg=PAGE.pdf_error,
+    )
+    assert page.evaluate("() => window.printCalls") == 0
+    assert page.locator(".pdf-chart").count() == 0
+    assert page.evaluate("() => document.getElementById('save-pdf').disabled") is False
+
+
+def test_transient_empty_initial_selector_recovers_and_prints_all_fourteen_images(page, tmp_path):
+    """Reproduces the exact audit scenario: only the initial chart selector call returns []."""
+    page.add_init_script(
+        """(() => {
+          const origQSA = Document.prototype.querySelectorAll;
+          let intercepted = false;
+          Document.prototype.querySelectorAll = function(sel) {
+            if (!intercepted && sel === '.chart-container .plotly-graph-div') {
+              intercepted = true;
+              return [];
+            }
+            return origQSA.call(this, sel);
+          };
+        })();"""
+    )
+    _install_browser_probes(page)
+    _open_raw(page, _report(tmp_path / "transient-empty-selector.html"))
+    page.wait_for_function(
+        "() => document.getElementById('plot-recent-closures')?.dataset.pdfReady === 'true'"
+    )
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    # Navigation did not falsely declare readiness when the initial selector returned empty.
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+
+    # Print re-resolves from the Python-validated inventory and captures all 14 images (never 0).
+    page.evaluate("() => document.getElementById('save-pdf').click()")
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator(".pdf-chart").count() == 14
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+    # Once a readiness notification fires with the restored selector, navigation initializes cleanly.
+    page.evaluate("() => document.dispatchEvent(new Event('dashboard-chart-ready'))")
+    page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 2")
+    assert page.locator(".pdf-chart").count() == 14
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
+
+
+@pytest.mark.parametrize("late_outcome", ["success", "reject", "timeout"])
+def test_background_layout_recovery_cannot_overwrite_newer_selection(
+    page, tmp_path, late_outcome
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    _, path = _render_staff_report(tmp_path)
+    _install_browser_probes(page, clock=True, track_resize_listeners=True)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+
+    baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    summary = page.locator('[data-trend-summary="plot-submitted-by-date-activity"]')
+    disclosure = page.locator('[data-chart-data="plot-submitted-by-date-activity"]')
+    disclosure.locator("summary").click()
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    # 1. Select Last 30 days and reject resize -> marks layout dirty.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout' })"
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        """() => {
+          const p = document.getElementById('plot-submitted-by-date-activity');
+          const g = document.querySelector('[aria-label="Period for Cases submitted by staff and date"]');
+          return g.getAttribute('aria-busy') === null && p.dataset.layoutDirty === 'true';
+        }"""
+    )
+
+    # 2. Open and close Process guide -> dashboard-panel-change starts background layout retry.
+    # Stall its resize past timeout and hold the recovery newPlot before it writes.
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'never' });
+          window.__dashboardProbe.plotly.setRule('newPlot', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+        }"""
+    )
+    page.locator("#show-workflow-guide").click()
+    page.locator("#close-workflow-guide").click()
+    page.wait_for_function("() => window.__dashboardProbe.clock.pendingTimers().length > 0")
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('newPlot', 'plot-submitted-by-date-activity').length === 1"
+    )
+
+    # 3. Select 2025 while the older 30-day recovery newPlot is still held.
+    btn_2025 = group.get_by_role("button", name="2025", exact=True)
+    btn_2025.click()
+    page.wait_for_function(
+        """() => {
+          const p = document.getElementById('plot-submitted-by-date-activity');
+          const g = document.querySelector('[aria-label="Period for Cases submitted by staff and date"]');
+          return g.getAttribute('aria-busy') === null && p.dataset.pdfReady === 'true' &&
+            p.dataset.confirmedPeriod === '2025';
+        }"""
+    )
+    expect(btn_2025).to_have_attribute("aria-pressed", "true")
+    expect(btn_2025).to_be_focused()
+    expected_2025_summary = summary.inner_text()
+    expected_2025_rows = disclosure.locator("tbody tr:visible").count()
+    assert expected_2025_rows > 0
+
+    # 4. Settle the older abandoned recovery newPlot with late success, rejection, or timeout.
+    if late_outcome == "success":
+        assert page.evaluate(
+            "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-submitted-by-date-activity')"
+        ) == 1
+    elif late_outcome == "reject":
+        assert page.evaluate(
+            "() => window.__dashboardProbe.plotly.rejectMatching('newPlot', 'plot-submitted-by-date-activity', 'late fail')"
+        ) == 1
+    else:
+        page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    # 5. Live chart, button, summary, table rows, width, readiness, status, focus, and listeners stay on 2025.
+    live = page.evaluate(
+        """() => {
+          const p = document.getElementById('plot-submitted-by-date-activity');
+          const dates = p.data[0].customdata[0].map(c => c[1]);
+          const total = p.data[0].customdata.flat().reduce((acc, c) => acc + c[2], 0);
+          return {
+            xLength: p.data[0].x.length,
+            dates,
+            total,
+            minWidth: p.dataset.minWidth || '',
+            cssWidth: p.style.getPropertyValue('--plot-min-width'),
+            confirmedPeriod: p.dataset.confirmedPeriod || '',
+            pdfReady: p.dataset.pdfReady,
+            periodError: p.dataset.periodError || '',
+            layoutDirty: p.dataset.layoutDirty || '',
+          };
+        }"""
+    )
+    assert live["confirmedPeriod"] == "2025"
+    assert live["pdfReady"] == "true"
+    assert live["periodError"] == ""
+    assert live["layoutDirty"] == ""
+    assert live["minWidth"] == ""
+    assert live["cssWidth"] == ""
+    assert live["xLength"] != 30
+    assert all("2025" in label for label in live["dates"])
+    assert live["total"] > 0
+    expect(btn_2025).to_have_attribute("aria-pressed", "true")
+    expect(btn_2025).to_be_focused()
+    assert summary.inner_text() == expected_2025_summary
+    expect(disclosure.locator("tbody tr:visible")).to_have_count(expected_2025_rows)
+    assert group.locator('[role="status"]').inner_text().strip() == ""
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+    # 6. Save PDF succeeds once with authentic 2025 image data.
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator(".pdf-chart").count() == 14
+    capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert capture["selectedPeriod"] == "2025"
+    assert capture["summaryText"] == expected_2025_summary
+    assert all("2025" in cell[1] for row in capture["firstTraceCustomdata"] for cell in row)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+
+def test_print_waits_for_active_background_layout_recovery_and_captures_repaired_chart(
+    page, tmp_path
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    _, path = _render_staff_report(tmp_path)
+    _install_browser_probes(page, clock=True, track_resize_listeners=True)
+    _open(page, path)
+    _select_tab(page, "staff-panel")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+    baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+
+    # Make Last 30 days layout dirty, then start background recovery via Process guide.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout' })"
+    )
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.layoutDirty === 'true'"
+    )
+
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'never' });
+          window.__dashboardProbe.plotly.setRule('newPlot', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
+        }"""
+    )
+    page.locator("#show-workflow-guide").click()
+    page.locator("#close-workflow-guide").click()
+    page.wait_for_function("() => window.__dashboardProbe.clock.pendingTimers().length > 0")
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('newPlot', 'plot-submitted-by-date-activity').length === 1"
+    )
+
+    # Request print DURING active background recovery: must wait until recovery finishes.
+    page.locator("#save-pdf").click()
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => window.printCalls") == 0
+
+    # Release recovery newPlot: leaves one usable 30-day chart and completes 14-image print.
+    assert page.evaluate(
+        "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-submitted-by-date-activity')"
+    ) == 1
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator(".pdf-chart").count() == 14
+    assert page.locator("#plot-submitted-by-date-activity").count() == 1
+    capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert capture["selectedPeriod"] == "recent_30d"
+    assert capture["xLength"] == 30
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator("#save-pdf")).to_be_enabled()
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners

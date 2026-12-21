@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect
 
+from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
-    _install_browser_probes,
     _open,
     _open_raw,
     _prepare,
@@ -726,7 +726,7 @@ def test_delayed_creation_binds_risk_and_staff_clicks_once_in_either_order(
     page, tmp_path, release_order
 ):
     path = _report(tmp_path / "delayed-clicks.html")
-    _install_browser_probes(
+    install_browser_probes(
         page,
         plotly_rules=[
             {"op": "newPlot", "plotId": "plot-age-idle-action-matrix", "mode": "holdBefore"},

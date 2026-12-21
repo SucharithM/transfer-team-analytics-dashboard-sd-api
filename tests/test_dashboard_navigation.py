@@ -14,8 +14,8 @@ from workflow_dashboard.dashboard_html import render_dashboard
 from .test_age_idle_action_matrix import _case, _analytics
 
 # Reuse the existing opt-in Chrome/Edge setup and synthetic report generator.
+from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
-    _install_browser_probes,
     _open,
     _open_raw,
     _report,
@@ -658,7 +658,7 @@ def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(pa
 
 def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(page, tmp_path):
     path = _report(tmp_path / 'probe-delay-modes.html')
-    _install_browser_probes(
+    install_browser_probes(
         page,
         plotly_rules=[
             {'op': 'newPlot', 'plotId': 'plot-age-idle-action-matrix', 'mode': 'holdBefore'},
@@ -719,7 +719,7 @@ def test_expected_plotly_containers_match_figure_inventory_and_exclude_status_sv
 @pytest.mark.parametrize('scenario', ['sample', 'empty'])
 def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_ready(page, tmp_path, scenario):
     path = _report(tmp_path / f'delayed-create-{scenario}.html', scenario)
-    _install_browser_probes(
+    install_browser_probes(
         page,
         plotly_rules=[
             {'op': 'newPlot', 'plotId': 'plot-age-idle-action-matrix', 'mode': 'holdBefore'},
@@ -765,7 +765,7 @@ def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_read
 
 def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_pdf(page, tmp_path):
     path = _report(tmp_path / 'perm-init-fail.html')
-    _install_browser_probes(
+    install_browser_probes(
         page,
         clock=True,
         plotly_rules=[
@@ -796,3 +796,145 @@ def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_
     assert page.evaluate("() => window.printCalls") == 0
     assert page.locator('.pdf-chart').count() == 0
     assert page.evaluate("() => !document.getElementById('save-pdf').disabled") is True
+
+
+def test_staff_and_risk_controls_clicked_before_plot_init_defer_cleanly(page, tmp_path):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    # 1. Staff 2025 clicked while Staff heatmap initial newPlot is still held.
+    _, staff_path = _render_staff_report(tmp_path / 'staff-preinit')
+    install_browser_probes(
+        page,
+        plotly_rules=[
+            {'op': 'newPlot', 'plotId': 'plot-submitted-by-date-activity', 'mode': 'holdBefore'},
+        ],
+    )
+    _open_raw(page, staff_path)
+    page.wait_for_function(
+        """() => window.__dashboardProbe.plotly.pending('newPlot', 'plot-submitted-by-date-activity').length === 1 &&
+          Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'))
+            .filter(el => el.dataset.pdfReady === 'true').length === 13"""
+    )
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+
+    # Click Staff 2025 before initialization completes: must NOT render prematurely or enable tabs.
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    group.get_by_role('button', name='2025', exact=True).click()
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+    assert page.evaluate(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady || null"
+    ) is None
+    # Rest of fallback document remains usable while Staff plot initializes.
+    page.locator('[data-action-bucket]:not([disabled])').first.click()
+    expect(page.locator('#age-idle-action-drilldown')).to_be_visible()
+
+    # Release initial newPlot: tabs initialize, queued 2025 period applies cleanly (no stale 2026 overwrite).
+    assert page.evaluate(
+        "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-submitted-by-date-activity')"
+    ) == 1
+    page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+    page.wait_for_function(
+        """() => {
+          const p = document.getElementById('plot-submitted-by-date-activity');
+          const g = document.querySelector('[aria-label="Period for Cases submitted by staff and date"]');
+          return p && p.dataset.pdfReady === 'true' && p.dataset.confirmedPeriod === '2025' &&
+            g && g.getAttribute('aria-busy') === null;
+        }"""
+    )
+    _select_tab(page, 'staff-panel')
+    expect(group.get_by_role('button', name='2025', exact=True)).to_have_attribute('aria-pressed', 'true')
+    staff_state = page.evaluate(
+        """() => {
+          const p = document.getElementById('plot-submitted-by-date-activity');
+          return {
+            xLength: p.data[0].x.length,
+            dates: p.data[0].customdata[0].map(c => c[1]),
+            confirmedPeriod: p.dataset.confirmedPeriod,
+            pdfReady: p.dataset.pdfReady,
+          };
+        }"""
+    )
+    assert staff_state['confirmedPeriod'] == '2025'
+    assert staff_state['pdfReady'] == 'true'
+    assert all('2025' in label for label in staff_state['dates'])
+
+    page.locator('#save-pdf').click()
+    page.wait_for_function("() => window.printCalls === 1")
+    assert page.locator('.pdf-chart').count() == 14
+    staff_capture = page.evaluate(
+        "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-submitted-by-date-activity').pop()"
+    )
+    assert staff_capture['selectedPeriod'] == '2025'
+    assert all('2025' in cell[1] for row in staff_capture['firstTraceCustomdata'] for cell in row)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+    # 2. Risk legend clicked while Risk matrix initial newPlot is still held.
+    risk_page = page.context.new_page()
+    try:
+        install_browser_probes(
+            risk_page,
+            plotly_rules=[
+                {'op': 'newPlot', 'plotId': 'plot-age-idle-action-matrix', 'mode': 'holdBefore'},
+            ],
+        )
+        _open_raw(risk_page, staff_path)
+        risk_page.wait_for_function(
+            """() => window.__dashboardProbe.plotly.pending('newPlot', 'plot-age-idle-action-matrix').length === 1 &&
+              Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'))
+                .filter(el => el.dataset.pdfReady === 'true').length === 13"""
+        )
+        assert risk_page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+
+        risk_page.evaluate("() => { window.__origRiskEl = document.getElementById('plot-age-idle-action-matrix'); }")
+        legend_btn = risk_page.locator('.action-matrix-card .chart-category-list button').first
+        legend_btn.click()
+        risk_page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+        # Must NOT replace uninitialized plot, set categoryError, or enable tabs prematurely.
+        assert risk_page.evaluate("() => document.body.classList.contains('tabs-ready')") is False
+        assert risk_page.evaluate(
+            "() => document.getElementById('plot-age-idle-action-matrix') === window.__origRiskEl"
+        ) is True
+        assert risk_page.evaluate(
+            "() => document.getElementById('plot-age-idle-action-matrix').dataset.categoryError || ''"
+        ) == ''
+
+        # Release initial newPlot: tabs initialize, queued legend hide applies, point click works, and print succeeds.
+        assert risk_page.evaluate(
+            "() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-age-idle-action-matrix')"
+        ) == 1
+        risk_page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+        risk_page.wait_for_function(
+            """() => {
+              const p = document.getElementById('plot-age-idle-action-matrix');
+              return p && p.dataset.pdfReady === 'true' && !p.dataset.categoryError &&
+                Array.isArray(p.data) && p.data[0].visible === 'legendonly';
+            }"""
+        )
+        _select_tab(risk_page, 'risk-panel')
+        expect(legend_btn).to_have_attribute('aria-pressed', 'false')
+
+        # Verify Risk plotly_click binding works on the initialized chart.
+        clicked_id = risk_page.evaluate(
+            """() => {
+              const p = document.getElementById('plot-age-idle-action-matrix');
+              const pkgId = p.data[0].customdata[0][0];
+              p.emit('plotly_click', { points: [{ customdata: [pkgId] }] });
+              return pkgId;
+            }"""
+        )
+        expect(risk_page.locator('#age-idle-action-drilldown-title')).to_have_text('Selected case')
+        expect(risk_page.locator('#age-idle-action-rows')).to_contain_text(clicked_id)
+
+        risk_page.locator('#save-pdf').click()
+        risk_page.wait_for_function("() => window.printCalls === 1")
+        assert risk_page.locator('.pdf-chart').count() == 14
+        risk_capture = risk_page.evaluate(
+            "() => window.__dashboardProbe.plotly.imageCaptures.filter(c => c.plotId === 'plot-age-idle-action-matrix').pop()"
+        )
+        assert risk_capture['visibleTraces'][0] == 'legendonly'
+        assert risk_capture['fullVisibleTraces'][0] == 'legendonly'
+        risk_page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    finally:
+        risk_page.close()

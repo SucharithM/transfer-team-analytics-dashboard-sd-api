@@ -6,13 +6,14 @@ import html
 from pathlib import Path
 
 import pandas as pd
+import plotly.graph_objects as go
 
 from . import dashboard_content as content
 from . import theme
 from .analytics import AnalyticsBundle
 from .charts.aging import aging_by_step_chart, workflow_aging_matrix_chart
 from .charts.common import format_generated_at
-from .charts.embed import FIGURE_ORDER, embed_figures, plot_div_id
+from .charts.embed import FIGURE_ORDER, embed_figures, plot_div_id, validate_figure_inventory
 from .charts.risk import age_idle_action_matrix_chart
 from .charts.submissions import (
     staff_heatmap_scale_html,
@@ -66,48 +67,18 @@ from .dashboard_views import (
     prepare_time_series,
 )
 
-def _plot_components(
+def _build_report_figures(
     analytics: AnalyticsBundle,
-    history: pd.DataFrame,
     *,
-    df: pd.DataFrame | None = None,
-    staff_volume: StaffVolumeView | None = None,
-    staff_activity: StaffActivityView | None = None,
-    time_series: TimeSeriesView | None = None,
-    scripts: ScriptRegistry | None = None,
-) -> tuple[dict[str, str], dict[str, str]]:
-    chart_content = {
-        key: value.formatted(analytics.presentation)
-        for key, value in content.CHART_CONTENT.items()
-    }
-    backlog_days = analytics.presentation.backlog_age_days
-    volume_view = (
-        staff_volume
-        if staff_volume is not None
-        else prepare_staff_volume(analytics, df)
-    )
-    activity_view = (
-        staff_activity
-        if staff_activity is not None
-        else prepare_staff_activity(
-            analytics.chart_tables["submitted_by_date_activity"],
-            staff_order=volume_view.staff_order,
-            generated_at=analytics.generated_at,
-            total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
-        )
-    )
-    series_view = (
-        time_series
-        if time_series is not None
-        else prepare_time_series(analytics, history)
-    )
-    staff_activity_views, staff_activity_summaries, staff_activity_default = (
-        submitted_by_date_activity_views(
-            analytics.chart_tables["submitted_by_date_activity"],
-            staff_activity=activity_view,
-        )
-    )
-    figures = {
+    chart_content: dict[str, content.ChartContent],
+    backlog_days: float,
+    volume_view: StaffVolumeView,
+    series_view: TimeSeriesView,
+    staff_activity_views: dict[str, go.Figure],
+    staff_activity_default: str,
+) -> dict[str, go.Figure]:
+    """Construct the unprojected report figure mapping prior to inventory validation."""
+    return {
         "overview_steps": bar_chart(
             analytics.chart_tables["in_the_works_by_step"],
             "step_name",
@@ -200,11 +171,69 @@ def _plot_components(
         ),
     }
 
-    prepared_figures: dict[str, object] = {}
+
+def _plot_components(
+    analytics: AnalyticsBundle,
+    history: pd.DataFrame,
+    *,
+    df: pd.DataFrame | None = None,
+    staff_volume: StaffVolumeView | None = None,
+    staff_activity: StaffActivityView | None = None,
+    time_series: TimeSeriesView | None = None,
+    scripts: ScriptRegistry | None = None,
+    plot_inventory: list[str] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    chart_content = {
+        key: value.formatted(analytics.presentation)
+        for key, value in content.CHART_CONTENT.items()
+    }
+    backlog_days = analytics.presentation.backlog_age_days
+    volume_view = (
+        staff_volume
+        if staff_volume is not None
+        else prepare_staff_volume(analytics, df)
+    )
+    activity_view = (
+        staff_activity
+        if staff_activity is not None
+        else prepare_staff_activity(
+            analytics.chart_tables["submitted_by_date_activity"],
+            staff_order=volume_view.staff_order,
+            generated_at=analytics.generated_at,
+            total_report_cases=int(analytics.snapshot_metrics.get("total_records", 0)),
+        )
+    )
+    series_view = (
+        time_series
+        if time_series is not None
+        else prepare_time_series(analytics, history)
+    )
+    staff_activity_views, staff_activity_summaries, staff_activity_default = (
+        submitted_by_date_activity_views(
+            analytics.chart_tables["submitted_by_date_activity"],
+            staff_activity=activity_view,
+        )
+    )
+    figures = _build_report_figures(
+        analytics,
+        chart_content=chart_content,
+        backlog_days=backlog_days,
+        volume_view=volume_view,
+        series_view=series_view,
+        staff_activity_views=staff_activity_views,
+        staff_activity_default=staff_activity_default,
+    )
+    # Validate the complete original mapping before projecting or looking up any keys.
+    ordered_keys = validate_figure_inventory(figures, expected_order=FIGURE_ORDER)
+    if plot_inventory is not None:
+        plot_inventory.clear()
+        plot_inventory.extend(plot_div_id(key) for key in ordered_keys)
+
+    prepared_figures: dict[str, go.Figure] = {}
     controls_scripts: dict[str, str] = {}
     meta_htmls: dict[str, str] = {}
     header_controls: dict[str, str] = {}
-    for key in FIGURE_ORDER:
+    for key in ordered_keys:
         fig = figures[key]
         controls_script = ""
         meta_html = ""
@@ -244,10 +273,14 @@ def _plot_components(
         controls_scripts[key] = controls_script
         meta_htmls[key] = meta_html
 
-    raw_divs = embed_figures(prepared_figures, scripts=scripts)
+    raw_divs = embed_figures(
+        prepared_figures,
+        scripts=scripts,
+        expected_order=ordered_keys,
+    )
     divs: dict[str, str] = {}
     data_history = series_view.daily_history
-    for key in FIGURE_ORDER:
+    for key in ordered_keys:
         fig = prepared_figures[key]
         div_html = raw_divs[key]
         controls_script = controls_scripts[key]
@@ -322,6 +355,7 @@ def render_dashboard(
     )
 
     scripts = ScriptRegistry()
+    plot_inventory: list[str] = []
     divs, trend_controls = _plot_components(
         analytics,
         history,
@@ -330,6 +364,7 @@ def render_dashboard(
         staff_activity=staff_activity,
         time_series=time_series,
         scripts=scripts,
+        plot_inventory=plot_inventory,
     )
     open_case_data_script = scripts.register_json_script(
         "open-case-drilldown-data", [row.to_dict() for row in open_case_rows]
@@ -338,6 +373,9 @@ def render_dashboard(
         divs["age_idle_action_matrix"],
         analytics.chart_tables["age_idle_action_matrix"],
         scripts=scripts,
+    )
+    plot_inventory_script = scripts.register_json_script(
+        "dashboard-plot-inventory", plot_inventory
     )
     print_messages_script = scripts.register_json_script(
         "pdf-export-messages",
@@ -349,6 +387,7 @@ def render_dashboard(
     )
     application_scripts_html = "\n  ".join(
         (
+            plot_inventory_script,
             print_messages_script,
             *(scripts.register_script_asset(asset) for asset in SCRIPT_ASSETS),
         )

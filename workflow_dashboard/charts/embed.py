@@ -52,8 +52,14 @@ PLOTLY_CONFIG: dict[str, object] = {
 }
 
 PLOT_READY_POST_SCRIPT = (
-    "document.getElementById('{plot_id}').dataset.pdfReady = 'true';"
-    "document.dispatchEvent(new Event('dashboard-chart-ready'));"
+    "(function(gd){"
+    "var target=gd&&gd.nodeType===1?gd:document.getElementById('{plot_id}');"
+    "if(!target||!target.isConnected||document.getElementById('{plot_id}')!==target"
+    "||!target.classList.contains('js-plotly-plot'))return;"
+    "target.dataset.chartInitialized='true';"
+    "target.dataset.pdfReady='true';"
+    "document.dispatchEvent(new CustomEvent('dashboard-chart-ready',{detail:'{plot_id}'}));"
+    "})(arguments[0]);"
 )
 
 
@@ -149,10 +155,3 @@ def embed_figures(
             scripts=scripts,
         )
     return divs
-
-
-def ordered_figure_keys(figures: Mapping[str, go.Figure]) -> list[str]:
-    """Return keys in explicit FIGURE_ORDER followed by any extra keys deterministically."""
-    ordered = [key for key in FIGURE_ORDER if key in figures]
-    extras = [key for key in figures if key not in FIGURE_ORDER]
-    return ordered + extras
