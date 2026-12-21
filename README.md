@@ -21,7 +21,23 @@ sign-in and keep credentials out of `.env`.
 
 `WORKFLOW_FILTER` matches one workflow, ignoring case and outer whitespace, and
 stops generation if nothing matches. Without a filter, a nonempty source must
-contain one named workflow. `WORKFLOW_DASHBOARD_TITLE` sets the report title.
+contain one named workflow.
+
+### Report labels
+
+Edit the four defaults in [config.py](workflow_dashboard/config.py) for all
+reports, or override individual labels in the CLI or desktop settings.
+
+| Default | CLI (`.env` or environment) | Desktop (`settings.toml`) |
+| --- | --- | --- |
+| UMass Lowell | `WORKFLOW_UNIVERSITY_NAME` | `university_name` |
+| Office of the Registrar | `WORKFLOW_OFFICE_NAME` | `office_name` |
+| Transfer Credit Team | `WORKFLOW_TEAM_NAME` | `team_name` |
+| Transfer Credit Evaluation Executive Dashboard | `WORKFLOW_DASHBOARD_TITLE` | `dashboard_title` |
+
+Restart the launcher and regenerate reports to apply changes. The title also
+appears in the desktop launcher, browser tab and workbook and determines the
+HTML and Excel filenames. Changing labels preserves staff grouping and history.
 
 ## Commands
 

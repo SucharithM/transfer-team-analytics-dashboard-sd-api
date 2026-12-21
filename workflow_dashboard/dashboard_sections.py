@@ -610,7 +610,7 @@ def render_overview_section(
     return f"""    <div id="overview-panel" data-tab-panel="sections" aria-labelledby="overview-title">
     <header class="dashboard-header">
       <div class="header-top">
-        <span class="eyebrow">{html.escape(page_copy.team_eyebrow)}</span>
+        <span class="eyebrow">{html.escape(analytics.presentation.team_name)}</span>
         <p class="authorship-credit print-credit"><span>{html.escape(page_copy.authorship_prefix)} </span><strong>{html.escape(page_copy.author_name)}</strong></p>
       </div>
       <h1>{html.escape(analytics.dashboard_title)}</h1>

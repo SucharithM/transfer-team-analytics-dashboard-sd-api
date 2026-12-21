@@ -84,7 +84,7 @@ class Root:
         self.handlers = {}
         self.clipboard = ""
     def title(self, value):
-        pass
+        self.window_title = value
     def geometry(self, value):
         pass
     def minsize(self, *args):
@@ -169,6 +169,14 @@ def harness(monkeypatch, tmp_path):
 def complete(harness):
     harness.workers.pop(0).run()
     harness.root.tick()
+
+
+def test_launcher_uses_configured_dashboard_title(harness):
+    config = replace(harness.config, dashboard_title="Academic Records & Review")
+    root = Root()
+    app = desktop.DesktopApp(root, config)
+    assert root.window_title == config.dashboard_title
+    assert app.wrapping_labels[0].options["text"] == config.dashboard_title
 
 
 def test_unvalidated_result_explains_completeness_failure(monkeypatch, harness):

@@ -25,7 +25,7 @@ from .test_analytics_cohorts import GENERATED_AT, sample_cases
 from .test_outputs import _history_frames
 
 
-def _report(path, scenario="sample"):
+def _report(path, scenario="sample", *, config=None):
     cases = sample_cases()
     if scenario == "empty":
         cases = cases.iloc[:0]
@@ -41,7 +41,7 @@ def _report(path, scenario="sample"):
         cases["submitted_at"] = GENERATED_AT - pd.Timedelta(days=30)
         cases["last_activity_at"] = GENERATED_AT - pd.Timedelta(days=8)
     analytics = build_analytics(
-        cases, config=DashboardConfig(), generated_at=GENERATED_AT
+        cases, config=config or DashboardConfig(), generated_at=GENERATED_AT
     )
     history, owners = _history_frames(analytics)
     return render_dashboard(
@@ -297,6 +297,36 @@ def _prepare(page):
         assert page.locator(f'.pdf-chart[alt="{title}"]').count() == 1
 
 
+def test_custom_labels_wrap_and_print_offline(page, tmp_path):
+    config = DashboardConfig(
+        university_name="Lakeside University of Arts & Applied Sciences",
+        office_name="Office of Admissions & Academic Records",
+        team_name="InternationalCredentialEvaluationServices",
+        dashboard_title="InternationalCredentialEvaluationServices <Overview>",
+    )
+    _open(page, _report(tmp_path / "custom.html", config=config))
+    expect(page).to_have_title(config.dashboard_title)
+    expect(page.locator("h1")).to_have_text(config.dashboard_title)
+    expect(page.locator(".university-name")).to_have_text(config.university_name)
+    for width in (1440, 901, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator(".university-masthead, .dashboard-header").evaluate_all(
+            "els => els.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)"
+        )
+    _open_navigation(page)
+    page.locator("#show-workflow-guide").click()
+    guide = page.locator("#workflow-guide")
+    expect(guide).to_be_visible()
+    assert guide.evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.keyboard.press("Escape")
+    _prepare(page)
+    page.emulate_media(media="print")
+    expect(page.locator(".header-top .eyebrow")).to_be_visible()
+    expect(page.locator(".header-top .eyebrow")).to_have_text(config.team_name)
+    expect(page.locator(".report-about-meta")).to_have_text(f"{config.office_name} · {config.team_name}")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+
 @pytest.mark.parametrize("width", [1440, 1024, 720, 390])
 def test_header_layout_and_tooltip(page, tmp_path, width):
     page.set_viewport_size({"width": width, "height": 1000})
@@ -321,9 +351,12 @@ def test_header_layout_and_tooltip(page, tmp_path, width):
     assert page.locator(".dashboard-header").evaluate(
         "header => header.scrollWidth <= header.clientWidth"
     )
-    assert page.locator(".report-about p").all_text_contents() == list(
-        PAGE.intro_paragraphs
-    )
+    defaults = DashboardConfig()
+    expect(page.locator(".university-name")).to_have_text(defaults.university_name)
+    expect(page.locator(".university-team")).to_have_text(f"{defaults.office_name} · {defaults.team_name}")
+    assert page.locator(".report-about p").all_text_contents() == [
+        paragraph.format(office_name=defaults.office_name) for paragraph in PAGE.intro_paragraphs
+    ]
     button.hover()
     expect(hint).to_be_visible()
     hint.hover()

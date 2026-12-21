@@ -278,6 +278,7 @@ body {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  overflow-wrap: anywhere;
   padding: 0;
 }
 .header-top {
@@ -442,6 +443,7 @@ h2 {
   box-shadow: var(--dialog-shadow);
   color: var(--text);
   max-height: calc(100dvh - 32px);
+  overflow-wrap: anywhere;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0;
@@ -2646,7 +2648,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  height: var(--masthead-height);
+  min-height: var(--masthead-height);
+  overflow-wrap: anywhere;
   padding: 0 24px;
   border-top: 3px solid var(--primary);
   border-bottom: 1px solid var(--border);
@@ -2911,7 +2914,6 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   }
   .university-masthead {
     position: static;
-    height: auto;
     min-height: 60px;
     flex-wrap: wrap;
     padding: 12px 20px;
@@ -3174,7 +3176,6 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   }
   .university-masthead {
     position: static;
-    height: auto;
     padding: 4mm 0;
   }
   .tabs-ready .dashboard-header .header-top {

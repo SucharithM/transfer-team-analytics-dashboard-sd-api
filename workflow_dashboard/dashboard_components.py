@@ -648,7 +648,7 @@ def process_guide_html(
                 <span class="legend-number" aria-hidden="true">{idx + 1}</span>
                 <div class="legend-step-body">
                   <h3>{html.escape(item.title)}</h3>
-                  <p>{html.escape(item.description)}</p>
+                  <p>{html.escape(context.format(item.description))}</p>
                 </div>
               </li>
             """)
@@ -694,7 +694,7 @@ def process_guide_html(
         <div class="guide-header-copy">
           {eyebrow_html_str}
           <h2 class="section-title" id="workflow-legend-title">{html.escape(legend.title)}</h2>
-          <p class="guide-subtitle">{html.escape(legend.description)}</p>
+          <p class="guide-subtitle">{html.escape(context.format(legend.description))}</p>
         </div>
         <button type="button" class="guide-button guide-close-button" id="close-workflow-guide" autofocus>
           <svg class="guide-close-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -715,10 +715,10 @@ def process_guide_html(
         <section class="report-about" aria-labelledby="report-about-title">
           <div class="report-about-heading">
             <h3 id="report-about-title">About this report</h3>
-            <span class="report-about-meta">{html.escape(content.PAGE.office_team)}</span>
+            <span class="report-about-meta">{html.escape(context.office_team)}</span>
           </div>
           <div class="report-about-body">
-            {"".join(f"<p>{html.escape(paragraph)}</p>" for paragraph in content.PAGE.intro_paragraphs)}
+            {"".join(f"<p>{html.escape(context.format(paragraph))}</p>" for paragraph in content.PAGE.intro_paragraphs)}
           </div>
         </section>
       </div>

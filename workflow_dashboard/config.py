@@ -15,7 +15,13 @@ from dotenv import dotenv_values
 ETRIEVE_PACKAGES_PATH = "/flow/api/user-dashboard/packages"
 DEFAULT_API_URL = f"https://tenant.example.test{ETRIEVE_PACKAGES_PATH}"
 DEFAULT_STATUS_FILTERS = ("NeedsReview", "InProgress", "Completed")
+
+# Report labels shared by the CLI and desktop app.
+DEFAULT_UNIVERSITY_NAME = "UMass Lowell"
+DEFAULT_OFFICE_NAME = "Office of the Registrar"
+DEFAULT_TEAM_NAME = "Transfer Credit Team"
 DEFAULT_DASHBOARD_TITLE = "Transfer Credit Evaluation Executive Dashboard"
+
 DEFAULT_TEAM_MEMBERS = (
     "Staff Member A",
     "Staff Member B",
@@ -92,6 +98,9 @@ class DashboardConfig:
     status_filters: tuple[str, ...] = DEFAULT_STATUS_FILTERS
     workflow_filter: str | None = None
     dashboard_title: str = DEFAULT_DASHBOARD_TITLE
+    university_name: str = field(default=DEFAULT_UNIVERSITY_NAME, kw_only=True)
+    office_name: str = field(default=DEFAULT_OFFICE_NAME, kw_only=True)
+    team_name: str = field(default=DEFAULT_TEAM_NAME, kw_only=True)
     team_members: tuple[str, ...] = DEFAULT_TEAM_MEMBERS
     backlog_age_days: float = 7.0
     output_dir: Path = Path("outputs")
@@ -113,6 +122,10 @@ class DashboardConfig:
     headers: dict[str, str] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
+        for name in ("university_name", "office_name", "team_name", "dashboard_title"):
+            label = getattr(self, name)
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError(f"{name} must be nonempty text")
         value = self.backlog_age_days
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError("backlog_age_days must be a finite, non-negative number")
@@ -230,6 +243,9 @@ def load_config(
         status_filters=status_filters,
         workflow_filter=get("WORKFLOW_FILTER"),
         dashboard_title=get("WORKFLOW_DASHBOARD_TITLE", DEFAULT_DASHBOARD_TITLE),
+        university_name=get("WORKFLOW_UNIVERSITY_NAME", DEFAULT_UNIVERSITY_NAME),
+        office_name=get("WORKFLOW_OFFICE_NAME", DEFAULT_OFFICE_NAME),
+        team_name=get("WORKFLOW_TEAM_NAME", DEFAULT_TEAM_NAME),
         team_members=_team_members(get("WORKFLOW_TEAM_MEMBERS")),
         output_dir=(
             Path(output_dir)

@@ -455,8 +455,8 @@ def render_dashboard(
 </head>
 <body id="dashboard-top">
   <header class="university-masthead">
-    <span class="university-name">UMass Lowell</span>
-    <span class="university-team">Office of the Registrar · Transfer Credit Team</span>
+    <span class="university-name">{html.escape(analytics.presentation.university_name)}</span>
+    <span class="university-team">{html.escape(analytics.presentation.office_team)}</span>
   </header>
   {open_case_data_script}
   <main class="dashboard-shell">

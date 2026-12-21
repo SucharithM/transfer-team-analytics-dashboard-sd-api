@@ -1456,6 +1456,9 @@ def build_analytics(
         chart_tables=chart_tables,
         snapshot_metrics=snapshot_metrics,
         presentation=PresentationContext(
+            university_name=config.university_name,
+            office_name=config.office_name,
+            team_name=config.team_name,
             backlog_age_days=config.backlog_age_days,
             old_age_days=config.old_age_days,
             stale_idle_days=config.stale_idle_days,

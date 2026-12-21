@@ -47,6 +47,7 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
             raise ValueError("The local data directory must be an absolute path")
         root = Path(data_directory)
     allowed = {"api_url", "dashboard_title", "workflow_filter", "api_take", "status_filters", "team_members",
+               "university_name", "office_name", "team_name",
                "backlog_age_days", "stale_idle_days", "old_age_days", "request_timeout_seconds",
                "minimum_wait_completeness", "minimum_idle_completeness", "minimum_completion_completeness",
                "history_scope", "max_response_bytes", "max_pages", "max_records", "fetch_timeout_seconds"}
@@ -61,7 +62,7 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
                  "max_response_bytes", "max_pages", "max_records", "fetch_timeout_seconds"):
         if name in values and (type(values[name]) is not int or values[name] < 1):
             raise ValueError(f"{name} must be a positive integer")
-    for name in ("dashboard_title", "workflow_filter", "history_scope"):
+    for name in ("workflow_filter", "history_scope"):
         if name in values and (not isinstance(values[name], str) or not values[name].strip()):
             raise ValueError(f"{name} must be nonempty text")
     if not values.get("workflow_filter"):
@@ -153,7 +154,7 @@ class DesktopApp:
         self.status = tk.StringVar(value="Ready to generate your dashboard.")
         self.notice = tk.StringVar(value="")
 
-        root.title("Workflow Transfer Dashboard")
+        root.title(config.dashboard_title)
         root.geometry(theme.value("native-window-size"))
         root.minsize(int(theme.number("native-min-width")), int(theme.number("native-min-height")))
         frame = ttk.Frame(root, padding=theme.number("native-padding"))
@@ -167,7 +168,7 @@ class DesktopApp:
             self.wrapping_labels.append(widget)
             return widget
 
-        label("Transfer Credit Dashboard", font=(theme.value("native-font-family"), int(theme.number("native-title-size")), "bold")).grid(row=0, column=0, sticky="w")
+        label(config.dashboard_title, font=(theme.value("native-font-family"), int(theme.number("native-title-size")), "bold")).grid(row=0, column=0, sticky="w")
         label("Choose a folder, then sign in with Microsoft.\n"
               "Your dashboard, workbook, and CSV will be saved together.").grid(
             row=1, column=0, sticky="w", pady=theme.integers("native-intro-gap"))

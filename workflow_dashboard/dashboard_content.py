@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
 
+from .config import DEFAULT_OFFICE_NAME, DEFAULT_TEAM_NAME, DEFAULT_UNIVERSITY_NAME
+
 KpiKey = Literal[
     "total_records",
     "in_the_works",
@@ -48,7 +50,7 @@ class KpiContent:
 
 @dataclass(frozen=True)
 class PresentationContext:
-    """Thresholds and scope context for display copy; does not alter metric definitions."""
+    """Report labels, thresholds and scope used in display copy."""
 
     backlog_age_days: float = 7.0
     old_age_days: float = 14.0
@@ -56,9 +58,18 @@ class PresentationContext:
     status_filters: tuple[str, ...] = ()
     source: str = "fixture"
     undated_completed_count: int = 0
+    university_name: str = DEFAULT_UNIVERSITY_NAME
+    office_name: str = DEFAULT_OFFICE_NAME
+    team_name: str = DEFAULT_TEAM_NAME
+
+    @property
+    def office_team(self) -> str:
+        return f"{self.office_name} · {self.team_name}"
 
     def format(self, text: str) -> str:
         return text.format(
+            office_name=self.office_name,
+            team_name=self.team_name,
             backlog_age_days=self.backlog_age_days,
             old_age_days=self.old_age_days,
             stale_idle_days=self.stale_idle_days,
@@ -129,7 +140,6 @@ class GuideDefinitionContent:
 class PageContent:
     """Top-level and navigational dashboard copy."""
 
-    team_eyebrow: str
     generated_prefix: str
     authorship_prefix: str
     author_name: str
@@ -139,7 +149,6 @@ class PageContent:
     save_pdf_hint: str
     preparing_pdf: str
     pdf_error: str
-    office_team: str = "Office of the Registrar · Transfer Credit Team"
 
 
 @dataclass(frozen=True)
@@ -227,14 +236,13 @@ class WorkbookContent:
 
 
 PAGE = PageContent(
-    team_eyebrow="Transfer Credits Team",
     generated_prefix="Generated",
     authorship_prefix="Developed by",
     author_name="Sucharith Madhusoodana",
     intro_paragraphs=(
-        "This report tracks transfer credit evaluation cases from Softdocs Etrieve Central "
-        "Submissions across the Registrar’s Office workflow. A single student may have multiple "
-        "evaluation cases; use the sidebar sections to review open volume, aging and idle time, "
+        "This report tracks transfer credit evaluation cases submitted to the {office_name} "
+        "through Softdocs Etrieve Central Submissions. A single student may have multiple "
+        "evaluation cases. Use the sidebar sections to review open volume, aging and idle time, "
         "submitter activity, completion trends, and cases flagged for review.",
     ),
     jump_to_top="Jump to top",
@@ -525,25 +533,24 @@ WORKFLOW_STEP_ORDER = (
 WORKFLOW_LEGEND = LegendContent(
     eyebrow="",
     title="Process guide",
-    description="How transfer credit cases move between Transfer Credit staff and faculty evaluators",
+    description="How transfer credit cases move between the {team_name} and faculty evaluators",
     items=(
         LegendItemContent(
             title="Transcript Evaluator",
             description=(
-                "The Transfer Credit Team performs the initial transcript "
-                "review and identifies courses requiring faculty evaluation."
+                "Staff from the {team_name} review each transcript and identify "
+                "courses that need faculty evaluation."
             ),
         ),
         LegendItemContent(
             title="Faculty Evaluator – Initial Review",
-            description=("Evaluation cases sent to faculty by the Registrar’s Office."),
+            description="Evaluation cases sent to faculty by the {office_name}.",
         ),
         LegendItemContent(
             title="Transcript Evaluator – Post-Faculty Review",
             description=(
-                "Forms returned to the Transfer Credit Team; they may be ready "
-                "for entry into the Dictionary or returned to faculty if "
-                "information is missing."
+                "Forms return to the {team_name} for possible entry into the Dictionary. "
+                "Forms with missing information go back to faculty."
             ),
         ),
         LegendItemContent(
@@ -563,7 +570,7 @@ WORKFLOW_LEGEND = LegendContent(
         LegendItemContent(
             title="Transcript Evaluator – Final Review",
             description=(
-                "Forms returned to the Transfer Credit Team for final review "
+                "Forms returned to the {team_name} for final review "
                 "before entry into the Dictionary."
             ),
         ),
