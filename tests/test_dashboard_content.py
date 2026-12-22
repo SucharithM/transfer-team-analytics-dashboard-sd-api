@@ -423,3 +423,33 @@ def test_build_report_figures_type_hints_resolve_cleanly() -> None:
     assert hints["chart_content"] == dict[str, dashboard_content.ChartContent]
     assert hints["staff_activity_views"] == dict[str, go.Figure]
     assert hints["return"] == dict[str, go.Figure]
+
+
+def test_overview_header_intro_comes_from_page_content_and_is_escaped(monkeypatch) -> None:
+    from dataclasses import replace
+    from workflow_dashboard import dashboard_content, dashboard_sections
+
+    analytics = build_analytics(sample_cases(), config=DashboardConfig(), generated_at=GENERATED_AT)
+    divs = {"overview_steps": "<div></div>", "overview_completions": "<div></div>"}
+
+    default_markup = dashboard_sections.render_overview_section(
+        analytics, divs, open_role_legend=""
+    )
+    assert (
+        '<p class="header-intro">A clear snapshot of transfer credit workload, '
+        "progress, and cases to review.</p>"
+    ) in default_markup
+
+    custom_intro = 'Snapshot of <workload> & "cases" to review.'
+    monkeypatch.setattr(
+        dashboard_content,
+        "PAGE",
+        replace(dashboard_content.PAGE, header_intro=custom_intro),
+    )
+    custom_markup = dashboard_sections.render_overview_section(
+        analytics, divs, open_role_legend=""
+    )
+    assert (
+        '<p class="header-intro">Snapshot of &lt;workload&gt; &amp; &quot;cases&quot; '
+        "to review.</p>"
+    ) in custom_markup

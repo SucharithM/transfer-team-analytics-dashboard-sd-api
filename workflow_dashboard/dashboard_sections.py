@@ -607,7 +607,7 @@ def render_overview_section(
 ) -> str:
     page_copy = content.PAGE
     section = content.SECTION_CONTENT["overview"]
-    intro_html = '<p class="header-intro">A clear snapshot of transfer credit workload, progress, and cases to review.</p>'
+    intro_html = f'<p class="header-intro">{html.escape(page_copy.header_intro)}</p>'
     generated_html = (
         f'<p class="print-generated-at">{html.escape(page_copy.generated_prefix)} {html.escape(generated)}</p>'
         if generated

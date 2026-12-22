@@ -141,6 +141,7 @@ class PageContent:
     """Top-level and navigational dashboard copy."""
 
     generated_prefix: str
+    header_intro: str
     authorship_prefix: str
     author_name: str
     intro_paragraphs: tuple[str, ...]
@@ -237,6 +238,9 @@ class WorkbookContent:
 
 PAGE = PageContent(
     generated_prefix="Generated",
+    header_intro=(
+        "A clear snapshot of transfer credit workload, progress, and cases to review."
+    ),
     authorship_prefix="Developed by",
     author_name="Sucharith Madhusoodana",
     intro_paragraphs=(
