@@ -50,9 +50,7 @@ from workflow_dashboard.history import (
     store_snapshot,
 )
 from workflow_dashboard.normalization import normalize_records, select_workflow_population
-from workflow_dashboard.time_utils import parse_source_time_series
 
-from .test_browser_auth import TOKEN, install_fake_browser
 from .test_desktop_recovery import complete, harness  # noqa: F401
 
 

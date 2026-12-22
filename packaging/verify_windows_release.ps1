@@ -151,7 +151,10 @@ python -m PyInstaller --noconfirm --clean --distpath $SmokeDistDir --workpath $S
 if ($LASTEXITCODE -ne 0) { throw 'Frozen fixture smoke build failed.' }
 
 $SmokeExe = Join-Path $SmokeDistDir "FrozenFixtureSmoke\FrozenFixtureSmoke.exe"
-$SmokeOutDir = Join-Path $EvidenceDir "frozen-smoke-outputs"
+# Stage smoke outputs under TEMP so custom-label atomic staging paths stay well below
+# Windows' 260-character MAX_PATH limit on deep CI checkout directories.
+$SmokeOutDir = Join-Path $env:TEMP "wtd-smoke-$GitShort"
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $SmokeOutDir
 $SmokeArgs = @("generate-smoke", "--output-dir", $SmokeOutDir)
 if ($ExistingHistoryDb) {
     $SmokeArgs += @("--existing-history-db", $ExistingHistoryDb)
@@ -161,7 +164,8 @@ Write-Host "=== Running frozen synthetic smoke generator from foreign CWD ==="
 & $SmokeExe @SmokeArgs
 if ($LASTEXITCODE -ne 0) { throw 'Frozen synthetic smoke generation failed.' }
 
-$Manifest = Get-Content -Raw (Join-Path $SmokeOutDir "smoke_manifest.json") | ConvertFrom-Json
+Copy-Item -Force (Join-Path $SmokeOutDir "smoke_manifest.json") (Join-Path $EvidenceDir "smoke_manifest.json")
+$Manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $SmokeOutDir "smoke_manifest.json") | ConvertFrom-Json
 
 # 6. Verify copied standalone default and custom HTML reports offline in Edge (and Chrome if installed)
 Write-Host "=== Verifying copied standalone reports offline in Edge and Chrome ==="

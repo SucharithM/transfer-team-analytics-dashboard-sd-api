@@ -13,19 +13,10 @@ from .test_dashboard_pdf import (
     _open_raw,
     _prepare,
     _report,
-    browser,
-    page,
-)  # noqa: F401
-
-
-def _settled(page):
-    page.wait_for_function("""() => {
-      const shell = document.querySelector('.dashboard-tabs');
-      return !shell.style.minHeight && Array.from(document.querySelectorAll('.tab-panels'))
-        .every(host => !host.style.height) && [...document.querySelectorAll('.js-plotly-plot')]
-        .filter(plot => plot.getClientRects().length)
-        .every(plot => Math.abs(plot._fullLayout.width - plot.clientWidth) < 2);
-    }""")
+    _settled,
+    browser,  # noqa: F401  # pytest fixture
+    page,  # noqa: F401  # pytest fixture
+)
 
 
 def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_path):

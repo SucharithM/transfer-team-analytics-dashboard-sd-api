@@ -19,9 +19,10 @@ from .test_dashboard_pdf import (
     _open,
     _open_raw,
     _report,
-    browser,
-    page,
-)  # noqa: F401
+    _settled,
+    browser,  # noqa: F401  # pytest fixture
+    page,  # noqa: F401  # pytest fixture
+)
 
 
 def test_navigation_preserves_report_headings_and_components(tmp_path):
@@ -464,6 +465,8 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
 def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path):
     page.set_viewport_size({"width": 1440, "height": 900})
     _open(page, _report(tmp_path / "view-data.html"))
+    # Until Plotly fits the visible panel, temporary scrollbars can inflate card heights.
+    _settled(page)
     left = page.locator(".overview-charts > .chart-container").nth(0)
     right = page.locator(".overview-charts > .chart-container").nth(1)
     left_rest = left.bounding_box()["height"]
@@ -480,6 +483,7 @@ def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path
     assert abs(left.bounding_box()["height"] - left_rest) <= 2
 
     _select_tab(page, "trends-panel")
+    _settled(page)
     trend_left = page.locator(".trend-completions-grid > .chart-container").nth(1)
     trend_right = page.locator(".trend-completions-grid > .chart-container").nth(2)
     trend_right_rest = trend_right.bounding_box()["height"]

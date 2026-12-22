@@ -146,7 +146,6 @@ def test_age_by_step_keeps_undercovered_group_with_coverage() -> None:
     assert all(shape.x0 == 1.0 and shape.layer == "above" for shape in chart.layout.shapes)
     assert chart.layout.shapes[1].line.dash == "dot"
     # Undercovered rows (None age) do not consume a visible shade slot.
-    from workflow_dashboard import theme
     assert trace.marker.color[0] == theme.value("role-other")
 
 

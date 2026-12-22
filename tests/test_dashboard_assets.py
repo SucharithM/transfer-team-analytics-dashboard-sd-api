@@ -19,9 +19,9 @@ from .test_dashboard_pdf import (
     _open,
     _report,
     _select_tab,
-    browser,
-    page,
-)  # noqa: F401
+    browser,  # noqa: F401  # pytest fixture
+    page,  # noqa: F401  # pytest fixture
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = REPO_ROOT / "packaging" / "WorkflowTransferDashboard.spec"

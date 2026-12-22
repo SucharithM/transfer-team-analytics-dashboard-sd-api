@@ -1,6 +1,28 @@
 # Development and testing
 
-Follow the [README setup](../README.md#setup), then run `python -m pytest -q`.
+Follow the [README setup](../README.md#setup), then run:
+
+```bash
+ruff check .
+python -m pytest -q
+```
+
+[`pyproject.toml`](../pyproject.toml) configures pytest (`testpaths = ["tests"]`,
+`addopts = "-rs"` so skip reasons are always summarized) and Ruff (pyflakes `F`
+rules only).
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push
+and pull request (including Dependabot PRs) with two independent jobs on
+Python 3.13:
+
+- **`test` (`ubuntu-latest`)**: installs `requirements-bootstrap.txt` then
+  `requirements-dev.txt`, and runs `ruff check .`, `python -m pytest -q -rs`,
+  `python tools/check_publication.py --working-tree`, and `git diff --check`.
+- **`windows` (`windows-latest`)**: installs build/dev dependencies and runs
+  `packaging/verify_windows_release.ps1` using synthetic temporary history only
+  (no real history DBs, secrets, or uploaded artifacts).
 
 ## Windows test directory
 

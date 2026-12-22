@@ -29,6 +29,12 @@ series-isolation check (never point at a live production database):
 .\packaging\verify_windows_release.ps1 -ExistingHistoryDb "C:\path\to\copy\workflow_history.sqlite"
 ```
 
+> **Security note:** `-ExistingHistoryDb` is for local, manual rollback and
+> isolation drills only. Never pass `-ExistingHistoryDb` (or commit, cache, or
+> upload any real history SQLite database or report outputs) in CI; GitHub
+> Actions runs `verify_windows_release.ps1` with synthetic temporary history
+> only.
+
 This script automates:
 
 1. **Pre-flight & publication checks**: confirms clean Git tree, `git diff --check`,
