@@ -13,9 +13,9 @@ from .test_dashboard_pdf import (
     _open_raw,
     _prepare,
     _report,
-    browser,
-    page,
-)  # noqa: F401
+    browser,  # noqa: F401  # pytest fixture
+    page,  # noqa: F401  # pytest fixture
+)
 
 
 def _settled(page):

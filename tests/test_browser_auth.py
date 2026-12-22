@@ -14,10 +14,6 @@ from playwright.sync_api import (
     Error as PlaywrightError,
     TimeoutError as PlaywrightTimeoutError,
 )
-from playwright.sync_api import (
-    Error as PlaywrightError,
-    TimeoutError as PlaywrightTimeoutError,
-)
 
 from workflow_dashboard import browser_auth as auth
 from workflow_dashboard import desktop, generation

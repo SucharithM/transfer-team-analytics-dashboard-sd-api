@@ -4,7 +4,6 @@ import base64
 import hashlib
 import html
 from html.parser import HTMLParser
-import json
 import os
 from pathlib import Path
 import re

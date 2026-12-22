@@ -1,4 +1,3 @@
-import json
 import sqlite3
 from zipfile import ZipFile
 from pathlib import Path

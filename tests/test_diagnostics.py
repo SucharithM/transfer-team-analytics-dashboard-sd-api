@@ -18,7 +18,10 @@ from workflow_dashboard import (
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.generation import generate_dashboard
 from .test_browser_auth import install_fake_browser, Pipe, TOKEN
-from .test_desktop_recovery import harness, complete
+from .test_desktop_recovery import (
+    complete,
+    harness,  # noqa: F401  # pytest fixture
+)
 
 PRIVATE_VALUES = (
     TOKEN,

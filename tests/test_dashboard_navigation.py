@@ -19,9 +19,9 @@ from .test_dashboard_pdf import (
     _open,
     _open_raw,
     _report,
-    browser,
-    page,
-)  # noqa: F401
+    browser,  # noqa: F401  # pytest fixture
+    page,  # noqa: F401  # pytest fixture
+)
 
 
 def test_navigation_preserves_report_headings_and_components(tmp_path):
