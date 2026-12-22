@@ -1,0 +1,33 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-rs"
+
+[tool.ruff]
+extend-exclude = [
+    ".venv",
+    "build",
+    "dist",
+    "outputs",
+]
+
+[tool.ruff.lint]
+select = ["F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Pytest fixtures (browser, page, harness) imported from sibling test modules
+# are passed as test parameters, triggering F811. The preferred long-term fix
+# is moving them to tests/conftest.py; scoping this ignore to these files keeps
+# F811 active elsewhere so duplicate `def test_x` definitions are still caught.
+"tests/test_dashboard_accessibility.py" = ["F811"]
+"tests/test_dashboard_assets.py" = ["F811"]
+"tests/test_dashboard_fonts.py" = ["F811"]
+"tests/test_dashboard_interactions.py" = ["F811"]
+"tests/test_dashboard_navigation.py" = ["F811"]
+"tests/test_dashboard_observations.py" = ["F811"]
+"tests/test_dashboard_responsive.py" = ["F811"]
+"tests/test_dashboard_theme.py" = ["F811"]
+"tests/test_diagnostics.py" = ["F811"]
+"tests/test_evaluation_type_summary.py" = ["F811"]
+"tests/test_submission_activity.py" = ["F811"]
+"tests/test_synthetic_preview.py" = ["F811"]
+"tests/test_trend_years.py" = ["F811"]
