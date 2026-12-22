@@ -250,6 +250,9 @@ def _open(page, path):
 
 
 def _open_navigation(page):
+    page.wait_for_function(
+        "() => document.getElementById('toggle-report-navigation').hidden === !matchMedia('(max-width: 900px)').matches"
+    )
     toggle = page.locator('#toggle-report-navigation')
     if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
         toggle.click()

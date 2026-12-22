@@ -38,6 +38,11 @@ Distribute the entire folder, including `_internal`, for users to extract to a
 local drive. The bundle includes Python, requires Edge at runtime, and excludes
 local configuration, records, reports, and history.
 
+For release sign-off (bundle asset audit, test-only frozen fixture smoke check,
+standalone offline Edge/Chrome verification, and rollback checks), see
+[`docs/windows-release-verification.md`](windows-release-verification.md) and
+run `.\packaging\verify_windows_release.ps1`.
+
 ## Dependencies and publication
 
 `constraints.txt` pins runtime versions and `packaging/requirements-build.txt`

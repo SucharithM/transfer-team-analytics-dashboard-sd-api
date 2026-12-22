@@ -18,7 +18,9 @@ Use the configured names in the masthead, fallback and print headers, process gu
 
 ### Local verification
 
-The reviewed source is committed through `cc6933a`. The macOS 27.3 review used Python 3.13.2 and Chrome 159.0.8154.112. The Chrome suite passed 803 tests with no skips. A separate 31-test run covered the final guide wording and print spacing, which changed after the full run started. Another 125 focused tests passed during commit preparation. The publication scan and Git whitespace checks passed.
+The reviewed application source is committed through `cc6933a` (code fingerprint `d813dc1f75926eb184a69bda0a2be45f41d199902d09b41d5791f11f65591f1b`, schema `1`). Initial macOS 27.3 review used Python 3.13.2 and Chrome 159.0.8154.112 (803 Chrome passes, 31-test wording/spacing rerun, 125 focused tests).
+
+A clean candidate qualification run on macOS 27.3 (`arm64`), Python 3.13.2, and Google Chrome `159.0.8154.113` caught and fixed a `matchMedia('(max-width: 900px)')` test-helper race in `_open_navigation()` (`tests/test_dashboard_pdf.py`, matching `_select_tab()`), added Windows bundle-audit and v15 history-isolation helpers (`tools/verify_windows_bundle.py`, `packaging/verify_windows_release.ps1`, `docs/windows-release-verification.md`, `tests/test_windows_verification.py`), and passed **806 tests with 0 failures and 0 skips** (7m49s). Application code under `workflow_dashboard/` and its code fingerprint remained unchanged. The publication scan (`124` publication files, `888` Git objects), Git whitespace checks, and offline standalone Chrome smoke checks (default and custom labels plus v13/v15 history series isolation) all passed.
 
 | Check | Result |
 |---|---|
@@ -36,9 +38,9 @@ Generation overlapped the test suite. Treat timings as indicative. A separate be
 
 ### Remaining release work
 
-1. Repeat the [candidate checks](#verification-commands-for-implementation) on the exact revision selected for distribution. Record the source and build identities, results and skips. Check cancellation in a real print dialog, restored selections and a second print.
-2. Complete the Phase D pilot and tasks 58–60 on Windows. Verify all eleven packaged scripts, settings, stylesheet and fingerprint, then exercise the launcher, frozen fixture generation, offline Edge and Chrome, printing and recovery.
-3. Identify the previous verified distribution and test rollback on a copy of history. Attach evidence to the review before closing task 32 and the final checkpoint. Keep release authorization separate.
+1. **Done locally (macOS):** Candidate qualification passed 806/806 Chrome tests (0 skips) with code fingerprint `d813dc1f75926eb184a69bda0a2be45f41d199902d09b41d5791f11f65591f1b`. Real browser print-dialog cancellation, restored selections/controls, and a second print were verified manually in Google Chrome `159.0.8154.113` on macOS 27.3.
+2. Complete the Phase D pilot and tasks 58–60 on Windows using [`packaging/verify_windows_release.ps1`](../packaging/verify_windows_release.ps1) and [`docs/windows-release-verification.md`](../docs/windows-release-verification.md). Verify all eleven packaged scripts, settings, stylesheet and fingerprint, then exercise the launcher, frozen fixture generation, offline Edge and Chrome, printing and recovery.
+3. Confirm the previous verified Windows distribution's build identity on Windows (`main` at `75e8cc7` is recorded as the interim prior source reference; local `dist/` holds only October patch zips) and test rollback on a copy of history. Attach evidence to the review before closing task 32 and the final checkpoint. Keep release authorization separate.
 
 The original A–K plan and [stabilization plan](#stabilization-after-phase-k) below explain the implementation sequence. The [checklist](todo.md) tracks completion.
 
