@@ -169,7 +169,8 @@ def test_runtime_metadata_has_only_approved_technical_fields(monkeypatch):
 
 
 @pytest.mark.parametrize("changed_file", [
-    "desktop.py", "dashboard_navigation.py", "dashboard_print.py", "dashboard_tooltips.py",
+    "desktop.py", "dashboard_navigation.py", "scripts/print.js", "scripts/tooltips.js",
+    "dashboard_assets.py", "dashboard_views.py", "scripts/categories.js",
     "theme.py", "styles.css",
 ])
 def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
@@ -178,13 +179,16 @@ def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
     root = tmp_path / "workflow_dashboard"
     root.mkdir()
     for name in logs.CODE_FILES:
-        (root / name).write_text("code", encoding="utf-8")
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("code", encoding="utf-8")
     (tmp_path / "desktop_launcher.py").write_text("launcher", encoding="utf-8")
     monkeypatch.setattr(logs, "__file__", str(root / "diagnostics.py"))
     first = logs.code_fingerprint()
     (root / "desktop_settings.toml").write_text(TOKEN, encoding="utf-8")
     (root / ".env").write_text(TOKEN, encoding="utf-8")
     (root / "records.json").write_text(TOKEN, encoding="utf-8")
+    (root / "scripts" / "unrelated.js").write_text(TOKEN, encoding="utf-8")
     assert logs.code_fingerprint() == first
     (root / changed_file).write_text("changed code", encoding="utf-8")
     second = logs.code_fingerprint()
@@ -196,6 +200,26 @@ def test_build_identity_excludes_settings_and_data_and_loads_frozen_manifest(
     assert logs.code_fingerprint() == second
     (root / "build_identity.json").write_text(TOKEN, encoding="utf-8")
     assert logs.code_fingerprint() == "unavailable"
+
+
+def test_code_files_includes_all_script_assets_and_matches_frozen_manifest(
+    tmp_path, monkeypatch
+):
+    from workflow_dashboard.dashboard_assets import SCRIPT_ASSETS
+
+    assert set(SCRIPT_ASSETS).issubset(set(logs.CODE_FILES))
+    source_fp = logs.code_fingerprint()
+    assert len(source_fp) == 64
+
+    frozen_root = tmp_path / "frozen_pkg"
+    frozen_root.mkdir()
+    (frozen_root / "build_identity.json").write_text(
+        json.dumps({"schema": logs.SCHEMA, "fingerprint": source_fp}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(logs, "__file__", str(frozen_root / "diagnostics.py"))
+    monkeypatch.setattr(logs.sys, "frozen", True, raising=False)
+    assert logs.code_fingerprint() == source_fp
 
 
 def test_logging_sink_failure_does_not_change_generation(tmp_path):

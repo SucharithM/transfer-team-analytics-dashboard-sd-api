@@ -1,9 +1,15 @@
 """Local observation lookup, triage, and sorting; printing always includes the full table."""
 from collections import Counter
 import html
+import json
 import pandas as pd
 
+from . import dashboard_content as content
+from .analytics import canonical_submitter, submitter_display_map
+from .charts.common import workflow_step_role
 from .dashboard_content import MISSING_SUBMITTER, status_display_label
+from .number_format import format_one_decimal
+from .time_utils import dashboard_time_series
 
 
 FILTERS = (
@@ -13,9 +19,11 @@ FILTERS = (
 )
 
 
-def observation_value(column, value):
+def observation_value(column, value, *, owner_display_names=None):
+    if column == 'owner':
+        return canonical_submitter(value, owner_display_names)
     if value is None or pd.isna(value) or not str(value).strip():
-        return {'step_name': 'No step', 'status': 'No status', 'owner': MISSING_SUBMITTER}.get(column, '')
+        return {'step_name': 'No step', 'status': 'No status'}.get(column, '')
     text = str(value).strip()
     if column == 'status':
         return status_display_label(text)
@@ -85,14 +93,28 @@ def observation_triage(exceptions: pd.DataFrame) -> str:
     )
 
 
-def observation_controls(exceptions: pd.DataFrame) -> str:
+def observation_controls(
+    exceptions: pd.DataFrame,
+    *,
+    owner_display_names: dict[str, str] | None = None,
+) -> str:
     if exceptions.empty:
         return ''
+    owner_names = (
+        owner_display_names
+        if owner_display_names is not None
+        else submitter_display_map(exceptions)
+    )
 
     def select(column, label, values, all_label):
+        sort_key = (
+            (lambda value: (value == MISSING_SUBMITTER, value.casefold()))
+            if column == 'owner'
+            else str.casefold
+        )
         options = ''.join(
             f'<option value="{html.escape(value, quote=True)}">{html.escape(value)}</option>'
-            for value in sorted(set(values), key=str.casefold)
+            for value in sorted(set(values), key=sort_key)
         )
         return (
             f'<div class="observation-filter">'
@@ -104,7 +126,12 @@ def observation_controls(exceptions: pd.DataFrame) -> str:
     filters = ''
     for column, label, plural in FILTERS:
         values = exceptions[column] if column in exceptions else [None]
-        filters += select(column, label, [observation_value(column, value) for value in values], f'All {plural}')
+        filters += select(
+            column,
+            label,
+            [observation_value(column, value, owner_display_names=owner_names) for value in values],
+            f'All {plural}',
+        )
 
     search_field = (
         '<div class="observation-filter observation-search-field">'
@@ -127,147 +154,253 @@ def observation_controls(exceptions: pd.DataFrame) -> str:
     )
 
 
-OBSERVATION_SCRIPT = """
-<script>
-(() => {
-  const container = document.getElementById('problem-rows-table');
-  const controls = document.getElementById('observation-controls');
-  if (!container || !controls) return;
-  const triage = document.getElementById('observation-triage');
-  const triageButtons = triage ? Array.from(triage.querySelectorAll('[data-reason-filter]')) : [];
-  const search = document.getElementById('observation-search');
-  const clearButton = document.getElementById('observation-clear');
-  const filters = ['step_name', 'status', 'owner'].map(field => [field, document.getElementById('observation-' + field)]);
-  const table = container.querySelector('.observation-table');
-  const tbody = table && table.querySelector('tbody');
-  const allRows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
-  const sortButtons = table ? Array.from(table.querySelectorAll('.table-sort-button')) : [];
-  const summary = container.querySelector('.table-summary');
-  if (summary) summary.setAttribute('aria-live', 'polite');
-  const empty = document.getElementById('observation-no-matches');
-  let activeReason = '';
+OBSERVATION_SORT_SPECS: dict[str, tuple[str, str, str]] = {
+    "record_id": ("record-id", "text", ""),
+    "item_label": ("item-label", "text", ""),
+    "age_days": ("age-days", "number", "numeric-col"),
+    "idle_days": ("idle-days", "number", "numeric-col"),
+    "step_name": ("step-name", "text", ""),
+    "status": ("status", "text", ""),
+    "owner": ("owner", "text", ""),
+    "submitted_at": ("submitted-at", "number", ""),
+    "last_activity_at": ("last-activity-at", "number", ""),
+}
 
-  const syncTriageButtons = () => {
-    triageButtons.forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.reasonFilter === activeReason));
-    });
-  };
 
-  const update = () => {
-    const query = search ? search.value.trim().toLowerCase() : '';
-    let count = 0;
-    allRows.forEach(row => {
-      const packageId = (row.dataset.packageId || '').toLowerCase();
-      const itemLabel = (row.dataset.itemLabel || '').toLowerCase();
-      const matchesQuery = query === '' || packageId.includes(query) || itemLabel.includes(query);
-      const matchesReason = activeReason === '' || JSON.parse(row.dataset.reasons || '[]').includes(activeReason);
-      const matchesSelects = !filters.some(([field, control]) => control && control.value !== '' && row.getAttribute('data-' + field) !== control.value);
-      const visible = matchesQuery && matchesReason && matchesSelects;
-      row.hidden = !visible;
-      if (visible) count++;
-    });
-    if (summary) summary.textContent = `Showing ${count.toLocaleString()} of ${allRows.length.toLocaleString()} observations`;
-    if (empty) empty.hidden = count !== 0;
-    if (clearButton) {
-      const hasActive = query !== '' || activeReason !== '' || filters.some(([, control]) => control && control.value !== '');
-      clearButton.disabled = !hasActive;
+def observation_cell(column: str, value: object) -> str:
+    if column == "owner":
+        return html.escape(observation_value(column, value))
+    if pd.isna(value) or str(value) == "":
+        return ""
+    if column == "exception_reasons":
+        parts = [part.strip() for part in str(value).split("; ") if part.strip()]
+        if not parts:
+            return ""
+        tags = "".join(
+            f'<span class="observation-reason-tag" data-reason-kind="{observation_reason_kind(part)}">'
+            f"{html.escape(format_reason_label(part))}</span>"
+            for part in parts
+        )
+        return f'<div class="observation-reason-list">{tags}</div>'
+    label = html.escape(observation_value(column, value))
+    if column == "step_name":
+        role = workflow_step_role(value)
+        return (
+            f'<span class="observation-step">'
+            f'<span class="role-dot" data-role="{role}" aria-hidden="true"></span>'
+            f"<span>{label}</span></span>"
+        )
+    if column != "status":
+        return label
+    kind = {
+        "inprogress": "progress",
+        "needsreview": "review",
+        "completed": "completed",
+    }.get("".join(str(value).casefold().split()), "unknown")
+    return f'<span class="observation-status status-{kind}">{label}</span>'
+
+
+def observation_table_html(
+    exceptions: pd.DataFrame,
+    *,
+    context: content.PresentationContext | None = None,
+    owner_display_names: dict[str, str] | None = None,
+) -> str:
+    presentation = (
+        context
+        or exceptions.attrs.get("presentation")
+        or content.PresentationContext()
+    )
+    owner_names = (
+        owner_display_names
+        if owner_display_names is not None
+        else exceptions.attrs.get("submitter_display_names")
+    )
+    if owner_names is None:
+        owner_names = submitter_display_map(exceptions)
+    columns = (
+        "record_id",
+        "item_label",
+        "exception_reasons",
+        "age_days",
+        "idle_days",
+        "step_name",
+        "status",
+        "owner",
+        "submitted_at",
+        "last_activity_at",
+    )
+    if exceptions.empty:
+        return (
+            '<div class="empty-table">'
+            f"{html.escape(content.OBSERVATION_TABLE.empty_message)}</div>"
+        )
+    table = exceptions[
+        [column for column in columns if column in exceptions.columns]
+    ].copy()
+    if "age_days" in table.columns:
+        table["_age_sort"] = pd.to_numeric(table["age_days"], errors="coerce")
+        table = table.sort_values(
+            "_age_sort",
+            ascending=False,
+            na_position="last",
+            kind="stable",
+        ).drop(columns="_age_sort")
+
+    raw_numeric: dict[str, list[float | None]] = {}
+    for duration_col in ("age_days", "idle_days"):
+        if duration_col in table.columns:
+            numeric_series = pd.to_numeric(table[duration_col], errors="coerce")
+            raw_numeric[duration_col] = [
+                None if pd.isna(v) else float(v) for v in numeric_series.tolist()
+            ]
+            table[duration_col] = [
+                format_one_decimal(v, suffix=" days", missing="—")
+                for v in raw_numeric[duration_col]
+            ]
+
+    raw_timestamps: dict[str, list[str]] = {}
+    for date_col in ("submitted_at", "last_activity_at"):
+        if date_col in table.columns:
+            ts_series = dashboard_time_series(table[date_col])
+            raw_timestamps[date_col] = [
+                "" if pd.isna(ts) else str(int(ts.value // 1_000_000))
+                for ts in ts_series.tolist()
+            ]
+            table[date_col] = ts_series.dt.strftime("%Y-%m-%d %I:%M %p %Z").fillna("")
+
+    sort_icon = (
+        '<svg class="table-sort-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+        '<path class="sort-up" d="M5 6.5 8 3.5 11 6.5"/>'
+        '<path class="sort-down" d="M5 9.5 8 12.5 11 9.5"/>'
+        "</svg>"
+    )
+    header_parts = []
+    for column in table.columns:
+        label = html.escape(
+            content.OBSERVATION_TABLE.header_labels.get(
+                column, column.replace("_", " ").title()
+            )
+        )
+        spec = OBSERVATION_SORT_SPECS.get(column)
+        if spec:
+            sort_key, sort_type, col_class = spec
+            class_attr = f' class="{col_class}"' if col_class else ""
+            aria_sort = "descending" if column == "age_days" else "none"
+            header_parts.append(
+                f'<th scope="col" data-field="{column}"{class_attr} aria-sort="{aria_sort}">'
+                f'<button type="button" class="table-sort-button" '
+                f'data-sort-key="{sort_key}" data-sort-type="{sort_type}">'
+                f"<span>{label}</span>{sort_icon}</button></th>"
+            )
+        else:
+            header_parts.append(f'<th scope="col" data-field="{column}">{label}</th>')
+    headers = "".join(header_parts)
+
+    thresholds = {
+        "age_days": float(presentation.old_age_days),
+        "idle_days": float(presentation.stale_idle_days),
     }
-  };
 
-  triageButtons.forEach(button => {
-    button.addEventListener('click', () => {
-      const target = button.dataset.reasonFilter || '';
-      activeReason = target !== '' && activeReason === target ? '' : target;
-      syncTriageButtons();
-      update();
-    });
-  });
+    rows = []
+    table_columns = list(table.columns)
+    col_lists = {col: table[col].tolist() for col in table_columns}
+    row_count = len(table)
+    age_num_list = raw_numeric.get("age_days")
+    idle_num_list = raw_numeric.get("idle_days")
+    sub_ts_list = raw_timestamps.get("submitted_at")
+    act_ts_list = raw_timestamps.get("last_activity_at")
+    record_id_list = col_lists.get("record_id")
+    reasons_col = col_lists.get("exception_reasons")
+    step_col = col_lists.get("step_name")
+    status_col = col_lists.get("status")
+    owner_col = col_lists.get("owner")
+    item_label_col = col_lists.get("item_label")
 
-  if (search) search.addEventListener('input', update);
-  controls.querySelectorAll('select').forEach(control => control.addEventListener('change', update));
-  if (clearButton) {
-    clearButton.addEventListener('click', () => {
-      if (search) search.value = '';
-      activeReason = '';
-      filters.forEach(([, control]) => { if (control) control.value = ''; });
-      syncTriageButtons();
-      update();
-      if (search) search.focus({preventScroll: true});
-    });
-  }
+    for row_idx in range(row_count):
+        cell_parts = []
+        for column in table_columns:
+            value = col_lists[column][row_idx]
+            classes: list[str] = []
+            if column in ("age_days", "idle_days"):
+                classes.append("numeric-cell")
+                num_val = raw_numeric[column][row_idx]
+                if num_val is None:
+                    classes.append("is-missing")
+                elif num_val >= thresholds[column] or num_val < 0:
+                    classes.append("is-flagged")
+                cell_html = html.escape(str(value))
+            elif column in ("submitted_at", "last_activity_at"):
+                if str(value) == "":
+                    classes.append("is-missing")
+                    cell_html = "—"
+                else:
+                    cell_html = html.escape(str(value))
+            elif column == "owner":
+                display_owner = observation_value(
+                    column, value, owner_display_names=owner_names
+                )
+                if display_owner == content.MISSING_SUBMITTER:
+                    classes.append("is-missing")
+                cell_html = html.escape(display_owner)
+            else:
+                cell_html = observation_cell(column, value)
+            class_attr = f' class="{" ".join(classes)}"' if classes else ""
+            cell_parts.append(f'<td data-field="{column}"{class_attr}>{cell_html}</td>')
 
-  const compareTieBreak = (left, right) => {
-    const leftAge = left.getAttribute('data-sort-age-days') || '';
-    const rightAge = right.getAttribute('data-sort-age-days') || '';
-    if (leftAge !== rightAge) {
-      if (leftAge === '') return 1;
-      if (rightAge === '') return -1;
-      const ageDiff = Number(rightAge) - Number(leftAge);
-      if (ageDiff !== 0) return ageDiff;
-    }
-    return (left.getAttribute('data-sort-record-id') || '').localeCompare(
-      right.getAttribute('data-sort-record-id') || ''
-    );
-  };
+        package_raw = record_id_list[row_idx] if record_id_list is not None else ""
+        package_text = "" if pd.isna(package_raw) else str(package_raw)
+        package_id = html.escape(package_text, quote=True)
+        raw_reasons = reasons_col[row_idx] if reasons_col is not None else ""
+        reason_list = (
+            []
+            if pd.isna(raw_reasons) or not str(raw_reasons).strip()
+            else [part.strip() for part in str(raw_reasons).split("; ") if part.strip()]
+        )
+        reasons = html.escape(json.dumps(reason_list), quote=True)
+        step_val = observation_value(
+            "step_name", step_col[row_idx] if step_col is not None else None
+        )
+        status_val = observation_value(
+            "status", status_col[row_idx] if status_col is not None else None
+        )
+        owner_val = observation_value(
+            "owner",
+            owner_col[row_idx] if owner_col is not None else None,
+            owner_display_names=owner_names,
+        )
+        step_esc = html.escape(step_val, quote=True)
+        status_esc = html.escape(status_val, quote=True)
+        owner_esc = html.escape(owner_val, quote=True)
+        filter_attrs = (
+            f'data-step_name="{step_esc}" data-status="{status_esc}" data-owner="{owner_esc}"'
+        )
+        item_label_text = observation_value(
+            "item_label", item_label_col[row_idx] if item_label_col is not None else None
+        )
+        item_label = html.escape(item_label_text, quote=True)
 
-  const sortTable = (key, type, direction) => {
-    if (!tbody) return;
-    const attr = 'data-sort-' + key;
-    allRows.sort((left, right) => {
-      const rawLeft = left.getAttribute(attr) || '';
-      const rawRight = right.getAttribute(attr) || '';
-      const leftMissing = rawLeft === '';
-      const rightMissing = rawRight === '';
-      if (leftMissing && rightMissing) return compareTieBreak(left, right);
-      if (leftMissing) return 1;
-      if (rightMissing) return -1;
-      let diff;
-      if (type === 'number') {
-        diff = Number(rawLeft) - Number(rawRight);
-      } else {
-        diff = rawLeft.localeCompare(rawRight, undefined, { numeric: true, sensitivity: 'base' });
-      }
-      if (diff !== 0) return direction === 'ascending' ? diff : -diff;
-      return compareTieBreak(left, right);
-    });
-    const fragment = document.createDocumentFragment();
-    allRows.forEach(row => fragment.appendChild(row));
-    tbody.appendChild(fragment);
-    sortButtons.forEach(button => {
-      const header = button.closest('th');
-      if (!header) return;
-      header.setAttribute('aria-sort', button.dataset.sortKey === key ? direction : 'none');
-    });
-  };
-
-  sortButtons.forEach(button => {
-    button.addEventListener('click', () => {
-      const header = button.closest('th');
-      const current = header ? header.getAttribute('aria-sort') : 'none';
-      const key = button.dataset.sortKey;
-      const type = button.dataset.sortType;
-      const next = current === 'none'
-        ? (type === 'number' ? 'descending' : 'ascending')
-        : (current === 'descending' ? 'ascending' : 'descending');
-      sortTable(key, type, next);
-    });
-  });
-
-  if (triage) triage.hidden = false;
-  controls.hidden = false;
-  container.classList.add('observations-ready');
-  const scroller = container.querySelector('.table-scroll');
-  const syncScrollState = () => {
-    if (!scroller) return;
-    scroller.classList.toggle('is-scrolled-x', scroller.scrollLeft > 0);
-  };
-  if (scroller) {
-    scroller.addEventListener('scroll', syncScrollState, { passive: true });
-    window.addEventListener('resize', syncScrollState, { passive: true });
-    syncScrollState();
-  }
-  syncTriageButtons();
-  update();
-})();
-</script>
-"""
+        age_num = age_num_list[row_idx] if age_num_list is not None else None
+        idle_num = idle_num_list[row_idx] if idle_num_list is not None else None
+        sort_attrs = (
+            f'data-sort-record-id="{package_id}" '
+            f'data-sort-item-label="{item_label}" '
+            f'data-sort-age-days="{"" if age_num is None else f"{age_num:.6f}"}" '
+            f'data-sort-idle-days="{"" if idle_num is None else f"{idle_num:.6f}"}" '
+            f'data-sort-step-name="{step_esc}" '
+            f'data-sort-status="{status_esc}" '
+            f'data-sort-owner="{owner_esc}" '
+            f'data-sort-submitted-at="{sub_ts_list[row_idx] if sub_ts_list is not None else ""}" '
+            f'data-sort-last-activity-at="{act_ts_list[row_idx] if act_ts_list is not None else ""}"'
+        )
+        rows.append(
+            f'<tr data-package-id="{package_id}" data-item-label="{item_label}" '
+            f'data-reasons="{reasons}" {filter_attrs} {sort_attrs}>'
+            f'{"".join(cell_parts)}</tr>'
+        )
+    colgroup = "".join(f'<col data-field="{column}">' for column in table.columns)
+    return (
+        '<table class="data-table observation-table">'
+        f"<colgroup>{colgroup}</colgroup><thead><tr>{headers}</tr></thead>"
+        f'<tbody>{"".join(rows)}</tbody></table>'
+    )

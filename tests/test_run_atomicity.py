@@ -322,3 +322,161 @@ def test_filtered_population_reaches_every_artifact_and_history(
         "workflow_filter": "workflow a",
         "workflow_names": ["workflow a"],
     }
+
+
+def test_missing_script_asset_preserves_prior_report_and_history(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from workflow_dashboard import dashboard_assets
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_html_path = Path(first_result["outputs"]["html"])
+    prior_html_bytes = prior_html_path.read_bytes()
+    prior_files = sorted(_output_files(args.output_dir))
+    assert _snapshot_count(args.history_db) == 1
+
+    # Point asset lookup at an empty directory so scripts/categories.js is missing.
+    empty_pkg = tmp_path / "missing-assets-pkg"
+    empty_pkg.mkdir()
+    monkeypatch.setattr(dashboard_assets, "PACKAGE_ROOT", empty_pkg)
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    assert str(empty_pkg) not in error_output
+
+    # Previous report files remain intact, staging dirs are cleaned up, and history is unchanged.
+    assert prior_html_path.read_bytes() == prior_html_bytes
+    assert sorted(_output_files(args.output_dir)) == prior_files
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1
+
+
+def test_generation_from_different_working_directory_embeds_assets(
+    monkeypatch, tmp_path
+) -> None:
+    fixture = Path("data/sample_api_response.json").resolve()
+    foreign_cwd = tmp_path / "elsewhere"
+    foreign_cwd.mkdir()
+    monkeypatch.chdir(foreign_cwd)
+
+    config = DashboardConfig(
+        output_dir=tmp_path / "out",
+        fixture_path=fixture,
+        history_db_path=tmp_path / "history.sqlite",
+    )
+    rows = json.loads(fixture.read_text(encoding="utf-8"))["Item2"]
+    result = generation.generate_dashboard(
+        config,
+        rows,
+        _fixture_fetch_meta(len(rows)),
+        source="fixture",
+        generated_at=pd.Timestamp("2026-11-03T17:00:00Z"),
+    )
+    from workflow_dashboard.dashboard_assets import (
+        SCRIPT_ASSETS,
+        extract_script_bodies,
+        load_script_asset,
+    )
+
+    html_text = Path(result["outputs"]["html"]).read_text(encoding="utf-8")
+    script_bodies = extract_script_bodies(html_text)
+    for rel_path in SCRIPT_ASSETS:
+        assert script_bodies.count(load_script_asset(rel_path)) == 1
+    assert "<script src=" not in html_text.lower()
+
+
+@pytest.mark.parametrize("fault_kind", ["unexpected_key", "missing_first_key"])
+def test_invalid_figure_inventory_fails_atomically_preserving_prior_exports_and_history(
+    monkeypatch, tmp_path, capsys, fault_kind
+) -> None:
+    import plotly.graph_objects as go
+    from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts import embed
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_bytes = {
+        name: Path(path).read_bytes()
+        for name, path in first_result["outputs"].items()
+        if name != "history_db"
+    }
+    assert _snapshot_count(args.history_db) == 1
+
+    # Inject faults into the original figure mapping BEFORE key projection/validation.
+    original_builder = dashboard_html._build_report_figures
+    if fault_kind == "unexpected_key":
+        monkeypatch.setattr(
+            dashboard_html,
+            "_build_report_figures",
+            lambda *a, **kw: {**original_builder(*a, **kw), "unexpected_chart": go.Figure()},
+        )
+    else:
+        monkeypatch.setattr(
+            dashboard_html,
+            "_build_report_figures",
+            lambda *a, **kw: {
+                k: v for k, v in original_builder(*a, **kw).items() if k != embed.FIGURE_ORDER[0]
+            },
+        )
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    for name, expected_bytes in prior_bytes.items():
+        assert Path(first_result["outputs"][name]).read_bytes() == expected_bytes
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1
+
+
+@pytest.mark.parametrize(
+    "omitted_asset",
+    __import__(
+        "workflow_dashboard.dashboard_assets", fromlist=["SCRIPT_ASSETS"]
+    ).SCRIPT_ASSETS,
+)
+def test_isolated_omission_of_each_registered_script_preserves_prior_exports_and_history(
+    monkeypatch, tmp_path, capsys, omitted_asset
+) -> None:
+    import shutil
+    from workflow_dashboard import dashboard_assets
+
+    args = _run_args(tmp_path)
+    assert cli.run_command(args) == 0
+    first_result = json.loads(capsys.readouterr().out)
+    prior_bytes = {
+        name: Path(path).read_bytes()
+        for name, path in first_result["outputs"].items()
+        if name != "history_db"
+    }
+    assert set(prior_bytes) == {"html", "csv", "excel"}
+    assert _snapshot_count(args.history_db) == 1
+
+    # Copy every registered asset EXCEPT omitted_asset into an isolated test package root.
+    real_root = dashboard_assets.PACKAGE_ROOT
+    pkg = tmp_path / "partial-pkg"
+    for rel_path in dashboard_assets.SCRIPT_ASSETS:
+        if rel_path == omitted_asset:
+            continue
+        dest = pkg / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real_root / rel_path, dest)
+    monkeypatch.setattr(dashboard_assets, "PACKAGE_ROOT", pkg)
+
+    assert cli.run_command(args) == 2
+    error_output = capsys.readouterr().out
+    assert json.loads(error_output)["error"]
+    assert str(pkg) not in error_output
+    for name, expected_bytes in prior_bytes.items():
+        assert Path(first_result["outputs"][name]).read_bytes() == expected_bytes
+    assert not any(
+        path.name.startswith(".workflow-run-") for path in args.output_dir.rglob("*")
+    )
+    assert _snapshot_count(args.history_db) == 1

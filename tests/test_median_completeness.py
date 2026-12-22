@@ -5,9 +5,9 @@ import pytest
 
 from workflow_dashboard.analytics import build_analytics
 from workflow_dashboard.config import DashboardConfig, load_config
-from workflow_dashboard.dashboard_html import (
-    _aging_by_step_chart,
-    _closed_by_month_trend,
+from workflow_dashboard.charts.aging import aging_by_step_chart as _aging_by_step_chart
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
 )
 from workflow_dashboard.history import (
     build_metric_definition,
@@ -151,7 +151,7 @@ def test_age_by_step_keeps_undercovered_group_with_coverage() -> None:
 
 
 def test_suppressed_age_trend_uses_insufficient_data_and_keeps_empty_state():
-    from workflow_dashboard.dashboard_html import _line_chart
+    from workflow_dashboard.charts.trends import line_chart as _line_chart
     history = pd.DataFrame({'generated_at': [GENERATED_AT], 'median_age_days': [None],
                             'age_valid_count': [1], 'age_total_count': [10]})
     fig = _line_chart(history, 'median_age_days', 'Age', 'Days', coverage_columns=('age_valid_count', 'age_total_count'))

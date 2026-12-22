@@ -137,7 +137,7 @@ def preview(*, records=5000, scenario="mixed", seed=42, as_of=None, output_dir=P
     root = Path(tempfile.mkdtemp(prefix=f"{scenario}-", dir=output_dir))
     fixture = root / "synthetic_response.json"
     fixture.write_text(json.dumps({"Item1": len(rows), "Item2": rows}, ensure_ascii=False), encoding="utf-8")
-    config = DashboardConfig(dashboard_title="SYNTHETIC — Developer UI Preview", output_dir=root,
+    config = DashboardConfig(dashboard_title="SYNTHETIC DATA — Dev Preview", output_dir=root,
                              fixture_path=fixture, history_db_path=root / "history.sqlite")
     rows, meta, _ = records_from_source("fixture", config)
     if rows:

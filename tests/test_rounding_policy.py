@@ -12,12 +12,14 @@ from workflow_dashboard.analytics import (
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import (
-    _bar_chart,
-    _closed_by_month_trend,
-    _daily_closures_chart,
-    _line_chart,
-    _table_html,
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
+    daily_closures_chart as _daily_closures_chart,
+    line_chart as _line_chart,
+)
+from workflow_dashboard.charts.workload import bar_chart as _bar_chart
+from workflow_dashboard.dashboard_observations import (
+    observation_table_html as _table_html,
 )
 from workflow_dashboard.excel_export import export_workbook
 from workflow_dashboard.history import (
@@ -303,3 +305,72 @@ def test_workbook_rounds_only_exported_values(tmp_path) -> None:
         row=2, column=history_headers["median_age_days"]
     ).value == pytest.approx(23.1)
     assert analytics.snapshot_metrics["median_age_days"] == pytest.approx(23.05)
+
+
+def test_open_case_rows_keep_raw_sort_numbers_and_half_up_labels() -> None:
+    from workflow_dashboard.dashboard_views import prepare_open_case_rows
+
+    df = pd.DataFrame(
+        [
+            {
+                "record_id": "tie-up",
+                "item_label": "No-Rule | Person A | College A",
+                "workflow_name": "Workflow A",
+                "step_name": "Review",
+                "status": "In Progress",
+                "owner": "Staff Member A",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=23.05),
+                "last_activity_at": GENERATED_AT - pd.Timedelta(days=2.25),
+                "is_terminal": False,
+                "age_days": 23.05,
+                "idle_days": 2.25,
+            },
+            {
+                "record_id": "tie-down",
+                "item_label": "Military | Person B | College B",
+                "workflow_name": "Workflow A",
+                "step_name": "Review",
+                "status": "In Progress",
+                "owner": "Staff Member B",
+                "submitted_at": GENERATED_AT - pd.Timedelta(days=23.04),
+                "last_activity_at": pd.NaT,
+                "is_terminal": False,
+                "age_days": 23.04,
+                "idle_days": float("nan"),
+            },
+        ],
+        index=pd.Index([50, 95]),
+    )
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(backlog_age_days=23.045),
+        generated_at=GENERATED_AT,
+    )
+    rows = prepare_open_case_rows(analytics, df=df)
+    by_id = {row.record_id: row for row in rows}
+
+    tie_up = by_id["tie-up"]
+    assert tie_up.age_days == pytest.approx(23.05)
+    assert tie_up.idle_days == pytest.approx(2.25)
+    assert tie_up.age_label == "23.1 days"
+    assert tie_up.idle_label == "2.3 days"
+    assert tie_up.is_backlog is True
+
+    tie_down = by_id["tie-down"]
+    assert tie_down.age_days == pytest.approx(23.04)
+    assert tie_down.idle_days is None
+    assert tie_down.age_label == "23.0 days"
+    assert tie_down.idle_label == "—"
+    assert tie_down.is_backlog is False
+
+    tie_up_dict = tie_up.to_dict()
+    assert tie_up_dict["age_days"] == pytest.approx(23.05)
+    assert tie_up_dict["idle_days"] == pytest.approx(2.25)
+    assert tie_up_dict["age_label"] == "23.1 days"
+    assert tie_up_dict["idle_label"] == "2.3 days"
+
+    tie_down_dict = tie_down.to_dict()
+    assert tie_down_dict["age_days"] == pytest.approx(23.04)
+    assert tie_down_dict["idle_days"] is None
+    assert tie_down_dict["age_label"] == "23.0 days"
+    assert tie_down_dict["idle_label"] == "—"

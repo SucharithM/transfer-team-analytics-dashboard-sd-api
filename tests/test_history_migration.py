@@ -357,3 +357,189 @@ def test_api_history_still_requires_pagination_validation(tmp_path) -> None:
     assert set(snapshots["run_id"]) == {valid_run}
     assert set(owners["run_id"]) == {valid_run}
     assert set(monthly_completion["run_id"]) == {valid_run}
+
+
+def test_v14_distinct_missing_series_preserves_v13_history_and_legacy_not_recorded(
+    tmp_path,
+) -> None:
+    import hashlib
+    import json
+    import shutil
+    from workflow_dashboard.history import MetricDefinition, prepare_snapshot, store_prepared_snapshot
+
+    db_path = tmp_path / "history.sqlite"
+    config = DashboardConfig()
+    cases = sample_cases().copy()
+    cases.loc[cases.index[0], "owner"] = "Missing Name Data"
+    cases.loc[cases.index[1], "owner"] = None
+
+    # Seed a historical v13 series with legacy "Not recorded" owner text.
+    v14_def = build_metric_definition(config, cases, source="fixture")
+    v13_payload = v14_def.values
+    v13_payload["metric_definition_version"] = 13
+    v13_payload["metrics"]["submitter_grouping"] = "individual_submitters_and_not_recorded"
+    v13_json = json.dumps(v13_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    v13_def = MetricDefinition(
+        metric_definition_version=13,
+        definition_json=v13_json,
+        definition_hash=hashlib.sha256(v13_json.encode("utf-8")).hexdigest(),
+    )
+
+    analytics = build_analytics(cases, config=config, generated_at=GENERATED_AT)
+    v13_prepared = replace(
+        prepare_snapshot(analytics, v13_def, source="fixture"),
+        owner_counts=(("Not recorded", 2),),
+    )
+    store_prepared_snapshot(db_path, v13_prepared)
+
+    # Work on a copy to verify non-destructive upgrade and rollback.
+    upgraded_db = tmp_path / "history-copy.sqlite"
+    shutil.copy2(db_path, upgraded_db)
+    assert HISTORY_SCHEMA_VERSION == 4
+    v14_run = store_snapshot(upgraded_db, analytics, v14_def, source="fixture")
+
+    # Old v13 series stays intact and maps legacy "Not recorded" -> "Missing Name Data" without rewriting SQLite.
+    old_snaps, old_owners, _ = load_history(
+        upgraded_db, source="fixture", definition_hash=v13_def.definition_hash
+    )
+    assert set(old_snaps["run_id"]) == {v13_prepared.run_id}
+    assert old_owners.set_index("owner")["in_the_works_count"].to_dict() == {
+        "Missing Name Data": 2
+    }
+
+    # New v14 series stores both named literal and blank submitter cleanly without PK collision.
+    new_snaps, new_owners, _ = load_history(
+        upgraded_db, source="fixture", definition_hash=v14_def.definition_hash
+    )
+    assert set(new_snaps["run_id"]) == {v14_run}
+    new_map = new_owners.set_index("owner")["in_the_works_count"].to_dict()
+    assert new_map["Missing Name Data (named)"] == 1
+    assert new_map["Missing Name Data"] == 1
+
+    # Raw SQLite still preserves historical v13 rows untouched (no invented historical splits).
+    with sqlite3.connect(upgraded_db) as conn:
+        raw_old = conn.execute(
+            "SELECT owner, in_the_works_count FROM owner_workload_history WHERE run_id = ?",
+            (v13_prepared.run_id,),
+        ).fetchall()
+    assert raw_old == [("Not recorded", 2)]
+
+
+def test_v15_isolates_earlier_v14_history_and_preserves_rollback(tmp_path) -> None:
+    import hashlib
+    import json
+    import shutil
+    from openpyxl import load_workbook
+    from workflow_dashboard.dashboard_content import WORKBOOK
+    from workflow_dashboard.generation import generate_dashboard
+    from workflow_dashboard.history import MetricDefinition, prepare_snapshot, store_prepared_snapshot
+    from workflow_dashboard.normalization import normalize_records
+
+    def _rec(pkg_id: str, owner: object) -> dict[str, object]:
+        return {
+            "packageID": pkg_id,
+            "workflowName": "Transfer Credit",
+            "itemLabel": f"No-Rule Transcript Evaluation | {pkg_id} | U",
+            "stepName": "Transcript Evaluator",
+            "status": "InProgress",
+            "submittedBy": owner,
+            "submissionDate": "2026-10-01T12:00:00Z",
+            "lastActivityDate": "2026-10-02T12:00:00Z",
+        }
+
+    records = [
+        _rec("m1", "Missing Name Data"),
+        _rec("m2", "Missing Name Data"),
+        _rec("m-named", "Missing Name Data (named)"),
+        _rec("m-blank", ""),
+        _rec("m-not-rec", "Not recorded"),
+    ]
+    fixture_path = tmp_path / "fixture.json"
+    db_path = tmp_path / "prior-v14-history.sqlite"
+    config = DashboardConfig(
+        output_dir=tmp_path / "out",
+        history_db_path=db_path,
+        fixture_path=fixture_path,
+    )
+    df = normalize_records(records, config)
+
+    v15_def = build_metric_definition(config, df, source="fixture")
+    assert v15_def.metric_definition_version == 15
+
+    # Seed an earlier pre-release v14 snapshot whose population-dependent collision
+    # labels assigned opposite meanings to (named) and (named 2).
+    prior_v14_payload = v15_def.values
+    prior_v14_payload["metric_definition_version"] = 14
+    prior_v14_payload["metrics"]["submitter_grouping"] = "individual_submitters_and_distinct_missing"
+    prior_v14_json = json.dumps(
+        prior_v14_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    prior_v14_def = MetricDefinition(
+        metric_definition_version=14,
+        definition_json=prior_v14_json,
+        definition_hash=hashlib.sha256(prior_v14_json.encode("utf-8")).hexdigest(),
+    )
+    assert prior_v14_def.definition_hash != v15_def.definition_hash
+
+    prior_analytics = build_analytics(
+        df, config=config, generated_at=pd.Timestamp("2026-10-10T15:00:00Z")
+    )
+    prior_v14_owners = (
+        ("Missing Name Data", 1),
+        ("Missing Name Data (named)", 1),
+        ("Missing Name Data (named 2)", 2),
+        ("Not recorded", 1),
+    )
+    prior_v14_prepared = replace(
+        prepare_snapshot(prior_analytics, prior_v14_def, source="fixture"),
+        owner_counts=prior_v14_owners,
+    )
+    store_prepared_snapshot(db_path, prior_v14_prepared)
+
+    # Upgrade on a copy with identical input on the next day.
+    upgraded_db = tmp_path / "upgraded-history.sqlite"
+    shutil.copy2(db_path, upgraded_db)
+    upgraded_config = replace(config, history_db_path=upgraded_db)
+    result = generate_dashboard(
+        upgraded_config,
+        records,
+        {"pagination_validated": True, "pages_fetched": 1, "records_fetched": len(records)},
+        source="fixture",
+        generated_at=pd.Timestamp("2026-10-11T15:00:00Z"),
+    )
+
+    # The v15 workbook Owner History must ONLY include the new v15 series (no mixed v14 rows).
+    wb = load_workbook(result["outputs"]["excel"], data_only=True)
+    ws = wb[WORKBOOK.sheet_names["owner_history"]]
+    headers = list(next(ws.iter_rows(values_only=True)))
+    date_idx = headers.index("snapshot_date")
+    owner_idx = headers.index("owner")
+    count_idx = headers.index("in_the_works_count")
+    by_date: dict[str, dict[str, int]] = {}
+    for row in list(ws.iter_rows(values_only=True))[1:]:
+        if row[date_idx] is None:
+            continue
+        by_date.setdefault(str(row[date_idx])[:10], {})[str(row[owner_idx])] = int(row[count_idx])
+    assert by_date == {
+        "2026-10-11": {
+            "Missing Name Data": 1,
+            "Missing Name Data (named)": 2,
+            "Missing Name Data (named 2)": 1,
+            "Not recorded": 1,
+        }
+    }
+
+    # Rollback check: prior v14 history stays completely intact in SQLite and still loads
+    # under its own definition hash without rewriting or translating literal "Not recorded".
+    old_snaps, old_owners, _ = load_history(
+        upgraded_db, source="fixture", definition_hash=prior_v14_def.definition_hash
+    )
+    assert set(old_snaps["run_id"]) == {prior_v14_prepared.run_id}
+    assert old_owners.set_index("owner")["in_the_works_count"].to_dict() == dict(prior_v14_owners)
+
+    with sqlite3.connect(upgraded_db) as conn:
+        raw_prior = conn.execute(
+            "SELECT owner, in_the_works_count FROM owner_workload_history WHERE run_id = ? ORDER BY owner",
+            (prior_v14_prepared.run_id,),
+        ).fetchall()
+    assert raw_prior == sorted(prior_v14_owners)

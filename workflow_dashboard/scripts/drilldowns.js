@@ -1,0 +1,292 @@
+(() => {
+  const source = document.getElementById("open-case-drilldown-data");
+  const openCases = source ? JSON.parse(source.textContent) : [];
+
+  const scrollBehavior = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth";
+
+  const scrollToElement = (element, afterScroll) => {
+    window.requestAnimationFrame(() => {
+      element.scrollIntoView({
+        behavior: scrollBehavior(),
+        block: "nearest",
+      });
+      if (afterScroll) afterScroll();
+    });
+  };
+
+  const sortCases = (values) => values.slice().sort((left, right) => {
+    const leftAge = left.age_days === null ? -Infinity : left.age_days;
+    const rightAge = right.age_days === null ? -Infinity : right.age_days;
+    if (rightAge !== leftAge) return rightAge - leftAge;
+    const leftIdle = left.idle_days === null ? -Infinity : left.idle_days;
+    const rightIdle = right.idle_days === null ? -Infinity : right.idle_days;
+    if (rightIdle !== leftIdle) return rightIdle - leftIdle;
+    return left.record_id.localeCompare(right.record_id);
+  });
+
+  const appendCell = (row, value) => {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    row.appendChild(cell);
+  };
+
+  const createOpenCaseDrilldown = ({
+    card,
+    sectionId,
+    filterAttr,
+    matchField,
+    closeOnEmpty = false,
+    onSelect,
+    onEmpty,
+    onClose,
+  }) => {
+    const drilldown = document.getElementById(sectionId);
+    const title = document.getElementById(sectionId + "-title");
+    const summary = document.getElementById(sectionId + "-summary");
+    const rowsBody = document.getElementById(sectionId + "-rows");
+    const clearButton = document.getElementById(sectionId + "-clear");
+    if (!drilldown || !title || !summary || !rowsBody) return null;
+
+    const filterButtons = Array.from(card.querySelectorAll(`[${filterAttr}]`));
+    const backlogDays = drilldown.dataset.backlogDays || "";
+    let selectedGroup = null;
+
+    const close = (restoreFocus) => {
+      const prevGroup = selectedGroup;
+      selectedGroup = null;
+      drilldown.hidden = true;
+      rowsBody.replaceChildren();
+      if (onClose) onClose(prevGroup, restoreFocus);
+    };
+
+    const render = (groupValue, filter, shouldScroll) => {
+      const groupCases = openCases.filter((item) => item[matchField] === groupValue);
+      if (closeOnEmpty && !groupCases.length) {
+        selectedGroup = null;
+        drilldown.hidden = true;
+        rowsBody.replaceChildren();
+        if (onEmpty) onEmpty(groupValue);
+        return;
+      }
+      const backlogCases = groupCases.filter((item) => item.is_backlog);
+      const chosenFilter = filter === "backlog" && backlogCases.length > 0 ? "backlog" : "all";
+      const visible = sortCases(chosenFilter === "backlog" ? backlogCases : groupCases);
+      selectedGroup = groupValue;
+
+      rowsBody.replaceChildren();
+      visible.forEach((record) => {
+        const row = document.createElement("tr");
+        appendCell(row, record.record_id);
+        appendCell(row, record.item_label);
+        appendCell(row, record.step_name);
+        appendCell(row, record.age_label);
+        appendCell(row, record.idle_label);
+        appendCell(row, record.last_activity_at);
+        rowsBody.appendChild(row);
+      });
+
+      filterButtons.forEach((button) => {
+        const mode = button.getAttribute(filterAttr);
+        if (mode === "all") {
+          button.textContent = `All open (${groupCases.length.toLocaleString()})`;
+          button.disabled = groupCases.length === 0;
+        } else {
+          button.textContent = `Backlog (>${backlogDays} days) (${backlogCases.length.toLocaleString()})`;
+          button.disabled = backlogCases.length === 0;
+        }
+        button.setAttribute("aria-pressed", String(mode === chosenFilter));
+      });
+
+      title.textContent = groupValue;
+      summary.textContent =
+        chosenFilter === "backlog"
+          ? `Showing ${visible.length.toLocaleString()} backlog case${visible.length === 1 ? "" : "s"} of ${groupCases.length.toLocaleString()} open`
+          : `${visible.length.toLocaleString()} open case${visible.length === 1 ? "" : "s"} · ${backlogCases.length.toLocaleString()} in backlog`;
+      drilldown.hidden = false;
+      if (onSelect) onSelect(groupValue);
+      if (shouldScroll) scrollToElement(drilldown);
+    };
+
+    filterButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!selectedGroup || button.disabled) return;
+        render(selectedGroup, button.getAttribute(filterAttr), false);
+      });
+    });
+
+    if (clearButton) {
+      clearButton.addEventListener("click", () => close(true));
+    }
+
+    return {
+      render,
+      close,
+      getSelected: () => selectedGroup,
+    };
+  };
+
+  // Evaluation Types table sorting and open-case drilldown
+  (() => {
+    const card = document.getElementById("evaluation-type-summary-table");
+    if (!card) return;
+    const table = card.querySelector(".evaluation-type-table");
+    const tbody = table && table.querySelector("tbody");
+    const sortButtons = Array.from(card.querySelectorAll(".table-sort-button"));
+
+    const attrName = (key) => "data-sort-" + key;
+
+    const sortTable = (key, type, direction) => {
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll("tr"));
+      rows.sort((left, right) => {
+        const rawLeft = left.getAttribute(attrName(key)) || "";
+        const rawRight = right.getAttribute(attrName(key)) || "";
+        if (type === "number") {
+          const leftMissing = rawLeft === "";
+          const rightMissing = rawRight === "";
+          if (leftMissing && rightMissing) {
+            return (left.getAttribute("data-sort-type") || "").localeCompare(
+              right.getAttribute("data-sort-type") || ""
+            );
+          }
+          if (leftMissing) return 1;
+          if (rightMissing) return -1;
+          const diff = Number(rawLeft) - Number(rawRight);
+          if (diff !== 0) return direction === "ascending" ? diff : -diff;
+        } else {
+          const diff = rawLeft.localeCompare(rawRight);
+          if (diff !== 0) return direction === "ascending" ? diff : -diff;
+        }
+        return (left.getAttribute("data-sort-type") || "").localeCompare(
+          right.getAttribute("data-sort-type") || ""
+        );
+      });
+      rows.forEach((row) => tbody.appendChild(row));
+      sortButtons.forEach((button) => {
+        const header = button.closest("th");
+        if (!header) return;
+        header.setAttribute(
+          "aria-sort",
+          button.dataset.sortKey === key ? direction : "none"
+        );
+      });
+    };
+
+    sortButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        const header = button.closest("th");
+        const current = header ? header.getAttribute("aria-sort") : "none";
+        const key = button.dataset.sortKey;
+        const type = button.dataset.sortType;
+        let next;
+        if (current === "none") {
+          next = type === "text" ? "ascending" : "descending";
+        } else {
+          next = current === "descending" ? "ascending" : "descending";
+        }
+        sortTable(key, type, next);
+      });
+    });
+
+    const syncRowSelection = (activeType) => {
+      if (!tbody) return;
+      tbody.querySelectorAll("tr").forEach((row) => {
+        const isSelected = activeType !== null && row.dataset.evalType === activeType;
+        row.classList.toggle("is-selected", isSelected);
+        const trigger = row.querySelector(".eval-type-trigger");
+        if (trigger) trigger.setAttribute("aria-expanded", String(isSelected));
+      });
+    };
+
+    const controller = createOpenCaseDrilldown({
+      card,
+      sectionId: "evaluation-type-drilldown",
+      filterAttr: "data-eval-filter",
+      matchField: "evaluation_type",
+      onSelect: (evalType) => syncRowSelection(evalType),
+      onClose: (prevType, restoreFocus) => {
+        syncRowSelection(null);
+        if (restoreFocus && prevType && tbody) {
+          const trigger = Array.from(tbody.querySelectorAll(".eval-type-trigger")).find(
+            (button) => button.dataset.evalType === prevType
+          );
+          if (trigger) trigger.focus({ preventScroll: true });
+        }
+      },
+    });
+    if (!controller || !tbody) return;
+
+    tbody.addEventListener("click", (event) => {
+      const trigger = event.target.closest(".eval-type-trigger");
+      if (trigger) {
+        const type = trigger.dataset.evalType;
+        if (controller.getSelected() === type) controller.close(false);
+        else controller.render(type, "all", true);
+        return;
+      }
+      if (window.getSelection && String(window.getSelection()).trim()) return;
+      const row = event.target.closest('tr[data-clickable="true"]');
+      if (!row) return;
+      const type = row.dataset.evalType;
+      if (controller.getSelected() === type) controller.close(false);
+      else controller.render(type, "all", true);
+    });
+  })();
+
+  // Submission Activity staff-volume open-case drilldown
+  (() => {
+    const card = document.getElementById("staff-volume-card");
+    if (!card) return;
+    const plotId = "plot-submitted-by-workload";
+    const select = document.getElementById("staff-volume-inspect");
+    const status = document.getElementById("staff-volume-status");
+
+    const controller = createOpenCaseDrilldown({
+      card,
+      sectionId: "staff-volume-drilldown",
+      filterAttr: "data-staff-filter",
+      matchField: "owner",
+      closeOnEmpty: true,
+      onSelect: (owner) => {
+        if (status) status.textContent = "";
+        if (select) select.value = owner;
+      },
+      onEmpty: (owner) => {
+        if (select) select.value = "";
+        if (status) status.textContent = `All cases for ${owner} are completed`;
+      },
+      onClose: (_prevOwner, restoreFocus) => {
+        if (select) select.value = "";
+        if (status) status.textContent = "";
+        if (restoreFocus && select) select.focus({ preventScroll: true });
+      },
+    });
+    if (!controller) return;
+
+    if (select) {
+      select.addEventListener("change", () => {
+        if (!select.value) controller.close(false);
+        else controller.render(select.value, "all", true);
+      });
+    }
+
+    const boundPlots = new WeakSet();
+    const bindPlotClick = () => {
+      const plot = document.getElementById(plotId);
+      if (!plot || typeof plot.on !== "function" || boundPlots.has(plot)) return;
+      boundPlots.add(plot);
+      plot.on("plotly_click", (event) => {
+        const point = event.points && event.points[0];
+        const owner = point && point.customdata && point.customdata[0];
+        if (!owner) return;
+        if (controller.getSelected() === String(owner)) controller.close(false);
+        else controller.render(String(owner), "all", true);
+      });
+    };
+    bindPlotClick();
+    document.addEventListener("dashboard-chart-ready", bindPlotClick);
+  })();
+})();

@@ -4,16 +4,16 @@ import pandas as pd
 import pytest
 
 from workflow_dashboard.analytics import (
-    _evaluation_type,
     _evaluation_type_summary,
     build_analytics,
+    parse_evaluation_type,
 )
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import (
-    _evaluation_type_card,
-    _evaluation_type_count_pill,
-    _evaluation_type_summary_html,
-    render_dashboard,
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_sections import (
+    evaluation_type_card as _evaluation_type_card,
+    evaluation_type_count_pill as _evaluation_type_count_pill,
+    evaluation_type_summary_html as _evaluation_type_summary_html,
 )
 from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
 from .test_dashboard_interactions import _settled
@@ -111,15 +111,15 @@ def _summary(
 
 def test_evaluation_type_parser_uses_only_the_first_of_three_clean_parts() -> None:
     assert (
-        _evaluation_type(
+        parse_evaluation_type(
             " Continuing Student Transcript Evaluation | Private Person | Private College "
         )
         == "Continuing Student"
     )
-    assert _evaluation_type("No-Rule | Private Person | Private College") == "No-Rule"
-    assert _evaluation_type("Missing separators") == "Unclassified"
-    assert _evaluation_type("Type | | College") == "Unclassified"
-    assert _evaluation_type(None) == "Unclassified"
+    assert parse_evaluation_type("No-Rule | Private Person | Private College") == "No-Rule"
+    assert parse_evaluation_type("Missing separators") == "Unclassified"
+    assert parse_evaluation_type("Type | | College") == "Unclassified"
+    assert parse_evaluation_type(None) == "Unclassified"
 
 
 def test_evaluation_type_summary_calculates_inventory_backlog_and_medians() -> None:
@@ -291,7 +291,11 @@ def test_single_type_summary_omits_footer_and_formats_partial_coverage() -> None
     assert _evaluation_type_count_pill(single) == "1 type · 2,000 cases"
 
 
-def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> None:
+def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty(
+    tmp_path,
+) -> None:
+    from workflow_dashboard.dashboard_html import render_dashboard
+
     df = _packages()
     df["step_name"] = "Transcript Evaluator"
     df["status"] = "InProgress"
@@ -311,10 +315,26 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     assert 'id="evaluation-type-drilldown"' in card_html
     assert 'data-eval-filter="all"' in card_html
     assert 'data-eval-filter="backlog"' in card_html
+    assert 'id="evaluation-type-drilldown-data"' not in card_html
+
+    report_html = render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "eval-shared.html",
+    ).read_text(encoding="utf-8")
+    assert report_html.count('id="open-case-drilldown-data"') == 1
+    assert 'id="evaluation-type-drilldown-data"' not in report_html
+    assert 'id="staff-volume-drilldown-data"' not in report_html
+    assert report_html.index('id="open-case-drilldown-data"') < report_html.index('id="evaluation-types-panel"')
+    assert report_html.index('id="open-case-drilldown-data"') < report_html.index('id="staff-panel"')
+    risk_slice = report_html.split('id="risk-panel"', 1)[1].split('id="evaluation-types-panel"', 1)[0]
+    assert 'id="open-case-drilldown-data"' not in risk_slice
     payload = json.loads(
-        card_html.split('id="evaluation-type-drilldown-data">')[1].split("</script>")[0]
+        report_html.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
     )
-    assert len(payload) == 4  # 4 open cases in _packages()
+    assert len(payload) == 4  # 4 open cases in _packages(), zero completed records
     by_id = {item["record_id"]: item for item in payload}
     assert by_id["nr-open-old"]["evaluation_type"] == "No-Rule"
     assert by_id["nr-open-old"]["is_backlog"] is True
@@ -334,6 +354,18 @@ def test_evaluation_type_card_embeds_open_case_drilldown_and_handles_empty() -> 
     assert "Included statuses: Needs Review, In Progress, Completed" in empty_card
     assert 'id="evaluation-type-drilldown"' not in empty_card
     assert _evaluation_type_count_pill(pd.DataFrame()) == "0 cases"
+
+    empty_report = render_dashboard(
+        df=df.iloc[0:0],
+        analytics=empty_analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "empty-shared.html",
+    ).read_text(encoding="utf-8")
+    assert empty_report.count('id="open-case-drilldown-data"') == 1
+    assert json.loads(
+        empty_report.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    ) == []
 
 
 @pytest.mark.parametrize("width", [1440, 1024, 720, 390])
@@ -402,3 +434,259 @@ def test_evaluation_type_meta_row_never_overlaps_across_viewports_and_print(
         assert print_state["hintHidden"]
         assert print_state["scopeVisible"]
         assert print_state["scopeAboveTable"]
+
+
+def test_prepare_evaluation_summary_and_observations_preserve_inputs_and_coverage(
+    tmp_path,
+) -> None:
+    from workflow_dashboard.dashboard_views import (
+        prepare_evaluation_summary,
+        prepare_observations,
+    )
+
+    packages = _packages()
+    packages.index = pd.Index([5, 11, 22, 33, 44, 55, 66, 77])
+    packages.attrs["marker"] = "keep"
+    original_packages = packages.copy(deep=True)
+    config = DashboardConfig(old_age_days=20, stale_idle_days=4)
+    analytics = build_analytics(
+        packages, config=config, generated_at=pd.Timestamp("2026-07-30T16:00:00Z")
+    )
+    summary = analytics.chart_tables["evaluation_type_summary"]
+    original_summary = summary.copy(deep=True)
+    original_summary_attrs = dict(summary.attrs)
+    original_exceptions = analytics.exceptions.copy(deep=True)
+    original_exceptions_attrs = dict(analytics.exceptions.attrs)
+
+    eval_view = prepare_evaluation_summary(summary)
+    assert eval_view.type_count == 4
+    assert eval_view.total_cases == 8
+    assert eval_view.totals is not None
+    assert eval_view.totals.total_count == 8
+    assert eval_view.totals.open_count == 4
+    assert eval_view.totals.completed_count == 4
+    assert eval_view.totals.open_age_valid_count == 3
+    assert eval_view.totals.median_open_age_days is None
+    assert eval_view.totals.completion_valid_count == 3
+    assert eval_view.totals.median_completion_days is None
+
+    # Single-type sliced summary uses sliced row counts (not stale attrs) and omits footer totals.
+    sliced_single = summary.iloc[:1].copy()
+    single_view = prepare_evaluation_summary(sliced_single)
+    assert single_view.type_count == 1
+    assert single_view.total_cases == int(sliced_single["total_count"].iloc[0])
+    assert _evaluation_type_count_pill(sliced_single) == f"1 type · {single_view.total_cases:,} cases"
+    assert single_view.totals is None
+    empty_view = prepare_evaluation_summary(summary.iloc[:0].copy())
+    assert empty_view.type_count == 0
+    assert empty_view.rows == ()
+    assert empty_view.totals is None
+
+    obs_view = prepare_observations(analytics, df=packages)
+    assert obs_view.presentation.old_age_days == 20
+    assert obs_view.presentation.stale_idle_days == 4
+    render_dashboard(
+        df=packages,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "task08.html",
+    )
+
+    pd.testing.assert_frame_equal(packages, original_packages)
+    assert packages.attrs == {"marker": "keep"}
+    pd.testing.assert_frame_equal(summary, original_summary)
+    assert summary.attrs == original_summary_attrs
+    pd.testing.assert_frame_equal(analytics.exceptions, original_exceptions)
+    assert analytics.exceptions.attrs == original_exceptions_attrs
+
+
+def test_prepare_open_case_rows_reconciles_nonconsecutive_indexes_nulls_and_risk_separation(
+    tmp_path,
+) -> None:
+    from workflow_dashboard.dashboard_content import MISSING_SUBMITTER
+    from workflow_dashboard.dashboard_html import render_dashboard
+    from workflow_dashboard.dashboard_views import (
+        OPEN_CASE_FIELDS,
+        prepare_open_case_rows,
+        prepare_staff_volume,
+    )
+
+    generated_at = pd.Timestamp("2026-07-30T16:00:00Z")
+    df = pd.DataFrame(
+        [
+            {
+                "record_id": "done-first",
+                "item_label": "No-Rule | Person A | College A",
+                "step_name": "End",
+                "status": "Completed",
+                "owner": "Alex Smith",
+                "is_terminal": True,
+                "submitted_at": "2026-07-01T12:00:00Z",
+                "last_activity_at": "2026-07-10T12:00:00Z",
+                "age_days": 9.0,
+                "idle_days": 0.0,
+                "internal_notes": "never-export-me",
+            },
+            {
+                "record_id": "open-backlog",
+                "item_label": "No-Rule | Person B | College B",
+                "step_name": "Transcript Evaluator",
+                "status": "InProgress",
+                "owner": "alex smith",
+                "is_terminal": False,
+                "submitted_at": "2026-07-10T16:00:00Z",
+                "last_activity_at": "2026-07-28T16:00:00Z",
+                "age_days": 20.0,
+                "idle_days": 2.0,
+                "internal_notes": "never-export-me",
+            },
+            {
+                "record_id": "open-fresh",
+                "item_label": "Military Transcript Evaluation | Person C | College C",
+                "step_name": "Registrar Review",
+                "status": "InProgress",
+                "owner": "Staff Member B",
+                "is_terminal": False,
+                "submitted_at": "2026-07-27T16:00:00Z",
+                "last_activity_at": "2026-07-29T16:00:00Z",
+                "age_days": 3.0,
+                "idle_days": 1.0,
+                "internal_notes": "never-export-me",
+            },
+            {
+                "record_id": "  ",
+                "item_label": None,
+                "step_name": None,
+                "status": "InProgress",
+                "owner": None,
+                "is_terminal": False,
+                "submitted_at": pd.NaT,
+                "last_activity_at": pd.NaT,
+                "age_days": float("nan"),
+                "idle_days": float("nan"),
+                "internal_notes": "never-export-me",
+            },
+        ],
+        index=pd.Index([101, 205, 309, 412]),
+    )
+    df.attrs["source_marker"] = "untouched"
+    original_df = df.copy(deep=True)
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(backlog_age_days=7.0),
+        generated_at=generated_at,
+    )
+    original_open = analytics.in_the_works.copy(deep=True)
+    original_backlog = analytics.backlog.copy(deep=True)
+    staff_volume = prepare_staff_volume(analytics, df)
+
+    rows = prepare_open_case_rows(analytics, staff_volume=staff_volume, df=df)
+    assert len(rows) == 3
+    assert [row.record_id for row in rows] == ["open-backlog", "open-fresh", "Missing"]
+    assert all(tuple(row.to_dict().keys()) == OPEN_CASE_FIELDS for row in rows)
+
+    by_id = {row.record_id: row for row in rows}
+    assert by_id["open-backlog"].is_backlog is True
+    assert by_id["open-backlog"].evaluation_type == "No-Rule"
+    assert by_id["open-backlog"].owner == "Alex Smith"
+    assert by_id["open-backlog"].age_days == pytest.approx(20.0)
+    assert by_id["open-backlog"].idle_days == pytest.approx(2.0)
+    assert by_id["open-backlog"].age_label == "20.0 days"
+    assert by_id["open-backlog"].idle_label == "2.0 days"
+
+    assert by_id["open-fresh"].is_backlog is False
+    assert by_id["open-fresh"].evaluation_type == "Military"
+    assert by_id["open-fresh"].owner == "Staff Member B"
+
+    null_row = by_id["Missing"]
+    assert null_row.is_backlog is False
+    assert null_row.evaluation_type == "Unclassified"
+    assert null_row.item_label == ""
+    assert null_row.step_name == "No step"
+    assert null_row.owner == MISSING_SUBMITTER
+    assert null_row.age_days is None
+    assert null_row.idle_days is None
+    assert null_row.age_label == "—"
+    assert null_row.idle_label == "—"
+    assert null_row.last_activity_at == ""
+
+    report_path = tmp_path / "open-case-rows.html"
+    render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=report_path,
+    )
+    markup = report_path.read_text(encoding="utf-8")
+    assert markup.count('id="open-case-drilldown-data"') == 1
+    assert 'id="evaluation-type-drilldown-data"' not in markup
+    assert 'id="staff-volume-drilldown-data"' not in markup
+    shared_payload = json.loads(
+        markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    )
+    risk_payload = json.loads(
+        markup.split('id="age-idle-action-data">')[1].split("</script>")[0]
+    )
+
+    assert shared_payload == [row.to_dict() for row in rows]
+    assert "never-export-me" not in markup
+    assert len(risk_payload) == 2  # Null-timing open case excluded from Risk
+    for risk_row in risk_payload:
+        assert "owner" not in risk_row
+        assert "evaluation_type" not in risk_row
+        assert "is_backlog" not in risk_row
+
+    pd.testing.assert_frame_equal(df, original_df)
+    assert df.attrs == {"source_marker": "untouched"}
+    pd.testing.assert_frame_equal(analytics.in_the_works, original_open)
+    pd.testing.assert_frame_equal(analytics.backlog, original_backlog)
+
+
+def test_shared_open_case_payload_round_trips_special_characters_safely(tmp_path) -> None:
+    from workflow_dashboard.dashboard_html import render_dashboard
+
+    tricky_label = 'No-Rule | O\'Brien & "Lee" </script> <img src=x> — Café | Uni'
+    tricky_owner = 'Renée O\'Connor & <Alex> </script>'
+    df = pd.DataFrame(
+        [
+            {
+                "record_id": 'pkg-"<&>"-1',
+                "item_label": tricky_label,
+                "step_name": "Review & <Verify>",
+                "status": "InProgress",
+                "owner": tricky_owner,
+                "is_terminal": False,
+                "submitted_at": "2026-07-10T16:00:00Z",
+                "last_activity_at": "2026-07-28T16:00:00Z",
+                "age_days": 20.0,
+                "idle_days": 2.0,
+            }
+        ]
+    )
+    analytics = build_analytics(
+        df,
+        config=DashboardConfig(backlog_age_days=7.0),
+        generated_at=pd.Timestamp("2026-07-30T16:00:00Z"),
+    )
+    markup = render_dashboard(
+        df=df,
+        analytics=analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / "special-chars.html",
+    ).read_text(encoding="utf-8")
+
+    raw_json_fragment = markup.split('id="open-case-drilldown-data">')[1].split("</script>")[0]
+    assert "</script>" not in raw_json_fragment.lower()
+    assert "<" not in raw_json_fragment
+    assert ">" not in raw_json_fragment
+    assert "&" not in raw_json_fragment
+
+    payload = json.loads(raw_json_fragment)
+    assert len(payload) == 1
+    assert payload[0]["record_id"] == 'pkg-"<&>"-1'
+    assert payload[0]["item_label"] == tricky_label
+    assert payload[0]["step_name"] == "Review & <Verify>"
+    assert payload[0]["owner"] == tricky_owner

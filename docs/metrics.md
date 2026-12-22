@@ -21,10 +21,26 @@ timestamps use UTC.
 
 Staff views group eligible cases by original submitter, merging names that
 differ only in capitalization or whitespace. Blank submitters map to
-`Missing Name Data` and appear below named staff. Dated submission activity
-uses only cases with valid submission dates and applies square-root intensity
-scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and desktop `team_members`
-remain supported configuration settings.
+`Missing Name Data` and appear below named staff. Non-blank submitter text in
+the `Missing Name Data` collision family is mapped with a reversible,
+population-independent shift (case- and whitespace-insensitively): literal
+`Missing Name Data` maps to `Missing Name Data (named)`, literal
+`Missing Name Data (named)` maps to `Missing Name Data (named 2)`, and literal
+`Missing Name Data (named N)` (for a canonical ASCII decimal integer `N >= 2`
+without leading zeros) maps to `Missing Name Data (named N+1)` via decimal
+string increment. Other literal text, including suffixes containing leading
+zeros or non-ASCII digits, is left unchanged. This guarantees blank and named
+submitters never merge and keep stable historical identities across snapshots
+even when other names appear or disappear, while raw source CSV exports remain
+unchanged.
+Dated submission activity uses only cases with valid submission dates and applies
+square-root intensity scaling across the heatmap. `WORKFLOW_TEAM_MEMBERS` and
+desktop `team_members` remain supported configuration settings.
+
+Submission Activity metrics reflect case submission records returned by the API
+and are not a measure of employee productivity: counts attribute each case to
+its original submitter rather than to everyone who reviewed, processed, or
+completed it.
 
 ## Historical trend definitions
 
@@ -40,6 +56,21 @@ share the existing series, and workbook sheet names, CSV columns, metric keys,
 source statuses, and environment variables remain stable across wording changes.
 Schema versions are independent; archive incompatible databases before running
 a new version, which rejects them without modifying the file.
+
+### Metric definition v15 upgrade and rollback behavior
+
+Metric definition v15 (`submitter_grouping = individual_submitters_and_stable_distinct_missing`)
+starts a fresh historical trend series on the first v15 run, even when a dataset
+contains no ambiguous submitter names. Previous v13 snapshots and any earlier
+pre-release v14 snapshots (`submitter_grouping = individual_submitters_and_distinct_missing`,
+which used population-dependent collision labels) remain untouched in SQLite
+under their original definition hashes rather than being deleted, rewritten, or
+merged across incompatible definitions. Rolling back to an earlier v13 or v14
+release resumes reading its own prior series without data loss. Legacy
+`Not recorded` owner translation applies only to pre-v14 snapshots
+(`metric_definition_version <= 13`), so a real submitter named `Not recorded`
+remains distinct from blank submitters in v14 and v15+ exports and reloaded
+history.
 
 ## Numeric precision and invalid timing
 

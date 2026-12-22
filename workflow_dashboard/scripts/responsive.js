@@ -1,7 +1,3 @@
-"""Responsive disclosures enhance the readable, fully expanded report."""
-
-RESPONSIVE_SCRIPT = """
-<script>
 (() => {
   const mobile = matchMedia('(max-width: 900px)');
   const toggle = document.getElementById('toggle-report-navigation');
@@ -49,5 +45,3 @@ RESPONSIVE_SCRIPT = """
   mobile.addEventListener('change', apply);
   apply(); label();
 })();
-</script>
-"""

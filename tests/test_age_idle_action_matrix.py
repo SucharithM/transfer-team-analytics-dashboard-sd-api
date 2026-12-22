@@ -9,10 +9,12 @@ from workflow_dashboard.analytics import (
     build_analytics,
 )
 from workflow_dashboard.config import DashboardConfig
-from workflow_dashboard.dashboard_html import (
-    _age_idle_action_matrix_chart,
-    _age_idle_action_matrix_card,
-    render_dashboard,
+from workflow_dashboard.charts.risk import (
+    age_idle_action_matrix_chart as _age_idle_action_matrix_chart,
+)
+from workflow_dashboard.dashboard_html import render_dashboard
+from workflow_dashboard.dashboard_sections import (
+    age_idle_action_matrix_card as _age_idle_action_matrix_card,
 )
 from workflow_dashboard.normalization import normalize_records
 
@@ -287,7 +289,9 @@ def test_dashboard_drilldown_is_hidden_and_contains_only_safe_fields(
 def test_risk_scatter_uses_role_tonal_palette_and_svg_legend_swatches() -> None:
     from workflow_dashboard import theme
     from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
-    from workflow_dashboard.dashboard_html import _chart_category_list
+    from workflow_dashboard.dashboard_components import (
+        chart_category_list as _chart_category_list,
+    )
 
     cases = [
         _case(f"case-{idx}", age_days=idx + 2, idle_days=idx + 1, step_name=step)

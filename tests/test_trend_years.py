@@ -10,12 +10,20 @@ import pytest
 from playwright.sync_api import expect
 
 from workflow_dashboard.analytics import _closed_by_month, _daily_closures
-from workflow_dashboard.dashboard_html import (
-    _closed_by_month_trend, _daily_closures_chart, _empty_figure,
-    _line_chart, _recent_closures_chart, _trend_controls, _trend_views,
-    render_dashboard,
+from workflow_dashboard.charts.common import empty_figure as _empty_figure
+from workflow_dashboard.charts.trends import (
+    closed_by_month_trend as _closed_by_month_trend,
+    daily_closures_chart as _daily_closures_chart,
+    line_chart as _line_chart,
+    recent_closures_chart as _recent_closures_chart,
+    trend_views as _trend_views,
 )
+from workflow_dashboard.dashboard_components import (
+    trend_controls as _trend_controls,
+)
+from workflow_dashboard.dashboard_html import render_dashboard
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
+from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import _open, browser, page  # noqa: F401
 
 
@@ -286,3 +294,236 @@ def test_monthly_labels_clear_the_title_and_fit_after_year_changes(page, tmp_pat
     artifact_dir = os.environ.get('DASHBOARD_PDF_ARTIFACT_DIR')
     if artifact_dir:
         plot.screenshot(path=str(Path(artifact_dir) / f'monthly-labels-{width}.png'))
+
+
+def test_browser_probes_isolate_react_and_resize_overrides(page, tmp_path):
+    install_browser_probes(page)
+    _open(page, _report(tmp_path / 'probe-trends.html'))
+    _select_tab(page, 'trends-panel')
+
+    # Manual release on Plotly.react
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' })"
+    )
+    group = page.locator('[aria-label="Year for Cases completed by month"]')
+    group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length === 1"
+    )
+    assert group.get_by_role('button', name='2027', exact=True).get_attribute('aria-pressed') == 'true'
+    page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')")
+    expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+
+    # Rejection and synchronous throw modes are isolated to single calls.
+    result = page.evaluate(
+        """async () => {
+          const plot = document.getElementById('plot-closed-by-month');
+          window.__dashboardProbe.plotly.setRule('resize', 'plot-closed-by-month', { mode: 'reject', message: 'resize boom' });
+          let resizeErr = null;
+          try { await Plotly.Plots.resize(plot); } catch (e) { resizeErr = e.message; }
+
+          window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'throwSync', message: 'sync boom' });
+          let syncErr = null;
+          try { Plotly.react(plot, plot.data, plot.layout, plot._context); } catch (e) { syncErr = e.message; }
+
+          // Next call passes cleanly without lingering override.
+          await Plotly.Plots.resize(plot);
+          return { resizeErr, syncErr };
+        }"""
+    )
+    assert result == {'resizeErr': 'resize boom', 'syncErr': 'sync boom'}
+
+
+def test_trend_sync_throw_and_monthly_legend_recovery(page, tmp_path):
+    install_browser_probes(page)
+    _open(page, _report(tmp_path / 'trend-recovery.html'))
+    _select_tab(page, 'trends-panel')
+
+    monthly_card = page.locator('#plot-closed-by-month').locator('xpath=ancestor::div[contains(@class,"chart-container")]')
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    daily_group = page.locator('[aria-label="Year for Daily completed cases"]')
+
+    # Synchronous throw during Plotly.react clears aria-busy, preserves 2027 + MTD legend, and leaves neighbors untouched.
+    page.evaluate(
+        "() => window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'throwSync', message: 'sync throw' })"
+    )
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => document.querySelector('[aria-label=\"Year for Cases completed by month\"]').getAttribute('aria-busy') === null"
+    )
+    expect(monthly_group.get_by_role('button', name='2027', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('5 completed across 1 month')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() != ''
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.dataset.pdfReady') == 'true'
+
+    # Neighbor chart remains completely independent and interactive.
+    daily_group.get_by_role('button', name='2026', exact=True).click()
+    expect(daily_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+
+    # Retry succeeds and hides MTD legend for 2026, then All years restores MTD legend.
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_hidden()
+    expect(monthly_card.locator('[data-trend-summary]')).to_contain_text('12 completed across 1 month')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() == ''
+
+    monthly_group.get_by_role('button', name='All years', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
+
+
+def test_hung_chart_update_retires_rebuilds_element_and_ignores_late_completion(page, tmp_path):
+    install_browser_probes(page, clock=True)
+    _open(page, _report(tmp_path / 'hung-update.html'))
+    _select_tab(page, 'trends-panel')
+
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    # Hold Plotly.react indefinitely before calling original (simulates a stalled update).
+    page.evaluate(
+        """() => {
+          window.__originalMonthlyEl = document.getElementById('plot-closed-by-month');
+          window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' });
+        }"""
+    )
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length === 1"
+    )
+    assert monthly_group.get_attribute('aria-busy') == 'true'
+
+    # Advance past the chart update deadline (15s): attempt must retire, isolate old node, rebuild 2027, and unlock UI.
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        """() => document.querySelector('[aria-label="Year for Cases completed by month"]').getAttribute('aria-busy') === null &&
+          document.getElementById('plot-closed-by-month').dataset.pdfReady === 'true'"""
+    )
+    isolated = page.evaluate(
+        """() => {
+          const live = document.getElementById('plot-closed-by-month');
+          return {
+            replaced: live !== window.__originalMonthlyEl,
+            oldDetached: !window.__originalMonthlyEl.isConnected,
+            oldId: window.__originalMonthlyEl.id,
+            liveTicks: live.layout.xaxis.ticktext,
+          };
+        }"""
+    )
+    assert isolated == {
+        'replaced': True,
+        'oldDetached': True,
+        'oldId': '',
+        'liveTicks': ['Jan 27 (MTD)'],
+    }
+    expect(monthly_group.get_by_role('button', name='2027', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert monthly_group.locator('[role="status"]').inner_text().strip() != ''
+
+    # Retry succeeds (switches to All years) and print must NOT be blocked by the abandoned promise.
+    monthly_group.get_by_role('button', name='All years', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.data[0].x.length') == 2
+
+    # Releasing the old abandoned call after retry MUST NOT overwrite live plot, button, status, or readiness.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(monthly_group.get_by_role('button', name='All years', exact=True)).to_have_attribute('aria-pressed', 'true')
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.data[0].x.length') == 2
+    assert page.locator('#plot-closed-by-month').evaluate('p => p.dataset.pdfReady') == 'true'
+    assert monthly_group.locator('[role="status"]').inner_text().strip() == ''
+
+    # Save PDF succeeds immediately without waiting on the abandoned promise.
+    page.locator('#save-pdf').click()
+    page.wait_for_function("() => window.printCalls === 1")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(page.locator('#save-pdf')).to_be_enabled()
+
+
+def test_timed_out_recovery_rebuild_isolates_node_and_allows_clean_retry(page, tmp_path):
+    install_browser_probes(page, clock=True)
+    _open(page, _report(tmp_path / 'hung-recovery.html'))
+    _select_tab(page, 'trends-panel')
+
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    # Hold BOTH the primary react AND the recovery newPlot past their 15s deadlines.
+    page.evaluate(
+        """() => {
+          window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' });
+          window.__dashboardProbe.plotly.setRule('newPlot', 'plot-closed-by-month', { mode: 'holdBefore' });
+        }"""
+    )
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length === 1"
+    )
+    # First timeout retires primary react and launches recovery newPlot (which also hangs).
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        "() => window.__dashboardProbe.plotly.pending('newPlot', 'plot-closed-by-month').length === 1"
+    )
+    # Second timeout must isolate the hung recovery node too and unlock controls in error state.
+    page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+    page.wait_for_function(
+        """() => document.querySelector('[aria-label="Year for Cases completed by month"]').getAttribute('aria-busy') === null &&
+          document.getElementById('plot-closed-by-month').dataset.periodError === 'true'"""
+    )
+
+    # Retry succeeds on the clean replacement target (switches to 2026).
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+    page.wait_for_function(
+        "() => document.getElementById('plot-closed-by-month').dataset.pdfReady === 'true'"
+    )
+
+    # Releasing BOTH abandoned calls (old react + old recovery newPlot) must NOT overwrite 2026.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')") == 1
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('newPlot', 'plot-closed-by-month')") == 1
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => document.getElementById('plot-closed-by-month').layout.xaxis.ticktext") == ['Dec 26']
+    assert page.evaluate("() => document.getElementById('plot-closed-by-month').dataset.pdfReady") == 'true'
+
+    page.locator('#save-pdf').click()
+    page.wait_for_function("() => window.printCalls === 1")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+
+def test_repeated_timed_out_chart_rebuilds_release_detached_plots_and_resize_listeners(page, tmp_path):
+    install_browser_probes(page, clock=True, track_resize_listeners=True)
+    _open(page, _report(tmp_path / 'listener-cleanup.html'))
+    _select_tab(page, 'trends-panel')
+
+    baseline = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
+    assert baseline > 0
+
+    monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
+    for _ in range(3):
+        page.evaluate(
+            "() => window.__dashboardProbe.plotly.setRule('react', 'plot-closed-by-month', { mode: 'holdBefore' })"
+        )
+        monthly_group.get_by_role('button', name='2026', exact=True).click()
+        page.wait_for_function(
+            "() => window.__dashboardProbe.plotly.pending('react', 'plot-closed-by-month').length >= 1"
+        )
+        page.evaluate("() => window.__dashboardProbe.clock.advance(16000)")
+        page.wait_for_function(
+            """() => document.querySelector('[aria-label="Year for Cases completed by month"]').getAttribute('aria-busy') === null &&
+              document.getElementById('plot-closed-by-month').dataset.pdfReady === 'true'"""
+        )
+        assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline
+
+    # Releasing all 3 abandoned operations + resizing window must keep listener count at baseline.
+    assert page.evaluate("() => window.__dashboardProbe.plotly.releaseMatching('react', 'plot-closed-by-month')") == 3
+    page.evaluate(
+        """() => new Promise(resolve => {
+          window.dispatchEvent(new Event('resize'));
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        })"""
+    )
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline
+
+    # Live chart still responds to clicks and prints cleanly.
+    monthly_group.get_by_role('button', name='2026', exact=True).click()
+    expect(monthly_group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
+    page.locator('#save-pdf').click()
+    page.wait_for_function("() => window.printCalls === 1")
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline

@@ -6,11 +6,18 @@ from workflow_dashboard.dashboard_content import (
     CHART_CONTENT,
     EVALUATION_TYPE_TABLE,
     KPI_CONTENT,
+    PROCESS_GUIDE_DEFINITIONS,
+    PresentationContext,
     SECTION_CONTENT,
+    SUBMISSION_ACTIVITY_NOTE,
     WORKFLOW_LEGEND,
+    WORKFLOW_PHASES,
     WORKBOOK,
 )
-from workflow_dashboard.dashboard_html import _kpi_html
+from workflow_dashboard.dashboard_components import (
+    kpi_html as _kpi_html,
+    process_guide_html as _process_guide_html,
+)
 
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
@@ -96,6 +103,8 @@ def test_current_open_chart_titles_and_age_help_match_dashboard_presentation() -
     assert SECTION_CONTENT["staff"].eyebrow == ""
     assert SECTION_CONTENT["staff"].title == "Submission Activity"
     assert not (SECTION_CONTENT["staff"].description or "").endswith(".")
+    assert "returned by the API" in SUBMISSION_ACTIVITY_NOTE
+    assert "not a measure of employee productivity" in SUBMISSION_ACTIVITY_NOTE
     assert CHART_CONTENT["submitted_by_workload"].title == "Submission volume by staff"
     assert (
         CHART_CONTENT["submitted_by_date_activity"].title
@@ -151,6 +160,27 @@ def test_process_guide_uses_case_flow_order() -> None:
     ]
 
 
+def test_process_guide_copy_phases_and_dynamic_thresholds() -> None:
+    assert WORKFLOW_LEGEND.eyebrow == ""
+    assert WORKFLOW_LEGEND.title == "Process guide"
+    assert not WORKFLOW_LEGEND.description.endswith(".")
+    phase_indices = [idx for phase in WORKFLOW_PHASES for idx in phase.step_indices]
+    assert phase_indices == list(range(len(WORKFLOW_LEGEND.items)))
+    assert len(PROCESS_GUIDE_DEFINITIONS) == 4
+
+    markup = _process_guide_html(
+        PresentationContext(backlog_age_days=9, old_age_days=21, stale_idle_days=4)
+    )
+    assert 'data-role="transcript"' in markup
+    assert 'data-role="faculty"' in markup
+    assert "Completed (End)" in markup
+    assert "Backlog: open &gt; 9 days" in markup
+    assert "Aged: 21+ days" in markup
+    assert "Idle: 4+ days" in markup
+    assert "<dt>Submission activity</dt>" in markup
+    assert "not a measure of employee productivity" in markup
+
+
 def test_dynamic_kpi_help_uses_named_content_values() -> None:
     help_text = KPI_CONTENT["typical_wait_time"].format_help(
         valid_count=1,
@@ -204,7 +234,9 @@ def test_executive_help_avoids_technical_and_timezone_jargon():
 
 def test_observation_chips_preserve_labels_and_escape_html():
     import pandas as pd
-    from workflow_dashboard.dashboard_html import _table_html
+    from workflow_dashboard.dashboard_observations import (
+        observation_table_html as _table_html,
+    )
 
     statuses = ["In Progress", "InProgress", "Needs Review", "NeedsReview", "Completed",
                 '<Unknown & "pending">', None, pd.NA, float("nan"), ""]
@@ -219,6 +251,7 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert markup.count('class="observation-status status-review"') == 2
     assert markup.count('class="observation-status status-completed"') == 1
     assert markup.count('class="observation-status status-unknown"') == 1
+    assert 'observation-status-dot' not in markup
     assert markup.count('data-reason-kind="timing">Idle ≥ 3 days</span>') == 6
     assert markup.count('data-reason-kind="data">Missing submitter</span>') == 6
     for label in ["In Progress", "Needs Review", "Completed"]:
@@ -235,26 +268,35 @@ def test_observation_chips_preserve_labels_and_escape_html():
     assert 'empty-table' in _table_html(pd.DataFrame())
 
 
-def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
+def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch, tmp_path):
     import pandas as pd
     from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts import embed
     from .test_analytics_cohorts import GENERATED_AT, sample_cases
 
-    analytics = build_analytics(sample_cases(), config=DashboardConfig(backlog_age_days=9), generated_at=GENERATED_AT)
+    cases = sample_cases()
+    analytics = build_analytics(cases, config=DashboardConfig(backlog_age_days=9), generated_at=GENERATED_AT)
     figures = {}
 
     def capture(fig, **kwargs):
         figures[kwargs['div_id']] = fig
         return ''
 
-    monkeypatch.setattr(dashboard_html, 'to_html', capture)
+    monkeypatch.setattr(embed, 'to_html', capture)
     history = pd.DataFrame({
         'generated_at': pd.date_range(end=GENERATED_AT, periods=40, freq='D'),
         'backlog_count': range(40),
         'median_age_days': [2] * 40,
     })
-    dashboard_html._plot_divs(analytics, history)
+    dashboard_html.render_dashboard(
+        df=cases,
+        analytics=analytics,
+        history=history,
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'overview.html',
+    )
     assert len(figures) == 14
+    assert not hasattr(dashboard_html, '_plot_divs')
     assert 'plot-overview-backlog' not in figures
     assert 'plot-backlog-trend' in figures
     weekly = figures['plot-overview-completions'].data[0]
@@ -270,7 +312,9 @@ def test_overview_reuses_metrics_and_seven_complete_days(monkeypatch):
 @pytest.mark.parametrize('backlog,idle,expected', [(7, 3, 2), (9, 4, 1), (7, 100, 0)])
 def test_overview_actions_count_eligible_cases_and_use_configured_threshold(backlog, idle, expected):
     import re
-    from workflow_dashboard.dashboard_html import _overview_actions_html
+    from workflow_dashboard.dashboard_components import (
+        overview_actions_html as _overview_actions_html,
+    )
     from .test_age_idle_action_matrix import _case, _analytics
 
     cases = [
@@ -289,3 +333,123 @@ def test_overview_actions_count_eligible_cases_and_use_configured_threshold(back
     assert ('href="#action-group-backlog_stale"' in markup) == bool(expected)
     assert ('aria-disabled="true"' in markup) == (expected == 0)
     assert 'href="#problem-rows-table"' in markup
+
+
+def test_embed_figures_validates_inventory_and_is_order_independent() -> None:
+    import plotly.graph_objects as go
+    from workflow_dashboard.charts.embed import (
+        FIGURE_ORDER,
+        embed_figures,
+        validate_figure_inventory,
+    )
+    from workflow_dashboard.dashboard_assets import ScriptRegistry
+
+    base_figures = {key: go.Figure() for key in FIGURE_ORDER}
+    permuted_figures = {key: go.Figure() for key in reversed(FIGURE_ORDER)}
+
+    scripts_a = ScriptRegistry()
+    scripts_b = ScriptRegistry()
+    divs_a = embed_figures(base_figures, scripts=scripts_a)
+    divs_b = embed_figures(permuted_figures, scripts=scripts_b)
+    assert list(divs_a) == list(FIGURE_ORDER)
+    assert divs_a == divs_b
+    assert scripts_a.policy() == scripts_b.policy()
+
+    # Missing key rejected.
+    missing = dict(base_figures)
+    missing.pop(FIGURE_ORDER[-1])
+    with pytest.raises(ValueError, match="Missing required figure keys"):
+        validate_figure_inventory(missing)
+
+    # Unexpected key rejected.
+    extra = {**base_figures, "unexpected_chart": go.Figure()}
+    with pytest.raises(ValueError, match="Unexpected figure keys"):
+        validate_figure_inventory(extra)
+
+    # Repeated inventory entry rejected.
+    with pytest.raises(ValueError, match="Repeated figure inventory entries"):
+        validate_figure_inventory(base_figures, expected_order=(*FIGURE_ORDER, FIGURE_ORDER[0]))
+
+    # Duplicate derived div ID (e.g. a_b vs a-b) rejected.
+    with pytest.raises(ValueError, match="Duplicate derived plot div IDs"):
+        validate_figure_inventory(
+            {"a_b": go.Figure(), "a-b": go.Figure()},
+            expected_order=("a_b", "a-b"),
+        )
+
+
+def test_real_renderer_validates_figure_inventory_before_key_projection(monkeypatch) -> None:
+    import pandas as pd
+    import plotly.graph_objects as go
+    from workflow_dashboard import dashboard_html
+    from workflow_dashboard.charts.embed import FIGURE_ORDER
+    from .test_age_idle_action_matrix import _analytics, _case
+
+    analytics = _analytics([_case("c1", age_days=5, idle_days=1)], DashboardConfig())
+    original_builder = dashboard_html._build_report_figures
+
+    # 1. Injecting an unexpected figure key into the original mapping must raise ValueError, not drop it.
+    monkeypatch.setattr(
+        dashboard_html,
+        "_build_report_figures",
+        lambda *args, **kwargs: {
+            **original_builder(*args, **kwargs),
+            "unexpected_chart": go.Figure(),
+        },
+    )
+    with pytest.raises(ValueError, match="Unexpected figure keys"):
+        dashboard_html._plot_components(analytics, pd.DataFrame())
+
+    # 2. Removing the first required key must raise validation ValueError, not raw KeyError.
+    monkeypatch.setattr(
+        dashboard_html,
+        "_build_report_figures",
+        lambda *args, **kwargs: {
+            k: v
+            for k, v in original_builder(*args, **kwargs).items()
+            if k != FIGURE_ORDER[0]
+        },
+    )
+    with pytest.raises(ValueError, match="Missing required figure keys"):
+        dashboard_html._plot_components(analytics, pd.DataFrame())
+
+
+def test_build_report_figures_type_hints_resolve_cleanly() -> None:
+    import typing
+    import plotly.graph_objects as go
+    from workflow_dashboard import dashboard_content, dashboard_html
+
+    hints = typing.get_type_hints(dashboard_html._build_report_figures)
+    assert hints["chart_content"] == dict[str, dashboard_content.ChartContent]
+    assert hints["staff_activity_views"] == dict[str, go.Figure]
+    assert hints["return"] == dict[str, go.Figure]
+
+
+def test_overview_header_intro_comes_from_page_content_and_is_escaped(monkeypatch) -> None:
+    from dataclasses import replace
+    from workflow_dashboard import dashboard_content, dashboard_sections
+
+    analytics = build_analytics(sample_cases(), config=DashboardConfig(), generated_at=GENERATED_AT)
+    divs = {"overview_steps": "<div></div>", "overview_completions": "<div></div>"}
+
+    default_markup = dashboard_sections.render_overview_section(
+        analytics, divs, open_role_legend=""
+    )
+    assert (
+        '<p class="header-intro">A clear snapshot of transfer credit workload, '
+        "progress, and cases to review.</p>"
+    ) in default_markup
+
+    custom_intro = 'Snapshot of <workload> & "cases" to review.'
+    monkeypatch.setattr(
+        dashboard_content,
+        "PAGE",
+        replace(dashboard_content.PAGE, header_intro=custom_intro),
+    )
+    custom_markup = dashboard_sections.render_overview_section(
+        analytics, divs, open_role_legend=""
+    )
+    assert (
+        '<p class="header-intro">Snapshot of &lt;workload&gt; &amp; &quot;cases&quot; '
+        "to review.</p>"
+    ) in custom_markup

@@ -440,7 +440,7 @@ def _completion_days(df: pd.DataFrame) -> pd.Series:
     return (last_activity_at - submitted_at).dt.total_seconds() / 86400
 
 
-def _evaluation_type(value: object) -> str:
+def parse_evaluation_type(value: object) -> str:
     """Parse the non-PII evaluation type from a package label."""
 
     if value is None or pd.isna(value):
@@ -496,11 +496,11 @@ def _evaluation_type_summary(
     metric["evaluation_type"] = metric.get(
         "item_label",
         pd.Series(pd.NA, index=metric.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     open_types = in_the_works.get(
         "item_label",
         pd.Series(pd.NA, index=in_the_works.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     open_packages = in_the_works.copy()
     open_packages["evaluation_type"] = open_types
     open_packages["_open_age_days"] = _duration_values(
@@ -518,13 +518,13 @@ def _evaluation_type_summary(
     backlog_types = backlog.get(
         "item_label",
         pd.Series(pd.NA, index=backlog.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
 
     completed = fully_processed.copy()
     completed["evaluation_type"] = completed.get(
         "item_label",
         pd.Series(pd.NA, index=completed.index, dtype="object"),
-    ).map(_evaluation_type)
+    ).map(parse_evaluation_type)
     completed["completion_days"] = _completion_days(completed)
     completed["_valid_completion"] = (
         completed["completion_days"].notna()
@@ -823,14 +823,92 @@ def _median_by(
     ).reset_index(drop=True)
 
 
-def _submitter_names(df: pd.DataFrame) -> pd.Series:
-    owners = df.get("owner", pd.Series(None, index=df.index, dtype=object))
-    names = owners.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
-    names = names.fillna("")
-    display_names = {"": MISSING_SUBMITTER}
-    for name in sorted(names.unique()):
+def normalize_submitter_text(value: object) -> str:
+    """Return whitespace-normalized submitter text, or empty string when missing."""
+    if value is None or pd.isna(value):
+        return ""
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+def _normalized_submitter_series(df: pd.DataFrame) -> pd.Series:
+    """Return a whitespace-normalized string series aligned to df.index."""
+    if df.empty or "owner" not in df.columns:
+        return pd.Series("", index=df.index, dtype="string")
+    return (
+        df["owner"]
+        .astype("string")
+        .str.replace(r"\s+", " ", regex=True)
+        .str.strip()
+        .fillna("")
+    )
+
+
+_MISSING_COLLISION_RE = re.compile(
+    rf"^{re.escape(MISSING_SUBMITTER.casefold())}(?: \(named(?: ([2-9][0-9]*|1[0-9]+))?\))?$"
+)
+
+
+def _increment_ascii_decimal(digits: str) -> str:
+    """Increment a canonical non-empty ASCII decimal string without int conversion."""
+    chars = list(digits)
+    for idx in range(len(chars) - 1, -1, -1):
+        if chars[idx] < "9":
+            chars[idx] = chr(ord(chars[idx]) + 1)
+            return "".join(chars)
+        chars[idx] = "0"
+    return "1" + "".join(chars)
+
+
+def stable_collision_submitter_label(key: str) -> str | None:
+    """Return a population-independent, reversible label for the missing-name collision family."""
+    match = _MISSING_COLLISION_RE.fullmatch(key)
+    if match is None:
+        return None
+    if match.group(1) is not None:
+        return f"{MISSING_SUBMITTER} (named {_increment_ascii_decimal(match.group(1))})"
+    if key.endswith(" (named)"):
+        return f"{MISSING_SUBMITTER} (named 2)"
+    return f"{MISSING_SUBMITTER} (named)"
+
+
+def _submitter_display_map_from_series(names: pd.Series) -> dict[str, str]:
+    """Map normalized submitter keys to canonical display names from a pre-normalized series."""
+    named: dict[str, str] = {}
+    for name in sorted(value for value in names.unique() if value):
         # Pick the same spelling for case variants regardless of API record order.
-        display_names.setdefault(name.casefold(), name)
+        key = name.casefold()
+        if key in named:
+            continue
+        collision_label = stable_collision_submitter_label(key)
+        named[key] = collision_label if collision_label is not None else name
+    return {"": MISSING_SUBMITTER, **named}
+
+
+def submitter_display_map(df: pd.DataFrame) -> dict[str, str]:
+    """Map normalized submitter keys to canonical display names for a population."""
+    return _submitter_display_map_from_series(_normalized_submitter_series(df))
+
+
+def canonical_submitter(
+    value: object,
+    display_names: dict[str, str] | None = None,
+) -> str:
+    """Resolve a raw submitter value to its canonical display name."""
+    cleaned = normalize_submitter_text(value)
+    if not cleaned:
+        return MISSING_SUBMITTER
+    key = cleaned.casefold()
+    if display_names is not None and key in display_names:
+        return display_names[key]
+    collision_label = stable_collision_submitter_label(key)
+    if collision_label is not None:
+        return collision_label
+    return cleaned
+
+
+def _submitter_names(df: pd.DataFrame) -> pd.Series:
+    names = _normalized_submitter_series(df)
+    display_names = _submitter_display_map_from_series(names)
     return names.str.casefold().map(display_names)
 
 
@@ -1378,6 +1456,9 @@ def build_analytics(
         chart_tables=chart_tables,
         snapshot_metrics=snapshot_metrics,
         presentation=PresentationContext(
+            university_name=config.university_name,
+            office_name=config.office_name,
+            team_name=config.team_name,
             backlog_age_days=config.backlog_age_days,
             old_age_days=config.old_age_days,
             stale_idle_days=config.stale_idle_days,

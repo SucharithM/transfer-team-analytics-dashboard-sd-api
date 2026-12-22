@@ -8,10 +8,10 @@ from workflow_dashboard.analytics import (
 )
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
-from workflow_dashboard.dashboard_html import (
-    AGING_RISK_COLORS,
-    _workflow_aging_matrix_chart,
+from workflow_dashboard.charts.aging import (
+    workflow_aging_matrix_chart as _workflow_aging_matrix_chart,
 )
+from workflow_dashboard.charts.common import AGING_RISK_COLORS
 
 
 GENERATED_AT = pd.Timestamp("2026-07-27T16:00:00Z")

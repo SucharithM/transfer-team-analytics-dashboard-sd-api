@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.desktop import desktop_config
-from workflow_dashboard.dashboard_html import _aging_by_step_chart
+from workflow_dashboard.charts.aging import aging_by_step_chart as _aging_by_step_chart
 from workflow_dashboard.generation import generate_dashboard
 from workflow_dashboard.history import build_metric_definition, load_history, store_snapshot
 from .test_analytics_cohorts import build_sample_analytics
