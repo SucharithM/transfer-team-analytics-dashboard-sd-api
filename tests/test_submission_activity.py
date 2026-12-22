@@ -746,6 +746,8 @@ def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page,
     assert reverted == {"minWidth": "", "cssWidth": "", "pdfReady": "true"}
     assert "Peak Dec 2026 (5)" in summary.inner_text()
     expect(disclosure.locator("tbody tr:visible")).to_have_count(4)
+    # Wait for ResizeObserver from collapsing View data rows to settle before arming the resize timeout.
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
     # Second failure path: initial resize times out, replacement newPlot succeeds, then
     # replacement resize rejects -> Last 30 days UI/data/table/width must all commit coherently

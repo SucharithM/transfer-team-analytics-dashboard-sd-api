@@ -265,6 +265,16 @@ def _select_tab(page, target):
     link.click()
 
 
+def _settled(page):
+    page.wait_for_function("""() => {
+      const shell = document.querySelector('.dashboard-tabs');
+      return !shell.style.minHeight && Array.from(document.querySelectorAll('.tab-panels'))
+        .every(host => !host.style.height) && [...document.querySelectorAll('.js-plotly-plot')]
+        .filter(plot => plot.getClientRects().length)
+        .every(plot => Math.abs(plot._fullLayout.width - plot.clientWidth) < 2);
+    }""")
+
+
 def _show_metrics(page):
     toggle = page.locator('#toggle-supporting-metrics')
     if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'false':
@@ -1341,6 +1351,7 @@ def test_background_layout_recovery_cannot_overwrite_newer_selection(
     _install_browser_probes(page, clock=True, track_resize_listeners=True)
     _open(page, path)
     _select_tab(page, "staff-panel")
+    _settled(page)
 
     baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
     group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
@@ -1351,7 +1362,7 @@ def test_background_layout_recovery_cannot_overwrite_newer_selection(
 
     # 1. Select Last 30 days and reject resize -> marks layout dirty.
     page.evaluate(
-        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout' })"
+        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout', once: false })"
     )
     group.get_by_role("button", name="Last 30 days", exact=True).click()
     page.wait_for_function(
@@ -1366,6 +1377,7 @@ def test_background_layout_recovery_cannot_overwrite_newer_selection(
     # Stall its resize past timeout and hold the recovery newPlot before it writes.
     page.evaluate(
         """() => {
+          window.__dashboardProbe.plotly.clearRules('resize');
           window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'never' });
           window.__dashboardProbe.plotly.setRule('newPlot', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
         }"""
@@ -1465,6 +1477,7 @@ def test_print_waits_for_active_background_layout_recovery_and_captures_repaired
     _install_browser_probes(page, clock=True, track_resize_listeners=True)
     _open(page, path)
     _select_tab(page, "staff-panel")
+    _settled(page)
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
     baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
@@ -1472,7 +1485,7 @@ def test_print_waits_for_active_background_layout_recovery_and_captures_repaired
 
     # Make Last 30 days layout dirty, then start background recovery via Process guide.
     page.evaluate(
-        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout' })"
+        "() => window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'reject', message: 'dirty layout', once: false })"
     )
     group.get_by_role("button", name="Last 30 days", exact=True).click()
     page.wait_for_function(
@@ -1481,6 +1494,7 @@ def test_print_waits_for_active_background_layout_recovery_and_captures_repaired
 
     page.evaluate(
         """() => {
+          window.__dashboardProbe.plotly.clearRules('resize');
           window.__dashboardProbe.plotly.setRule('resize', 'plot-submitted-by-date-activity', { mode: 'never' });
           window.__dashboardProbe.plotly.setRule('newPlot', 'plot-submitted-by-date-activity', { mode: 'holdBefore' });
         }"""
