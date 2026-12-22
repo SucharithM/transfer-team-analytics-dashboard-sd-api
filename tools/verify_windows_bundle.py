@@ -66,6 +66,8 @@ FORBIDDEN_BUNDLE_SUFFIXES = frozenset(
         ".log",
     }
 )
+# PyInstaller's hook-certifi.py bundles certifi's public root CA store for requests TLS.
+ALLOWED_CERTIFI_CA_BUNDLE = ("_internal", "certifi", "cacert.pem")
 
 
 def _sha256_file(path: Path) -> str:
@@ -97,7 +99,25 @@ def read_script_assets_ast(assets_py: Path) -> tuple[str, ...]:
     raise RuntimeError(f"Could not read SCRIPT_ASSETS from {assets_py}")
 
 
-def _is_forbidden_bundle_path(rel: Path) -> bool:
+def _is_allowed_certifi_ca_bundle(rel: Path, full_path: Path | None) -> bool:
+    """Allow PyInstaller's bundled certifi root CA store only when it matches certifi.where()."""
+    if full_path is None:
+        return False
+    if tuple(part.casefold() for part in rel.parts) != ALLOWED_CERTIFI_CA_BUNDLE:
+        return False
+    try:
+        import certifi
+    except ImportError:
+        return False
+    source = Path(certifi.where())
+    if not source.is_file() or not full_path.is_file():
+        return False
+    return _sha256_file(full_path) == _sha256_file(source)
+
+
+def _is_forbidden_bundle_path(rel: Path, *, full_path: Path | None = None) -> bool:
+    if _is_allowed_certifi_ca_bundle(rel, full_path):
+        return False
     parts = [part.casefold() for part in rel.parts]
     name = rel.name.casefold()
     if any(part in FORBIDDEN_BUNDLE_DIRS for part in parts[:-1]):
@@ -193,7 +213,7 @@ def audit_bundle(
             if not path.is_file():
                 continue
             rel = path.relative_to(bundle_dir)
-            if _is_forbidden_bundle_path(rel):
+            if _is_forbidden_bundle_path(rel, full_path=path):
                 forbidden_findings.append(rel.as_posix())
     if forbidden_findings:
         errors.append(f"Forbidden private/config files in bundle: {', '.join(forbidden_findings)}")

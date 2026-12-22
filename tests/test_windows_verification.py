@@ -6,6 +6,7 @@ import json
 import shutil
 from pathlib import Path, PurePosixPath
 
+import certifi
 import pandas as pd
 
 from tools.verify_windows_bundle import (
@@ -49,6 +50,31 @@ def test_audit_bundle_passes_on_matching_staged_assets(tmp_path):
     assert result["errors"] == []
     assert result["forbidden_files"] == []
     assert all(item["sha256_match"] for item in result["assets"])
+
+
+def test_audit_bundle_allows_exact_certifi_ca_bundle_and_rejects_other_pems(tmp_path):
+    bundle = _stage_valid_bundle(tmp_path / "WorkflowTransferDashboard")
+    ca_dst = bundle / "_internal" / "certifi" / "cacert.pem"
+    ca_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(Path(certifi.where()), ca_dst)
+
+    valid = audit_bundle(bundle)
+    assert valid["ok"] is True
+    assert valid["forbidden_files"] == []
+
+    # Any .pem outside _internal/certifi/cacert.pem remains forbidden even if bytes match.
+    stray = bundle / "_internal" / "workflow_dashboard" / "cacert.pem"
+    shutil.copy2(Path(certifi.where()), stray)
+    with_stray = audit_bundle(bundle)
+    assert with_stray["ok"] is False
+    assert with_stray["forbidden_files"] == ["_internal/workflow_dashboard/cacert.pem"]
+    stray.unlink()
+
+    # A tampered or replaced _internal/certifi/cacert.pem is also rejected.
+    ca_dst.write_text("tampered certificate store\n", encoding="utf-8")
+    tampered = audit_bundle(bundle)
+    assert tampered["ok"] is False
+    assert tampered["forbidden_files"] == ["_internal/certifi/cacert.pem"]
 
 
 def test_audit_bundle_detects_missing_tampered_fingerprint_and_private_files(tmp_path):
