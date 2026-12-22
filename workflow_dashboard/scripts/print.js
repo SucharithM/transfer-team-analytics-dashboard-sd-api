@@ -14,6 +14,71 @@
 
   let activeAttempt = null;
   let attemptCounter = 0;
+  let nativePrintRestorations = [];
+
+  const restoreNativePrintPlots = () => {
+    if (!nativePrintRestorations.length) return;
+    const pending = nativePrintRestorations;
+    nativePrintRestorations = [];
+    for (let i = pending.length - 1; i >= 0; i--) {
+      try {
+        pending[i]();
+      } catch (_) {
+        // Ignore cleanup errors on detached nodes.
+      }
+    }
+  };
+
+  const scaleLivePlotsForNativePrint = () => {
+    restoreNativePrintPlots();
+    if (document.body.classList.contains("pdf-prepared")) return;
+    document.querySelectorAll(".chart-container .js-plotly-plot").forEach(plot => {
+      const container = plot.querySelector(".svg-container");
+      const svgs = Array.from(plot.querySelectorAll("svg.main-svg"));
+      if (!container || !svgs.length) return;
+      const primary = svgs[0];
+      const rawW = Number.parseFloat(primary.getAttribute("width")) ||
+        (plot._fullLayout && Number(plot._fullLayout.width)) || 0;
+      const rawH = Number.parseFloat(primary.getAttribute("height")) ||
+        (plot._fullLayout && Number(plot._fullLayout.height)) || 0;
+      if (!Number.isFinite(rawW) || rawW <= 0 || !Number.isFinite(rawH) || rawH <= 0) return;
+
+      const prevContainerStyle = container.getAttribute("style");
+      nativePrintRestorations.push(() => {
+        if (prevContainerStyle === null) container.removeAttribute("style");
+        else container.setAttribute("style", prevContainerStyle);
+      });
+      container.style.width = "100%";
+      container.style.height = `${rawH}px`;
+
+      svgs.forEach(svg => {
+        const w = Number.parseFloat(svg.getAttribute("width")) || rawW;
+        const h = Number.parseFloat(svg.getAttribute("height")) || rawH;
+        const prevViewBox = svg.getAttribute("viewBox");
+        const prevPreserve = svg.getAttribute("preserveAspectRatio");
+        const prevW = svg.getAttribute("width");
+        const prevH = svg.getAttribute("height");
+        nativePrintRestorations.push(() => {
+          if (prevViewBox === null) svg.removeAttribute("viewBox");
+          else svg.setAttribute("viewBox", prevViewBox);
+          if (prevPreserve === null) svg.removeAttribute("preserveAspectRatio");
+          else svg.setAttribute("preserveAspectRatio", prevPreserve);
+          if (prevW === null) svg.removeAttribute("width");
+          else svg.setAttribute("width", prevW);
+          if (prevH === null) svg.removeAttribute("height");
+          else svg.setAttribute("height", prevH);
+        });
+        if (!prevViewBox) {
+          svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+        }
+        svg.setAttribute("preserveAspectRatio", "xMidYMin meet");
+        svg.setAttribute("width", "100%");
+        svg.setAttribute("height", "100%");
+      });
+    });
+  };
+
+  window.addEventListener("beforeprint", scaleLivePlotsForNativePrint);
 
   const isActive = attempt => Boolean(attempt && activeAttempt === attempt && !attempt.cancelled);
 
@@ -74,6 +139,7 @@
   };
 
   window.addEventListener("afterprint", () => {
+    restoreNativePrintPlots();
     if (activeAttempt && activeAttempt.dialogOpened && document.body.classList.contains("pdf-prepared")) {
       cleanupAttempt(activeAttempt);
       button.focus({ preventScroll: true });
@@ -358,10 +424,12 @@
         const image = new Image();
         image.className = "pdf-chart";
         image.alt = plot.closest(".chart-container").getAttribute("aria-label") || "";
+        const minWidth = Number(plot.dataset.minWidth) || 0;
+        const exportWidth = Math.min(1600, Math.max(1000, Math.round(minWidth)));
         const src = await raceAttempt(
           attempt,
           Promise.resolve().then(() => Plotly.toImage(plot, {
-            format: "svg", width: 1000, height: plot._fullLayout.height,
+            format: "svg", width: exportWidth, height: plot._fullLayout.height,
           }))
         );
         if (!isActive(attempt)) return;

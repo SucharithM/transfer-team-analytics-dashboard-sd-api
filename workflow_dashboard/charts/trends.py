@@ -60,17 +60,13 @@ def apply_age_reference_line(
     )
     fig.add_annotation(
         x=0.99,
-        y=float(threshold),
+        y=1.02,
         xref="paper",
-        yref="y",
+        yref="paper",
         text=label,
         showarrow=False,
         xanchor="right",
         yanchor="bottom",
-        yshift=4,
-        bgcolor=theme.value("surface"),
-        opacity=0.92,
-        borderpad=2,
         font=dict(
             color=theme.value("action-risk-text"),
             size=theme.number("chart-small-label-size"),

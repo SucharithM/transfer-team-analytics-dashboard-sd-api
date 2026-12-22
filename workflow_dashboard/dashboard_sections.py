@@ -603,15 +603,24 @@ def render_overview_section(
     divs: dict[str, str],
     *,
     open_role_legend: str,
+    generated: str = "",
 ) -> str:
     page_copy = content.PAGE
     section = content.SECTION_CONTENT["overview"]
     intro_html = '<p class="header-intro">A clear snapshot of transfer credit workload, progress, and cases to review.</p>'
+    generated_html = (
+        f'<p class="print-generated-at">{html.escape(page_copy.generated_prefix)} {html.escape(generated)}</p>'
+        if generated
+        else ""
+    )
     return f"""    <div id="overview-panel" data-tab-panel="sections" aria-labelledby="overview-title">
     <header class="dashboard-header">
       <div class="header-top">
         <span class="eyebrow">{html.escape(analytics.presentation.team_name)}</span>
-        <p class="authorship-credit print-credit"><span>{html.escape(page_copy.authorship_prefix)} </span><strong>{html.escape(page_copy.author_name)}</strong></p>
+        <div class="header-print-meta">
+          {generated_html}
+          <p class="authorship-credit print-credit"><span>{html.escape(page_copy.authorship_prefix)} </span><strong>{html.escape(page_copy.author_name)}</strong></p>
+        </div>
       </div>
       <h1>{html.escape(analytics.dashboard_title)}</h1>
       {intro_html}

@@ -414,8 +414,12 @@ def render_dashboard(
     ordered_sections = "\n\n".join(
         (
             render_overview_section(
-                analytics, divs, open_role_legend=open_role_legend
+                analytics,
+                divs,
+                open_role_legend=open_role_legend,
+                generated=generated,
             ),
+            process_guide_html(analytics.presentation),
             render_operations_section(
                 analytics,
                 divs,
@@ -495,7 +499,6 @@ def render_dashboard(
       <a class="jump-to-top" href="#dashboard-top">{html.escape(page_copy.jump_to_top)}</a>
     </footer>
     </div>
-    {process_guide_html(analytics.presentation)}
   </main>
   {application_scripts_html}
 </body>

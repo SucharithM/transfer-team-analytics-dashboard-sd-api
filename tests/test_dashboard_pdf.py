@@ -1514,3 +1514,165 @@ def test_print_waits_for_active_background_layout_recovery_and_captures_repaired
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     expect(page.locator("#save-pdf")).to_be_enabled()
     assert page.evaluate("() => window.__dashboardProbe.resizeListeners.count()") == baseline_listeners
+
+
+def test_print_observation_cells_headers_metadata_drilldowns_and_native_scaling(
+    page, tmp_path
+):
+    from .test_submission_activity import _render_report as _render_staff_report
+
+    cases = sample_cases()
+    stress_cases = pd.concat([cases.iloc[[0]]] * 40, ignore_index=True)
+    stress_cases["record_id"] = [f"synthetic-package-{i:07d}" for i in range(len(stress_cases))]
+    stress_cases["item_label"] = (
+        "International Transcript Evaluation | Synthetic Student 0000776 | Fictional Institution 2"
+    )
+    stress_cases["step_name"] = "Transcript Evaluator - Final Review"
+    stress_cases["status"] = ["InProgress" if i % 2 == 0 else "NeedsReview" for i in range(len(stress_cases))]
+    stress_cases["age_days"] = 160.0
+    stress_cases["idle_days"] = 18.3
+    stress_cases["submitted_at"] = GENERATED_AT - pd.Timedelta(days=160)
+    stress_cases["last_activity_at"] = GENERATED_AT - pd.Timedelta(days=18, hours=7)
+    analytics = build_analytics(
+        stress_cases, config=DashboardConfig(), generated_at=GENERATED_AT
+    )
+    history, owners = _history_frames(analytics)
+    stress_path = render_dashboard(
+        df=stress_cases,
+        analytics=analytics,
+        history=history,
+        owner_history=owners,
+        output_path=tmp_path / "print-scaling.html",
+    )
+
+    _open(page, stress_path)
+    expect(page.locator(".print-generated-at")).to_be_hidden()
+
+    # Open Risk and Submission Activity drilldowns to verify pagination & borders.
+    _select_tab(page, "risk-panel")
+    page.locator("[data-action-bucket]:not([disabled])").first.click()
+    _select_tab(page, "staff-panel")
+    page.locator("#staff-volume-inspect").select_option(index=1)
+    expect(page.locator("#staff-volume-drilldown")).to_be_visible()
+
+    _prepare(page)
+    page.emulate_media(media="print")
+    page.set_viewport_size({"width": 980, "height": 740})
+
+    # 1. Snapshot Generated timestamp prints on page 1.
+    expect(page.locator(".print-generated-at")).to_be_visible()
+    expect(page.locator(".print-generated-at")).to_contain_text(PAGE.generated_prefix)
+
+    # 2. Sort buttons use display: contents in print (fixes Blink repeated thead) while keeping active sort highlight.
+    assert page.locator(".observation-table .table-sort-button").evaluate_all(
+        "btns => btns.length === 9 && btns.every(b => getComputedStyle(b).display === 'contents')"
+    )
+    assert page.locator('.observation-table th[aria-sort="descending"] .table-sort-button').evaluate(
+        "b => getComputedStyle(b).fontWeight === '600'"
+    )
+
+    # 3. Every cell and status badge stays within its own box (no age/idle collision or pill overflow).
+    cell_overflow = page.evaluate("""() => {
+      const issues = [];
+      for (const table of document.querySelectorAll('.observation-table, .evaluation-type-table, .action-drilldown-table')) {
+        for (const cell of table.querySelectorAll('thead th, tbody td, tbody th, tfoot th, tfoot td')) {
+          if (cell.scrollWidth > cell.clientWidth + 1) {
+            issues.push({ type: 'cell-scroll', field: cell.dataset.field || cell.tagName, sw: cell.scrollWidth, cw: cell.clientWidth });
+          }
+          const rect = cell.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          const textRect = range.getBoundingClientRect();
+          if (textRect.right > rect.right + 1.5) {
+            issues.push({ type: 'text-right', field: cell.dataset.field || cell.tagName, overflow: Math.round((textRect.right - rect.right) * 10) / 10 });
+          }
+        }
+        for (const badge of table.querySelectorAll('.observation-status')) {
+          const br = badge.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(badge);
+          const tr = range.getBoundingClientRect();
+          if (tr.right > br.right + 1.5) {
+            issues.push({ type: 'badge-overflow', text: badge.textContent.trim(), overflow: Math.round((tr.right - br.right) * 10) / 10 });
+          }
+        }
+      }
+      return issues;
+    }""")
+    assert cell_overflow == []
+
+    # 4. Evaluation footer matches body font size; drilldown cards allow page breaks; Process guide fits 1 page.
+    assert page.evaluate("""() => {
+      const t = document.querySelector('.evaluation-type-table');
+      if (!t || !t.querySelector('tfoot th')) return true;
+      return getComputedStyle(t.querySelector('tfoot th')).fontSize === getComputedStyle(t.querySelector('tbody th')).fontSize;
+    }""")
+    assert page.locator(".action-matrix-card").evaluate("e => getComputedStyle(e).breakInside") == "auto"
+    assert page.locator("#staff-volume-card").evaluate("e => getComputedStyle(e).breakInside") == "auto"
+    assert page.locator("#workflow-guide").bounding_box()["height"] <= 735
+    # Process guide prints as page 2, immediately after Overview and before Operational Workload.
+    assert page.evaluate("""() => {
+      const overview = document.getElementById('overview-panel').getBoundingClientRect();
+      const guide = document.getElementById('workflow-guide').getBoundingClientRect();
+      const ops = document.getElementById('operations-panel').getBoundingClientRect();
+      return overview.bottom <= guide.top + 1 && guide.bottom <= ops.top + 1;
+    }""")
+
+    # Generate PDF with Chrome's default print_background=False to verify no errors.
+    pdf_bytes = page.pdf(prefer_css_page_size=True, print_background=False)
+    assert pdf_bytes.startswith(b"%PDF")
+
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    page.emulate_media(media="screen")
+    expect(page.locator(".print-generated-at")).to_be_hidden()
+
+    # 5. Native Cmd+P (beforeprint without #save-pdf) scales live SVGs within printable width and restores cleanly.
+    page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+    page.emulate_media(media="print")
+    page.set_viewport_size({"width": 980, "height": 740})
+    native_overflow = page.evaluate("""() => {
+      return Array.from(document.querySelectorAll('.chart-container .js-plotly-plot'))
+        .filter(p => p.getClientRects().length > 0)
+        .map(p => {
+          const cr = p.closest('.chart-container').getBoundingClientRect();
+          const svg = p.querySelector('svg.main-svg');
+          const sr = svg ? svg.getBoundingClientRect() : null;
+          return {
+            id: p.id,
+            hasViewBox: Boolean(svg && svg.getAttribute('viewBox')),
+            overflow: sr ? Math.round((sr.right - cr.right) * 10) / 10 : 0,
+          };
+        })
+        .filter(item => !item.hasViewBox || item.overflow > 1.5);
+    }""")
+    assert native_overflow == []
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    page.emulate_media(media="screen")
+
+    # 6. Wide staff heatmap (Last 30 days) exports with width >= dataset.minWidth.
+    _, staff_path = _render_staff_report(tmp_path)
+    _install_browser_probes(page)
+    _open(page, staff_path)
+    _select_tab(page, "staff-panel")
+    group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
+    group.get_by_role("button", name="Last 30 days", exact=True).click()
+    page.wait_for_function(
+        "() => document.getElementById('plot-submitted-by-date-activity').dataset.confirmedPeriod === 'recent_30d' && "
+        "document.getElementById('plot-submitted-by-date-activity').dataset.pdfReady === 'true'"
+    )
+    expected_min_w = page.evaluate(
+        "() => Number(document.getElementById('plot-submitted-by-date-activity').dataset.minWidth) || 1000"
+    )
+    page.evaluate("""() => {
+      window.__capturedWidths = {};
+      const orig = Plotly.toImage;
+      Plotly.toImage = (plot, opts) => {
+        if (plot && plot.id) window.__capturedWidths[plot.id] = opts && opts.width;
+        return orig(plot, opts);
+      };
+    }""")
+    page.locator("#save-pdf").click()
+    page.wait_for_function("() => window.printCalls === 1")
+    captured_w = page.evaluate("() => window.__capturedWidths['plot-submitted-by-date-activity']")
+    assert captured_w >= max(1000, expected_min_w)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")

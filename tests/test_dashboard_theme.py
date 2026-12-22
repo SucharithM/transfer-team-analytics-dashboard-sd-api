@@ -62,8 +62,15 @@ def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path
     screen_widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
     assert screen_widths[0] / screen_widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
     page.emulate_media(media='print')
+    default_print_widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
+    assert default_print_widths[0] / default_print_widths[1] == pytest.approx(
+        theme.number("print-column-step-name") / theme.number("print-column-status"), abs=0.02
+    )
+    page.evaluate("document.documentElement.style.setProperty('--print-column-step-name', '480')")
     print_widths = table.locator('col').evaluate_all('cols => cols.map(c => c.getBoundingClientRect().width)')
-    assert print_widths[0] / print_widths[1] == pytest.approx(480 / theme.number("column-status"), abs=0.02)
+    assert print_widths[0] / print_widths[1] == pytest.approx(
+        480 / theme.number("print-column-status"), abs=0.02
+    )
 
 
 def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):

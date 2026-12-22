@@ -202,6 +202,7 @@
         host.dataset.panelHost = key;
         (key === 'sections' ? list.closest('.dashboard-sidebar') : list).after(host);
         panels.forEach(panel => host.append(panel));
+        if (key === 'sections' && guide && panels[0]) panels[0].after(guide);
         if (key === 'sections') host.append(shell.querySelector('.page-footer'));
         groups.set(key, { list, links, panels, host });
         list.setAttribute('role', 'tablist');

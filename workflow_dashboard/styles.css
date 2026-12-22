@@ -247,6 +247,18 @@
   --column-owner: 164;
   --column-submitted-at: 204;
   --column-last-activity-at: 204;
+
+  /* Print-only proportional column weights for US Letter landscape. */
+  --print-column-record-id: 105;
+  --print-column-item-label: 180;
+  --print-column-exception-reasons: 115;
+  --print-column-age-days: 72;
+  --print-column-idle-days: 72;
+  --print-column-step-name: 138;
+  --print-column-status: 73;
+  --print-column-owner: 75;
+  --print-column-submitted-at: 85;
+  --print-column-last-activity-at: 85;
 }
 
 *,
@@ -2669,7 +2681,22 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   font-size: var(--font-size-md);
   font-weight: 500;
 }
-.tabs-ready .print-credit {
+.header-print-meta {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: flex-end;
+}
+.print-generated-at {
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  margin: 0;
+}
+.tabs-ready .print-credit,
+.tabs-ready .print-generated-at {
   display: none;
 }
 .sidebar-utilities .authorship-credit {
@@ -3181,7 +3208,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .tabs-ready .dashboard-header .header-top {
     display: flex;
   }
-  .tabs-ready .print-credit {
+  .tabs-ready .print-credit,
+  .tabs-ready .print-generated-at {
     display: block;
   }
   .overview-charts {
@@ -3285,49 +3313,107 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
     position: static;
     width: auto;
     max-height: none;
-    margin: 6mm 0;
+    margin: 0;
     padding: 0;
     overflow: visible;
     break-before: page;
   }
   .guide-header {
-    padding: 12px 16px;
+    padding: 9px 14px;
     position: static;
   }
+  .guide-header .section-title {
+    font-size: 17px;
+  }
+  .guide-subtitle {
+    font-size: 12px;
+    margin-top: 2px;
+  }
   .guide-body {
-    gap: 12px;
-    padding: 12px 16px 16px;
+    gap: 8px;
+    padding: 9px 14px 10px;
+  }
+  .guide-workflow .role-legend {
+    margin: 0 0 6px;
   }
   .guide-button {
     display: none;
   }
   .legend-phases {
-    gap: 12px;
+    gap: 10px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .legend-phase {
     break-inside: avoid;
-    padding: 12px 16px;
+    padding: 9px 12px;
+  }
+  .legend-phase-header {
+    margin-bottom: 8px;
+    padding-bottom: 6px;
   }
   .legend-steps {
-    gap: 12px;
+    gap: 8px;
+  }
+  .legend-item {
+    gap: 10px;
+  }
+  .legend-item h3 {
+    font-size: 12px;
+    margin-top: 1px;
+  }
+  .legend-item p {
+    font-size: 11px;
+    line-height: 1.35;
+    margin-top: 2px;
   }
   .legend-item::after {
-    bottom: -8px;
+    bottom: -6px;
+  }
+  .legend-phase-outcome {
+    margin-top: 8px;
+  }
+  .legend-outcome-body strong {
+    font-size: 11.5px;
+  }
+  .legend-outcome-body span {
+    font-size: 10.5px;
+    line-height: 1.35;
   }
   .guide-definitions {
     break-inside: avoid;
-    padding-top: 12px;
+    padding-top: 8px;
+  }
+  .guide-definitions h3 {
+    font-size: 12.5px;
+    margin-bottom: 6px;
   }
   .guide-definitions-grid {
-    gap: 12px;
+    gap: 8px 12px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .guide-definition dt {
+    font-size: 11.5px;
+  }
+  .guide-definition dd {
+    font-size: 11px;
+    line-height: 1.35;
+    margin-top: 2px;
   }
   .report-about {
     break-inside: avoid;
-    gap: 12px;
+    gap: 10px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-top: 12px;
+    padding-top: 8px;
+  }
+  .report-about h3 {
+    font-size: 12.5px;
+  }
+  .report-about-meta {
+    font-size: 11px;
+  }
+  .report-about p {
+    font-size: 11px;
+    line-height: 1.4;
   }
   .dashboard-tabs .kpi-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3382,6 +3468,15 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .pdf-prepared .chart-container .js-plotly-plot {
     display: none;
   }
+  body:not(.pdf-prepared) .chart-container .js-plotly-plot,
+  body:not(.pdf-prepared) .chart-container .plot-container,
+  body:not(.pdf-prepared) .chart-container .svg-container {
+    max-width: 100% !important;
+    overflow: hidden;
+  }
+  body:not(.pdf-prepared) .chart-container svg.main-svg {
+    max-width: 100%;
+  }
   .pdf-prepared .pdf-chart {
     display: block;
     width: 100%;
@@ -3401,8 +3496,13 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
     min-width: 0;
   }
   .table-container,
-  .action-matrix-card {
+  .dashboard-tabs .action-matrix-card,
+  .dashboard-tabs .staff-volume-card {
     break-inside: auto;
+  }
+  .action-drilldown-scroll {
+    border: 0;
+    border-radius: 0;
   }
   .staff-metric-note {
     break-inside: avoid;
@@ -3441,6 +3541,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .data-table.evaluation-type-table thead th,
   .data-table.evaluation-type-table td.numeric-cell,
   .data-table.evaluation-type-table tbody th.evaluation-type-name,
+  .data-table.evaluation-type-table tfoot th,
+  .data-table.evaluation-type-table tfoot td,
   .evaluation-type-name,
   .metric-cell {
     min-width: 0;
@@ -3501,7 +3603,25 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   .evaluation-type-table th:nth-child(8) {
     width: 15%;
   }
+  .table-sort-button {
+    display: contents;
+  }
+  th[aria-sort="ascending"] .table-sort-button,
+  th[aria-sort="descending"] .table-sort-button {
+    color: var(--primary-dark);
+    font-weight: 600;
+  }
   #problem-rows-table .observation-table {
+    --column-record-id: var(--print-column-record-id);
+    --column-item-label: var(--print-column-item-label);
+    --column-exception-reasons: var(--print-column-exception-reasons);
+    --column-age-days: var(--print-column-age-days);
+    --column-idle-days: var(--print-column-idle-days);
+    --column-step-name: var(--print-column-step-name);
+    --column-status: var(--print-column-status);
+    --column-owner: var(--print-column-owner);
+    --column-submitted-at: var(--print-column-submitted-at);
+    --column-last-activity-at: var(--print-column-last-activity-at);
     width: 100%;
     min-width: 0;
   }
@@ -3509,6 +3629,9 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
     width: calc(100% * var(--column-units) / var(--table-units));
   }
   #problem-rows-table th {
+    font-size: 7.5pt;
+    line-height: 1.25;
+    padding: 5px;
     white-space: normal;
     word-break: normal;
     overflow-wrap: normal;
@@ -3517,19 +3640,53 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   #problem-rows-table th[data-field="owner"] {
     white-space: nowrap;
   }
+  #problem-rows-table td {
+    font-size: 7.5pt;
+    line-height: 1.3;
+    padding: 4px 5px;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
   #problem-rows-table td[data-field="age_days"],
   #problem-rows-table td[data-field="idle_days"],
   #problem-rows-table th.numeric-col {
     text-align: right;
   }
+  #problem-rows-table td[data-field="age_days"],
+  #problem-rows-table td[data-field="idle_days"] {
+    white-space: nowrap;
+  }
+  #problem-rows-table th[data-field="step_name"],
+  #problem-rows-table td[data-field="step_name"] {
+    padding-left: 8px;
+  }
+  #problem-rows-table td[data-field="submitted_at"],
+  #problem-rows-table td[data-field="last_activity_at"] {
+    font-size: 7pt;
+  }
+  #problem-rows-table .observation-reason-list {
+    gap: 2px;
+  }
   #problem-rows-table .observation-reason-tag {
-    font-size: 8pt;
+    font-size: 7pt;
+    line-height: 1.25;
     padding: 1px 4px;
   }
   #problem-rows-table .observation-status {
-    font-size: 8pt;
-    padding: 1px 5px;
+    font-size: 7pt;
+    line-height: 1.25;
+    padding: 1px 4px;
     white-space: normal;
+  }
+  #problem-rows-table .observation-step {
+    gap: 5px;
+  }
+  #problem-rows-table .observation-step .role-dot {
+    flex: 0 0 6px;
+    height: 6px;
+    margin-top: 4px;
+    width: 6px;
   }
 
   thead {
@@ -4029,5 +4186,11 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   }
   .action-drilldown-table th:nth-child(6) {
     width: 20%;
+  }
+  .data-table.action-drilldown-table :is(th, td):nth-child(5) {
+    padding-right: 10px;
+  }
+  .data-table.action-drilldown-table :is(th, td):nth-child(6) {
+    padding-left: 10px;
   }
 }
