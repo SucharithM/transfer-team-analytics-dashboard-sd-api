@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import random
@@ -15,11 +16,16 @@ from workflow_dashboard.api_client import records_from_source
 from workflow_dashboard.config import DashboardConfig, DEFAULT_TEAM_MEMBERS
 from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
 from workflow_dashboard.generation import generate_dashboard
-from workflow_dashboard.history import build_metric_definition, store_snapshot
+from workflow_dashboard.history import (
+    build_metric_definition,
+    prepare_snapshot,
+    store_prepared_snapshots,
+)
 from workflow_dashboard.normalization import normalize_records
 from workflow_dashboard.time_utils import dashboard_timestamp
 
 
+@functools.lru_cache(maxsize=65536)
 def _activity_interval(seed, record_id):
     rng = random.Random(f"{seed}:{record_id}:activity")
     return rng.lognormvariate(math.log(12 if rng.random() < 0.25 else 2), 0.8)
@@ -150,12 +156,16 @@ def preview(*, records=5000, scenario="mixed", seed=42, as_of=None, output_dir=P
         older_dates = pd.date_range(
             f"{local_date.year - 2}-01-01", recent_dates[0] - pd.Timedelta(days=1), freq="MS"
         )
+        prepared_history = []
         for date in older_dates.union(recent_dates).date:
             historical_at = pd.Timestamp(f"{date}T12:00:00", tz="America/New_York")
             historical_at = historical_at.tz_convert("UTC")
             frame = historical_population(normalized, historical_at, report_at=as_of, seed=seed)
             analytics = build_analytics(frame, config=config, generated_at=historical_at)
-            store_snapshot(config.history_db_path, analytics, definition, source="fixture")
+            prepared_history.append(
+                prepare_snapshot(analytics, definition, source="fixture")
+            )
+        store_prepared_snapshots(config.history_db_path, prepared_history)
     result = generate_dashboard(config, rows, meta, source="fixture", generated_at=as_of)
     result.update(scenario=scenario, seed=seed, as_of=as_of.isoformat(), fixture=str(fixture))
     return result
