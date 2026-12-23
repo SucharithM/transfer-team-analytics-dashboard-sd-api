@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Iterator
+from contextlib import closing
 from pathlib import Path
 import re
 import subprocess
 import sys
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = {
@@ -17,8 +20,24 @@ PATTERNS = {
     "Slack token": rb"\bxox[baprs]-[\w-]{10,}\b",
     "JWT": rb"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
     "credential URL": rb"(?i)\b(?:https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s/\"\x27]+:[^\s/\"\x27]+@",
+    "workflow API token": (
+        rb"""(?<![^\s;"'])(?:WORKFLOW_API_TOKEN|ETRIEVE_API_TOKEN)["']?[ \t]*[:=][ \t]*"""
+        rb"""["']?([A-Za-z0-9._~+/=-]{16,})"""
+    ),
 }
 COMPILED = {name: re.compile(pattern) for name, pattern in PATTERNS.items()}
+# Each regex match contains at least one of its markers. Cheap byte searches
+# avoid running every regex over large blobs that cannot contain a match.
+PATTERN_MARKERS = {
+    "private key": (b"-----BEGIN ",),
+    "AWS access key": (b"AKIA", b"ASIA"),
+    "GitHub token": (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"),
+    "Google API key": (b"AIza",),
+    "Slack token": (b"xox",),
+    "JWT": (b"eyJ",),
+    "credential URL": (b"://",),
+    "workflow API token": (b"WORKFLOW_API_TOKEN", b"ETRIEVE_API_TOKEN"),
+}
 PRIVATE_SUFFIXES = {
     ".db", ".db-journal", ".db-wal", ".db-shm", ".pem", ".key", ".p12", ".pfx",
     ".jks", ".keystore", ".har", ".pcap", ".pcapng", ".pyc", ".log", ".bak",
@@ -46,6 +65,66 @@ HISTORICAL_PUBLIC_TEMPLATE_BLOBS = {
 
 def git(*args: str, input: bytes | None = None) -> bytes:
     return subprocess.check_output(["git", *args], cwd=ROOT, input=input)
+
+
+def cat_file_batch_types(oids: Iterable[str]) -> list[tuple[str, str]]:
+    output = git(
+        "cat-file", "--batch-check=%(objectname) %(objecttype)",
+        input="".join(f"{oid}\n" for oid in oids).encode("ascii"),
+    )
+    objects = []
+    for row in output.decode("ascii").splitlines():
+        oid, kind = row.split()
+        if kind == "missing":
+            raise RuntimeError(f"Git object {oid} is missing")
+        objects.append((oid, kind))
+    return objects
+
+
+def cat_file_batch(oids: list[str]) -> Iterator[tuple[str, bytes]]:
+    if not oids:
+        return
+    command = ["git", "cat-file", "--batch"]
+    with subprocess.Popen(
+        command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as process:
+        stdin, stdout = process.stdin, process.stdout
+        assert stdin is not None and stdout is not None
+        write_errors: list[OSError] = []
+
+        def feed_oids() -> None:
+            try:
+                with stdin:
+                    for oid in oids:
+                        stdin.write(oid.encode("ascii") + b"\n")
+            except OSError as error:
+                write_errors.append(error)
+
+        # Git writes each response before reading more requests. Drain stdout
+        # while the writer feeds stdin so neither pipe can block the other.
+        writer = Thread(target=feed_oids, daemon=True)
+        writer.start()
+        try:
+            for oid in oids:
+                header = stdout.readline().split()
+                if len(header) != 3 or header[0] != oid.encode("ascii"):
+                    raise RuntimeError(f"Git batch could not read object {oid}")
+                _, kind, size_text = header
+                size = int(size_text)
+                data = stdout.read(size)
+                if len(data) != size or stdout.read(1) != b"\n":
+                    raise RuntimeError(f"Git batch returned incomplete data for object {oid}")
+                yield kind.decode("ascii"), data
+            if stdout.read(1):
+                raise RuntimeError("Git batch returned unexpected extra data")
+            if returncode := process.wait():
+                raise subprocess.CalledProcessError(returncode, command)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            writer.join()
+        if write_errors:
+            raise write_errors[0]
 
 
 def private_path(name: str) -> bool:
@@ -79,10 +158,21 @@ def private_path(name: str) -> bool:
 def scan(data: bytes, label: str, *, test_file: bool = False) -> list[str]:
     findings = []
     for name, pattern in COMPILED.items():
+        markers = PATTERN_MARKERS.get(name)
+        if markers and not any(marker in data for marker in markers):
+            continue
         for match in pattern.finditer(data):
             # Literal credentials used solely in URL rejection tests are synthetic.
             if name == "credential URL" and test_file and match.group() == b"https://" + b"user:pass@":
                 continue
+            if name == "workflow API token":
+                token = match[1]
+                if (
+                    test_file
+                    or token.startswith((b"synthetic-", b"<", b"your-", b"placeholder"))
+                    or COMPILED["JWT"].fullmatch(token)
+                ):
+                    continue
             line = data.count(b"\n", 0, match.start()) + 1
             findings.append(f"{label}:{line}: {name} (value withheld)")
     return findings
@@ -103,13 +193,19 @@ def main() -> int:
     if args.working_tree:
         files.update(filter(None, git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")))
     findings = []
+    staged_blobs = []
     for mode, oid, name in staged:
         if mode == "120000":
             findings.append(f"index {name}: symlink requires publication review")
         elif mode == "160000":
             findings.append(f"index {name}: submodule requires publication review")
         else:
-            findings += scan(git("cat-file", "blob", oid), f"index {name}", test_file=name.startswith("tests/"))
+            staged_blobs.append((oid, name))
+    with closing(cat_file_batch([oid for oid, _ in staged_blobs])) as batch:
+        for (_, name), (kind, data) in zip(staged_blobs, batch, strict=True):
+            if kind != "blob":
+                raise RuntimeError(f"Git index entry for {name} is not a blob")
+            findings += scan(data, f"index {name}", test_file=name.startswith("tests/"))
     for name in sorted(files):
         if private_path(name):
             findings.append(f"{name}: private artifact is tracked or eligible for publication")
@@ -124,7 +220,7 @@ def main() -> int:
         objects = [tuple(row.split()) for row in git(
             "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"
         ).decode().splitlines()]
-        # Recover test paths from unreachable commits before applying the synthetic-URL exception.
+        # Recover test paths from unreachable commits for synthetic credential exceptions.
         commits = "\n".join(oid for oid, kind in objects if kind == "commit")
         if commits:
             history_rows += git("rev-list", "--objects", "--stdin", input=commits.encode()).decode().splitlines()
@@ -136,12 +232,13 @@ def main() -> int:
         if name and private_path(name) and (oid, name) not in HISTORICAL_PUBLIC_TEMPLATE_BLOBS:
             findings.append(f"history {oid[:12]} {name}: private artifact exists in Git history")
     if not args.all_objects:
-        objects = [(oid, git("cat-file", "-t", oid).decode().strip()) for oid in historical]
-    scanned = [(oid, kind) for oid, kind in objects if kind in {"blob", "commit", "tag"}]
-    for oid, kind in scanned:
-        name = historical.get(oid) or f"unmapped {kind}"
-        findings += scan(git("cat-file", kind, oid), f"history {kind} {oid[:12]} {name}",
-                         test_file=kind == "blob" and name.startswith("tests/"))
+        objects = cat_file_batch_types(historical)
+    scanned = [oid for oid, kind in objects if kind in {"blob", "commit", "tag"}]
+    with closing(cat_file_batch(scanned)) as batch:
+        for oid, (kind, data) in zip(scanned, batch, strict=True):
+            name = historical.get(oid) or f"unmapped {kind}"
+            findings += scan(data, f"history {kind} {oid[:12]} {name}",
+                             test_file=kind == "blob" and name.startswith("tests/"))
     findings = sorted(set(findings))
     print(f"Inspected {len(files)} publication files and {len(scanned)} Git objects (files, commits, and annotated tags).")
     for finding in findings:

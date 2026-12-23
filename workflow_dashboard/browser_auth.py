@@ -7,8 +7,8 @@ import os
 import re
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Callable
 from urllib.parse import urlsplit
 
 import requests

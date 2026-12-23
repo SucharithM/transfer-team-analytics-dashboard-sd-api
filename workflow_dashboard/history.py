@@ -6,11 +6,12 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import pandas as pd
 
@@ -508,103 +509,122 @@ def _store_metric_definition(
         )
 
 
-def store_prepared_snapshot(
-    db_path: Path, prepared: PreparedSnapshot
+def _insert_prepared_snapshot(
+    connection: sqlite3.Connection, prepared: PreparedSnapshot
 ) -> None:
-    """Atomically persist the definition, snapshot, and owner rows."""
+    _store_metric_definition(connection, prepared)
+    connection.execute(
+        """
+        INSERT INTO snapshot_metrics (
+            run_id, generated_at, snapshot_date, source, definition_hash,
+            app_version, pagination_validated,
+            total_records, in_the_works_count, backlog_count,
+            terminal_count, completed_today_count,
+            fully_processed_count, reached_end_today_count,
+            median_age_days, age_valid_count, age_total_count,
+            median_idle_days, idle_valid_count, idle_total_count,
+            oldest_age_days, exception_count
+        )
+        VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?
+        )
+        """,
+        (
+            prepared.run_id,
+            prepared.generated_at.isoformat(),
+            prepared.snapshot_date.isoformat(),
+            prepared.source,
+            prepared.metric_definition.definition_hash,
+            prepared.app_version,
+            int(prepared.pagination_validated),
+            prepared.metrics["total_records"],
+            prepared.metrics["in_the_works_count"],
+            prepared.metrics["backlog_count"],
+            prepared.metrics["terminal_count"],
+            prepared.metrics["completed_today_count"],
+            prepared.metrics["fully_processed_count"],
+            prepared.metrics["reached_end_today_count"],
+            prepared.metrics["median_age_days"],
+            prepared.metrics["age_valid_count"],
+            prepared.metrics["age_total_count"],
+            prepared.metrics["median_idle_days"],
+            prepared.metrics["idle_valid_count"],
+            prepared.metrics["idle_total_count"],
+            prepared.metrics["oldest_age_days"],
+            prepared.metrics["exception_count"],
+        ),
+    )
 
-    # SQLite's transaction context does not close the connection.
-    with closing(connect_history(db_path)) as connection, connection:
-        _store_metric_definition(connection, prepared)
-        connection.execute(
-            """
-            INSERT INTO snapshot_metrics (
-                run_id, generated_at, snapshot_date, source, definition_hash,
-                app_version, pagination_validated,
-                total_records, in_the_works_count, backlog_count,
-                terminal_count, completed_today_count,
-                fully_processed_count, reached_end_today_count,
-                median_age_days, age_valid_count, age_total_count,
-                median_idle_days, idle_valid_count, idle_total_count,
-                oldest_age_days, exception_count
-            )
-            VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?
-            )
-            """,
+    connection.executemany(
+        """
+        INSERT INTO owner_workload_history (
+            run_id, generated_at, snapshot_date, source, owner,
+            in_the_works_count
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
             (
                 prepared.run_id,
                 prepared.generated_at.isoformat(),
                 prepared.snapshot_date.isoformat(),
                 prepared.source,
-                prepared.metric_definition.definition_hash,
-                prepared.app_version,
-                int(prepared.pagination_validated),
-                prepared.metrics["total_records"],
-                prepared.metrics["in_the_works_count"],
-                prepared.metrics["backlog_count"],
-                prepared.metrics["terminal_count"],
-                prepared.metrics["completed_today_count"],
-                prepared.metrics["fully_processed_count"],
-                prepared.metrics["reached_end_today_count"],
-                prepared.metrics["median_age_days"],
-                prepared.metrics["age_valid_count"],
-                prepared.metrics["age_total_count"],
-                prepared.metrics["median_idle_days"],
-                prepared.metrics["idle_valid_count"],
-                prepared.metrics["idle_total_count"],
-                prepared.metrics["oldest_age_days"],
-                prepared.metrics["exception_count"],
-            ),
+                owner,
+                count,
+            )
+            for owner, count in prepared.owner_counts
+        ],
+    )
+    connection.executemany(
+        """
+        INSERT INTO monthly_completion_history (
+            run_id, closed_month, closed_count, median_completion_days,
+            completion_valid_count, completion_total_count
         )
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                prepared.run_id,
+                closed_month,
+                closed_count,
+                median_completion_days,
+                completion_valid_count,
+                completion_total_count,
+            )
+            for (
+                closed_month,
+                closed_count,
+                median_completion_days,
+                completion_valid_count,
+                completion_total_count,
+            ) in prepared.monthly_completion
+        ],
+    )
 
-        connection.executemany(
-            """
-            INSERT INTO owner_workload_history (
-                run_id, generated_at, snapshot_date, source, owner,
-                in_the_works_count
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    prepared.run_id,
-                    prepared.generated_at.isoformat(),
-                    prepared.snapshot_date.isoformat(),
-                    prepared.source,
-                    owner,
-                    count,
-                )
-                for owner, count in prepared.owner_counts
-            ],
-        )
-        connection.executemany(
-            """
-            INSERT INTO monthly_completion_history (
-                run_id, closed_month, closed_count, median_completion_days,
-                completion_valid_count, completion_total_count
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    prepared.run_id,
-                    closed_month,
-                    closed_count,
-                    median_completion_days,
-                    completion_valid_count,
-                    completion_total_count,
-                )
-                for (
-                    closed_month,
-                    closed_count,
-                    median_completion_days,
-                    completion_valid_count,
-                    completion_total_count,
-                ) in prepared.monthly_completion
-            ],
-        )
+
+def store_prepared_snapshots(
+    db_path: Path,
+    prepared_snapshots: Iterable[PreparedSnapshot],
+) -> None:
+    """Atomically persist a batch of prepared snapshots in a single SQLite transaction."""
+
+    batch = tuple(prepared_snapshots)
+    if not batch:
+        return
+    # SQLite's transaction context does not close the connection.
+    with closing(connect_history(db_path)) as connection, connection:
+        for prepared in batch:
+            _insert_prepared_snapshot(connection, prepared)
+
+
+def store_prepared_snapshot(
+    db_path: Path, prepared: PreparedSnapshot
+) -> None:
+    """Atomically persist the definition, snapshot, and owner rows."""
+
+    store_prepared_snapshots(db_path, (prepared,))
 
 
 def _parse_history_timestamps(

@@ -543,3 +543,95 @@ def test_v15_isolates_earlier_v14_history_and_preserves_rollback(tmp_path) -> No
             (prior_v14_prepared.run_id,),
         ).fetchall()
     assert raw_prior == sorted(prior_v14_owners)
+
+
+def test_store_prepared_snapshots_matches_sequential_writes(tmp_path) -> None:
+    from workflow_dashboard.history import (
+        prepare_snapshot,
+        store_prepared_snapshot,
+        store_prepared_snapshots,
+    )
+
+    config = DashboardConfig()
+    definition = _definition(config)
+    day_one = build_analytics(sample_cases(), config=config, generated_at=GENERATED_AT)
+    day_two = build_analytics(
+        sample_cases(),
+        config=config,
+        generated_at=GENERATED_AT + pd.Timedelta(days=1),
+    )
+    prepared = (
+        prepare_snapshot(day_one, definition, source="fixture"),
+        prepare_snapshot(day_one, definition, source="fixture"),
+        prepare_snapshot(day_two, definition, source="fixture"),
+    )
+
+    sequential_db = tmp_path / "sequential.sqlite"
+    batch_db = tmp_path / "batch.sqlite"
+    for item in prepared:
+        store_prepared_snapshot(sequential_db, item)
+    store_prepared_snapshots(batch_db, prepared)
+
+    seq_tables = load_history(
+        sequential_db, source="fixture", definition_hash=definition.definition_hash
+    )
+    batch_tables = load_history(
+        batch_db, source="fixture", definition_hash=definition.definition_hash
+    )
+    for seq_df, batch_df in zip(seq_tables, batch_tables, strict=True):
+        pd.testing.assert_frame_equal(batch_df, seq_df)
+    assert len(batch_tables[0]) == 3
+
+
+def test_store_prepared_snapshots_empty_batch_is_noop(tmp_path) -> None:
+    from workflow_dashboard.history import store_prepared_snapshots
+
+    absent_db = tmp_path / "absent.sqlite"
+    store_prepared_snapshots(absent_db, ())
+    assert not absent_db.exists()
+
+
+@pytest.mark.parametrize("failure_mode", ["duplicate_run_id", "definition_hash_mismatch"])
+def test_store_prepared_snapshots_rolls_back_entire_batch_on_failure(
+    tmp_path, failure_mode
+) -> None:
+    from workflow_dashboard.history import (
+        MetricDefinition,
+        prepare_snapshot,
+        store_prepared_snapshots,
+    )
+
+    config = DashboardConfig()
+    definition = _definition(config)
+    analytics = _analytics(config)
+    first = prepare_snapshot(analytics, definition, source="fixture")
+    if failure_mode == "duplicate_run_id":
+        second = replace(
+            prepare_snapshot(analytics, definition, source="fixture"),
+            run_id=first.run_id,
+        )
+        expected_error = sqlite3.IntegrityError
+    else:
+        conflicting_definition = MetricDefinition(
+            metric_definition_version=definition.metric_definition_version,
+            definition_json='{"conflict":true}',
+            definition_hash=definition.definition_hash,
+        )
+        second = replace(
+            prepare_snapshot(analytics, definition, source="fixture"),
+            metric_definition=conflicting_definition,
+        )
+        expected_error = HistorySchemaError
+
+    db_path = tmp_path / "atomic.sqlite"
+    with pytest.raises(expected_error):
+        store_prepared_snapshots(db_path, (first, second))
+
+    snapshots, owners, monthly_completion = load_history(
+        db_path, source="fixture", definition_hash=definition.definition_hash
+    )
+    assert snapshots.empty
+    assert owners.empty
+    assert monthly_completion.empty
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM metric_definitions").fetchone()[0] == 0

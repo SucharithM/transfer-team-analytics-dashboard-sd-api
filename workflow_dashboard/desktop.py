@@ -12,7 +12,7 @@ from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 
-from . import theme
+from . import __version__, theme
 from .config import DashboardConfig, is_secure_api_url
 from .desktop_preferences import (
     initial_output_directory,
@@ -70,7 +70,7 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
     if "api_url" in values and not is_secure_api_url(values["api_url"]):
         raise ValueError("Settings must use an HTTPS API endpoint without credentials, query parameters, or fragments")
     return DashboardConfig(**values, output_dir=root / "outputs", history_db_path=root / "history" / "workflow_history.sqlite",
-                           headers={"Accept": "application/json", "User-Agent": "workflow-operations-dashboard/0.1"})
+                           headers={"Accept": "application/json", "User-Agent": f"workflow-operations-dashboard/{__version__}"})
 
 
 def fetch_and_generate(config, *, channel="msedge", cancel=None, progress=None, diagnostics=None):

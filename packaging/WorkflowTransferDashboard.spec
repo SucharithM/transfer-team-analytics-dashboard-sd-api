@@ -7,8 +7,8 @@ Plotly submodules (express, figure_factory, matplotlylib), playwright.async_api,
 and test packages.
 """
 
-import ast
-from pathlib import Path, PurePosixPath
+import sys
+from pathlib import Path
 
 from PyInstaller.utils.hooks import (
     collect_all,
@@ -17,7 +17,12 @@ from PyInstaller.utils.hooks import (
     copy_metadata,
 )
 
-ROOT = Path(SPECPATH).parent
+ROOT = Path(SPECPATH).parent  # noqa: F821 - injected by PyInstaller
+
+sys.path.insert(0, str(ROOT))
+from tools.verify_windows_bundle import prepare_packaging_assets  # noqa: E402
+
+script_assets, app_datas = prepare_packaging_assets(ROOT)
 
 pw_datas, pw_binaries, pw_hidden = collect_all("playwright")
 pw_datas = [
@@ -53,44 +58,8 @@ metadata_datas = []
 for package in ("playwright", "requests", "pandas", "plotly", "openpyxl"):
     metadata_datas += copy_metadata(package)
 
-def _read_script_assets(path: Path) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in tree.body:
-        target = None
-        value = None
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            target, value = node.target.id, node.value
-        elif (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-        ):
-            target, value = node.targets[0].id, node.value
-        if target == "SCRIPT_ASSETS" and value is not None:
-            items = ast.literal_eval(value)
-            if isinstance(items, tuple) and all(isinstance(item, str) for item in items):
-                return items
-    raise RuntimeError(f"Could not read SCRIPT_ASSETS from {path}")
 
-
-script_assets = _read_script_assets(ROOT / "workflow_dashboard" / "dashboard_assets.py")
-app_datas = [
-    (str(ROOT / "workflow_dashboard" / "styles.css"), "workflow_dashboard"),
-    (
-        str(ROOT / "workflow_dashboard" / "desktop_settings.toml.example"),
-        "workflow_dashboard",
-    ),
-    (str(ROOT / "build" / "build_identity.json"), "workflow_dashboard"),
-    *[
-        (
-            str(ROOT / "workflow_dashboard" / rel_path),
-            str(PurePosixPath("workflow_dashboard") / PurePosixPath(rel_path).parent),
-        )
-        for rel_path in script_assets
-    ],
-]
-
-a = Analysis(
+a = Analysis(  # noqa: F821 - injected by PyInstaller
     [str(ROOT / "desktop_launcher.py")],
     pathex=[str(ROOT)],
     binaries=pw_binaries,
@@ -110,9 +79,9 @@ a = Analysis(
     noarchive=False,
 )
 
-pyz = PYZ(a.pure)
+pyz = PYZ(a.pure)  # noqa: F821 - injected by PyInstaller
 
-exe = EXE(
+exe = EXE(  # noqa: F821 - injected by PyInstaller
     pyz,
     a.scripts,
     [],
@@ -125,7 +94,7 @@ exe = EXE(
     console=False,
 )
 
-coll = COLLECT(
+coll = COLLECT(  # noqa: F821 - injected by PyInstaller
     exe,
     a.binaries,
     a.datas,

@@ -1,9 +1,12 @@
-"""Unit tests for the Windows bundle audit and v15 history isolation helper."""
+"""Tests for Windows packaging, standalone reports, and history isolation."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 import certifi
@@ -11,6 +14,7 @@ import pandas as pd
 
 from tools.verify_windows_bundle import (
     REPO_ROOT,
+    RESET_OBSERVATIONS_SELECTOR,
     audit_bundle,
     read_script_assets_ast,
     verify_v15_history_isolation,
@@ -21,6 +25,88 @@ from workflow_dashboard.diagnostics import SCHEMA, code_fingerprint
 from workflow_dashboard.history import build_metric_definition, store_snapshot
 
 from .test_analytics_cohorts import sample_cases
+from .test_dashboard_pdf import _report
+
+
+def test_reset_observations_selector_matches_one_rendered_link(tmp_path):
+    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+    attribute = RESET_OBSERVATIONS_SELECTOR.removeprefix("[").removesuffix("]")
+    assert len(re.findall(rf"<a\b[^>]*\s{re.escape(attribute)}(?=[\s>])", markup)) == 1
+
+
+def test_packaging_specs_refresh_identity_and_share_assets_without_importing_dashboard(tmp_path):
+    shutil.copytree(
+        REPO_ROOT / "workflow_dashboard",
+        tmp_path / "workflow_dashboard",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    shutil.copy2(REPO_ROOT / "desktop_launcher.py", tmp_path)
+    spec_names = ("WorkflowTransferDashboard.spec", "FrozenFixtureSmoke.spec")
+    packaging = tmp_path / "packaging"
+    packaging.mkdir()
+    for name in spec_names:
+        shutil.copy2(REPO_ROOT / "packaging" / name, packaging / name)
+    (tmp_path / "tools").mkdir()
+    shutil.copy2(REPO_ROOT / "tools" / "verify_windows_bundle.py", tmp_path / "tools")
+
+    probe = """
+import json
+import sys
+import types
+from pathlib import Path
+
+hooks = types.ModuleType("PyInstaller.utils.hooks")
+hooks.collect_all = lambda name: ([], [], [])
+hooks.collect_data_files = lambda name, **kwargs: []
+hooks.collect_submodules = lambda name, **kwargs: []
+hooks.copy_metadata = lambda name: []
+sys.modules["PyInstaller"] = types.ModuleType("PyInstaller")
+sys.modules["PyInstaller.utils"] = types.ModuleType("PyInstaller.utils")
+sys.modules["PyInstaller.utils.hooks"] = hooks
+
+class Analysis:
+    def __init__(self, scripts, *, datas, **kwargs):
+        self.datas = datas
+        self.pure = self.scripts = self.binaries = []
+
+identity_path = Path.cwd() / "build" / "build_identity.json"
+identity_path.parent.mkdir()
+results = []
+for spec_name in sys.argv[1:]:
+    identity_path.write_text("stale", encoding="utf-8")
+    spec = Path.cwd() / "packaging" / spec_name
+    ns = {
+        "SPECPATH": str(spec.parent),
+        "Analysis": Analysis,
+        "PYZ": lambda *args, **kwargs: None,
+        "EXE": lambda *args, **kwargs: None,
+        "COLLECT": lambda *args, **kwargs: None,
+    }
+    exec(compile(spec.read_text(encoding="utf-8"), str(spec), "exec"), ns)
+    results.append({
+        "app_datas": ns["app_datas"],
+        "analysis_datas": ns["a"].datas,
+        "identity": json.loads(identity_path.read_text(encoding="utf-8")),
+        "dashboard_imports": [
+            name for name in sys.modules
+            if name == "workflow_dashboard" or name.startswith("workflow_dashboard.")
+        ],
+    })
+print(json.dumps(results))
+"""
+    production, smoke = json.loads(
+        subprocess.check_output(
+            [sys.executable, "-c", probe, *spec_names], cwd=tmp_path, text=True
+        )
+    )
+    expected_identity = {"schema": SCHEMA, "fingerprint": code_fingerprint()}
+    identity_entry = [str(tmp_path / "build" / "build_identity.json"), "workflow_dashboard"]
+    for result in (production, smoke):
+        assert result["dashboard_imports"] == []
+        assert result["identity"] == expected_identity
+        assert result["analysis_datas"] == result["app_datas"]
+        assert identity_entry in result["app_datas"]
+    assert smoke["app_datas"] == production["app_datas"]
 
 
 def _stage_valid_bundle(bundle_dir: Path) -> Path:

@@ -15,12 +15,14 @@ import os
 import platform
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+RESET_OBSERVATIONS_SELECTOR = '[data-reset-observations="true"]'
 
 DEFAULT_CUSTOM_LABELS = {
     "university_name": "Lakeside University of Arts & Applied Sciences",
@@ -97,6 +99,39 @@ def read_script_assets_ast(assets_py: Path) -> tuple[str, ...]:
             if isinstance(items, tuple) and all(isinstance(item, str) for item in items):
                 return items
     raise RuntimeError(f"Could not read SCRIPT_ASSETS from {assets_py}")
+
+
+def prepare_packaging_assets(
+    root: Path,
+) -> tuple[tuple[str, ...], list[tuple[str, str]]]:
+    """Refresh the build identity and return the shared PyInstaller content inventory."""
+    package = root / "workflow_dashboard"
+    script_assets = read_script_assets_ast(package / "dashboard_assets.py")
+    build_identity_path = root / "build" / "build_identity.json"
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "workflow_dashboard.build_identity",
+            "--output",
+            str(build_identity_path),
+        ],
+        cwd=root,
+        check=True,
+    )
+    app_datas = [
+        (str(package / "styles.css"), "workflow_dashboard"),
+        (str(package / "desktop_settings.toml.example"), "workflow_dashboard"),
+        (str(build_identity_path), "workflow_dashboard"),
+        *[
+            (
+                str(package / rel_path),
+                str(PurePosixPath("workflow_dashboard") / PurePosixPath(rel_path).parent),
+            )
+            for rel_path in script_assets
+        ],
+    ]
+    return script_assets, app_datas
 
 
 def _is_allowed_certifi_ca_bundle(rel: Path, full_path: Path | None) -> bool:
@@ -473,10 +508,13 @@ def verify_offline_html(
                     page = context.new_page()
                     page_errors: list[str] = []
                     external_requests: list[str] = []
-                    page.on("pageerror", lambda err: page_errors.append(str(err)))
+                    page.on(
+                        "pageerror",
+                        lambda err, errs=page_errors: errs.append(str(err)),
+                    )
                     page.on(
                         "request",
-                        lambda req: external_requests.append(req.url)
+                        lambda req, reqs=external_requests: reqs.append(req.url)
                         if not req.url.startswith(("file:", "data:", "blob:"))
                         else None,
                     )
@@ -549,16 +587,28 @@ def verify_offline_html(
 
                     # Exercise observations filter + Review all observations reset
                     page.locator("#tab-exceptions-panel").click()
-                    search = page.locator("#observation-search")
-                    if search.count() > 0:
-                        search.fill("synthetic-package-0000001")
-                        page.locator("#tab-overview-panel").click()
-                        reset_link = page.locator("[data-reset-observation-filters]")
-                        if reset_link.count() > 0:
-                            reset_link.click()
-                            page.wait_for_function(
-                                "() => document.getElementById('observation-search').value === ''"
+                    if page.locator(".observation-table").count() > 0:
+                        search = page.locator("#observation-search")
+                        search_count = search.count()
+                        if search_count != 1:
+                            checks_failed.append(
+                                f"Expected 1 #observation-search input, found {search_count}"
                             )
+                        else:
+                            search.fill("synthetic-package-0000001")
+                            page.locator("#tab-overview-panel").click()
+                            reset_link = page.locator(RESET_OBSERVATIONS_SELECTOR)
+                            reset_count = reset_link.count()
+                            if reset_count != 1:
+                                checks_failed.append(
+                                    f"Expected 1 [data-reset-observations] link, found {reset_count}"
+                                )
+                            else:
+                                reset_link.click()
+                                page.wait_for_function(
+                                    "() => document.getElementById('observation-search').value === ''"
+                                    " && !document.getElementById('exceptions-panel').hidden"
+                                )
 
                     # Exercise print preparation, PDF generation, and afterprint restore
                     page.locator("#save-pdf").click()

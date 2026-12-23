@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import __version__
 from dotenv import dotenv_values
 
 
@@ -76,6 +77,22 @@ def _positive_int(name: str, raw_value: str | int | None, default: int) -> int:
     return parsed
 
 
+def _non_negative_float(
+    name: str, raw_value: str | float | int | None, default: float
+) -> float:
+    if raw_value is None or raw_value == "":
+        return default
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{name} must be a finite, non-negative number")
+    try:
+        parsed = float(raw_value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a finite, non-negative number") from None
+    if not math.isfinite(parsed) or parsed < 0:
+        raise ValueError(f"{name} must be a finite, non-negative number")
+    return parsed
+
+
 def _team_members(value: str | None) -> tuple[str, ...]:
     if not value:
         return DEFAULT_TEAM_MEMBERS
@@ -132,6 +149,8 @@ class DashboardConfig:
         for name in (
             "api_take",
             "request_timeout_seconds",
+            "stale_idle_days",
+            "old_age_days",
             "max_response_bytes",
             "max_pages",
             "max_records",
@@ -211,11 +230,16 @@ def load_config(
     status_filters = _split_csv(
         get("WORKFLOW_STATUS_FILTERS"), DEFAULT_STATUS_FILTERS
     )
-    api_take_raw = get("WORKFLOW_API_TAKE", "100")
-    try:
-        api_take = max(1, int(api_take_raw))
-    except ValueError:
-        api_take = 100
+    api_take = _positive_int("WORKFLOW_API_TAKE", get("WORKFLOW_API_TAKE"), 100)
+    backlog_age_days = _non_negative_float(
+        "WORKFLOW_BACKLOG_AGE_DAYS", get("WORKFLOW_BACKLOG_AGE_DAYS"), 7.0
+    )
+    stale_idle_days = _positive_int(
+        "WORKFLOW_STALE_IDLE_DAYS", get("WORKFLOW_STALE_IDLE_DAYS"), 3
+    )
+    old_age_days = _positive_int(
+        "WORKFLOW_OLD_AGE_DAYS", get("WORKFLOW_OLD_AGE_DAYS"), 14
+    )
     minimum_wait_completeness = _completeness_from_env("WORKFLOW_MIN_WAIT_COMPLETENESS", get=get)
     minimum_idle_completeness = _completeness_from_env("WORKFLOW_MIN_IDLE_COMPLETENESS", get=get)
     minimum_completion_completeness = _completeness_from_env(
@@ -224,7 +248,7 @@ def load_config(
 
     headers: dict[str, str] = {
         "Accept": "application/json, text/plain, */*",
-        "User-Agent": "workflow-operations-dashboard/0.1",
+        "User-Agent": f"workflow-operations-dashboard/{__version__}",
     }
     origin = get("WORKFLOW_API_ORIGIN")
     referer = get("WORKFLOW_API_REFERER")
@@ -247,6 +271,9 @@ def load_config(
         office_name=get("WORKFLOW_OFFICE_NAME", DEFAULT_OFFICE_NAME),
         team_name=get("WORKFLOW_TEAM_NAME", DEFAULT_TEAM_NAME),
         team_members=_team_members(get("WORKFLOW_TEAM_MEMBERS")),
+        backlog_age_days=backlog_age_days,
+        stale_idle_days=stale_idle_days,
+        old_age_days=old_age_days,
         output_dir=(
             Path(output_dir)
             if output_dir is not None

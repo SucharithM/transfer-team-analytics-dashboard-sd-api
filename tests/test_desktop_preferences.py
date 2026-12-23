@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from workflow_dashboard import desktop_preferences as preferences
+from workflow_dashboard.generation import MAX_DASHBOARD_SLUG_LENGTH
 
 
 @pytest.mark.parametrize("content", [
@@ -50,17 +51,17 @@ def test_failed_atomic_save_preserves_previous_selection(monkeypatch, tmp_path):
 
 def test_preflight_checks_and_cleans_only_its_own_files(tmp_path):
     existing = tmp_path / "existing.html"
-    existing.write_text("keep this")
+    existing.write_text("keep this", encoding="utf-8")
     assert preferences.validate_output_directory(tmp_path) == tmp_path.resolve()
     assert list(tmp_path.iterdir()) == [existing]
-    assert existing.read_text() == "keep this"
+    assert existing.read_text(encoding="utf-8") == "keep this"
 
 
 @pytest.mark.parametrize("kind", ["missing", "file", "unwritable"])
 def test_preflight_rejects_unavailable_folder(monkeypatch, tmp_path, kind):
     directory = tmp_path / "output"
     if kind == "file":
-        directory.write_text("not a directory")
+        directory.write_text("not a directory", encoding="utf-8")
     elif kind == "unwritable":
         directory.mkdir()
         def deny(*args, **kwargs):
@@ -82,3 +83,41 @@ def test_chooser_defaults_to_documents_then_home_and_remembered_folder(monkeypat
     remembered.mkdir()
     assert preferences.initial_output_directory(remembered) == remembered
     assert preferences.initial_output_directory(tmp_path / "unavailable") == documents
+
+
+@pytest.mark.parametrize("fail_replace", [False, True])
+def test_preflight_probes_worst_case_staged_depth_and_cleans_up(
+    monkeypatch, tmp_path, fail_replace
+):
+    recorded: list[tuple[Path, Path]] = []
+    real_replace = Path.replace
+
+    def spy_replace(self, target):
+        recorded.append((self, Path(target)))
+        if fail_replace:
+            raise OSError("path too long")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", spy_replace)
+    if fail_replace:
+        with pytest.raises(OSError, match="path too long"):
+            preferences.validate_output_directory(tmp_path)
+    else:
+        assert preferences.validate_output_directory(tmp_path) == tmp_path.resolve()
+
+    assert len(recorded) == 1
+    source, target = recorded[0]
+    root = tmp_path.resolve()
+    rel_target = target.relative_to(root)
+    assert len(rel_target.parts) == 3
+    assert rel_target.parts[0].startswith(".dashboard-access-")
+    assert rel_target.parts[1] == "2026-09-30_Wednesday"
+    expected_filename_len = MAX_DASHBOARD_SLUG_LENGTH + len("_2026-09-30_12-00-00-000000_EDT.xlsx")
+    assert len(rel_target.name) == expected_filename_len
+    assert source.parent == target.parent
+    assert len(source.name) == expected_filename_len - 1
+    max_prod_rel_len = len(
+        f"2026-09-30_Wednesday/.workflow-run-{'x' * 8}/{'a' * expected_filename_len}"
+    )
+    assert len(str(rel_target)) > max_prod_rel_len
+    assert not list(tmp_path.iterdir())

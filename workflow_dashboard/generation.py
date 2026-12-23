@@ -7,8 +7,8 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import pandas as pd
 
@@ -34,6 +34,7 @@ from .time_utils import dashboard_timestamp
 _LOCK_FILENAME = ".workflow-publish.lock"
 _PENDING_FILENAME = ".workflow-run-pending.json"
 _STALE_LOCK_SECONDS = 3600
+MAX_DASHBOARD_SLUG_LENGTH = 50
 
 
 def _format_csv_utc_timestamp(series: pd.Series) -> pd.Series:
@@ -74,9 +75,12 @@ def _run_output_paths(
     local = dashboard_timestamp(generated_at)
     run_dir = output_dir / local.strftime("%Y-%m-%d_%A")
     timestamp = local.strftime("%Y-%m-%d_%H-%M-%S-%f_%Z")
-    dashboard_slug = re.sub(
+    raw_slug = re.sub(
         r"[^a-z0-9]+", "_", dashboard_title.casefold()
-    ).strip("_") or "workflow_dashboard"
+    ).strip("_")
+    dashboard_slug = (
+        raw_slug[:MAX_DASHBOARD_SLUG_LENGTH].rstrip("_") or "workflow_dashboard"
+    )
     return (
         run_dir / f"normalized_records_{timestamp}.csv",
         run_dir / f"{dashboard_slug}_{timestamp}.html",

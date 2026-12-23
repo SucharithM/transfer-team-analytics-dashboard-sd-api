@@ -264,7 +264,7 @@ def _read_bounded_json(
     """Read a streamed HTTP response within byte and deadline limits and decode JSON."""
 
     headers = getattr(response, "headers", None)
-    if headers and isinstance(headers, dict) or hasattr(headers, "get"):
+    if headers is not None and hasattr(headers, "get"):
         content_length = headers.get("Content-Length") or headers.get("content-length")
         if isinstance(content_length, str) and content_length.strip().isdigit():
             if int(content_length.strip()) > max_bytes:
