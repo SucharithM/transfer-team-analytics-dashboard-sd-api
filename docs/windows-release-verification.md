@@ -6,13 +6,19 @@ Checkpoint D, Task 32, Tasks 58–60, Checkpoint U, and the Final checkpoint.
 
 ## Prerequisites
 
-- Clean Windows checkout of the selected candidate commit on `ui-updates`
-  (current candidate code fingerprint: `d813dc1f75926eb184a69bda0a2be45f41d199902d09b41d5791f11f65591f1b`).
+- Clean Windows checkout of the target release branch at the candidate commit.
 - Python 3.12+ virtual environment with dependencies installed (`requirements-dev.txt`,
   `packaging/requirements-build.txt`).
 - Git on `PATH` and Microsoft Edge installed (Google Chrome optional for secondary offline check).
 - The previous verified Windows distribution (kept outside this repository) and a
   **copy** of history SQLite for the Task 60 rollback drill.
+
+From the repository root, calculate the expected fingerprint for the checked-out
+source. Compare it with the bundled build identity and the release evidence.
+
+```powershell
+python -c "from workflow_dashboard.diagnostics import code_fingerprint; print(code_fingerprint())"
+```
 
 ## 1. Automated build, bundle audit, frozen smoke, and offline browser checks
 
@@ -52,10 +58,13 @@ This script automates:
    runs it from a clean foreign working directory to generate default-label and
    custom-label synthetic reports (HTML, Excel, CSV, SQLite), and verifies v15
    history series isolation against a seeded prior v13 snapshot.
-5. **Standalone offline Edge & Chrome checks (Task 58 / Task 60)**: copies only the
-   single HTML file to an empty temp directory and checks offline rendering, all 14
-   charts, zero network requests, zero CSP violations, desktop/mobile layout,
+5. **Standalone offline Edge & Chrome checks (Task 58 / Task 60)**: retains the two
+   synthetic HTML reports in the evidence directory under `standalone-reports/`
+   and verifies each in an empty temporary directory. Checks cover offline rendering,
+   all 14 charts, zero network requests, zero CSP violations, desktop/mobile layout,
    interactive controls, print preparation, and US Letter landscape PDF generation.
+   The release script removes the temporary smoke directory, including its history
+   database copies, when verification exits.
 6. **Clean staging**: copies `dist/WorkflowTransferDashboard` to
    `%TEMP%\WorkflowTransferDashboard-verify-<commit>` and writes all results to
    `outputs/windows-verification-<commit>/windows_evidence.json` (ignored by Git).

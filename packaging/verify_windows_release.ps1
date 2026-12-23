@@ -80,113 +80,61 @@ Write-Host "=== Building test-only frozen fixture smoke runner ==="
 $SmokeBuildDir = Join-Path $RepoRoot "build\frozen-fixture-smoke"
 $SmokeDistDir = Join-Path $SmokeBuildDir "dist"
 $SmokeWorkDir = Join-Path $SmokeBuildDir "work"
-$SmokeSpecPath = Join-Path $SmokeBuildDir "FrozenFixtureSmoke.spec"
+$FrozenSmokeSpec = Join-Path $PSScriptRoot "FrozenFixtureSmoke.spec"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $SmokeBuildDir
 New-Item -ItemType Directory -Force -Path $SmokeBuildDir | Out-Null
 
-$SpecTemplate = @'
-# -*- mode: python ; coding: utf-8 -*-
-import ast
-from pathlib import Path, PurePosixPath
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
-
-ROOT = Path(SPECPATH).parents[1]
-
-plotly_datas = collect_data_files(
-    "plotly",
-    excludes=["**/labextension/**", "**/widgetbundle.js", "**/widgetbundle.js.map", "**/tests/**"],
-)
-plotly_hidden = collect_submodules(
-    "plotly",
-    filter=lambda name: not name.startswith(
-        ("plotly.express", "plotly.figure_factory", "plotly.matplotlylib", "plotly.tests", "plotly.data")
-    ),
-)
-metadata_datas = []
-for package in ("requests", "pandas", "plotly", "openpyxl"):
-    metadata_datas += copy_metadata(package)
-
-def _read_script_assets(path: Path) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in tree.body:
-        target = node.target.id if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) else None
-        value = node.value if target else None
-        if target == "SCRIPT_ASSETS" and value is not None:
-            return tuple(ast.literal_eval(value))
-    raise RuntimeError(f"Could not read SCRIPT_ASSETS from {path}")
-
-script_assets = _read_script_assets(ROOT / "workflow_dashboard" / "dashboard_assets.py")
-app_datas = [
-    (str(ROOT / "workflow_dashboard" / "styles.css"), "workflow_dashboard"),
-    (str(ROOT / "workflow_dashboard" / "desktop_settings.toml.example"), "workflow_dashboard"),
-    (str(ROOT / "build" / "build_identity.json"), "workflow_dashboard"),
-    *[
-        (
-            str(ROOT / "workflow_dashboard" / rel_path),
-            str(PurePosixPath("workflow_dashboard") / PurePosixPath(rel_path).parent),
-        )
-        for rel_path in script_assets
-    ],
-]
-
-a = Analysis(
-    [str(ROOT / "tools" / "verify_windows_bundle.py")],
-    pathex=[str(ROOT)],
-    binaries=[],
-    datas=plotly_datas + metadata_datas + app_datas,
-    hiddenimports=plotly_hidden + ["tools.synthetic_preview"],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=["playwright", "pytest", "_pytest"],
-    noarchive=False,
-)
-pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="FrozenFixtureSmoke", console=True)
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="FrozenFixtureSmoke")
-'@
-Set-Content -Encoding UTF8 -Path $SmokeSpecPath -Value $SpecTemplate
-
-python -m PyInstaller --noconfirm --clean --distpath $SmokeDistDir --workpath $SmokeWorkDir $SmokeSpecPath
+python -m PyInstaller --noconfirm --clean --distpath $SmokeDistDir --workpath $SmokeWorkDir $FrozenSmokeSpec
 if ($LASTEXITCODE -ne 0) { throw 'Frozen fixture smoke build failed.' }
 
 $SmokeExe = Join-Path $SmokeDistDir "FrozenFixtureSmoke\FrozenFixtureSmoke.exe"
 # Stage smoke outputs under TEMP so custom-label atomic staging paths stay well below
 # Windows' 260-character MAX_PATH limit on deep CI checkout directories.
-$SmokeOutDir = Join-Path $env:TEMP "wtd-smoke-$GitShort"
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $SmokeOutDir
-$SmokeArgs = @("generate-smoke", "--output-dir", $SmokeOutDir)
-if ($ExistingHistoryDb) {
-    $SmokeArgs += @("--existing-history-db", $ExistingHistoryDb)
+$SmokeRunId = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$SmokeOutDir = Join-Path $env:TEMP "wtd-smoke-$GitShort-$SmokeRunId"
+try {
+    $SmokeArgs = @("generate-smoke", "--output-dir", $SmokeOutDir)
+    if ($ExistingHistoryDb) {
+        $SmokeArgs += @("--existing-history-db", $ExistingHistoryDb)
+    }
+
+    Write-Host "=== Running frozen synthetic smoke generator from foreign CWD ==="
+    & $SmokeExe @SmokeArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Frozen synthetic smoke generation failed.' }
+
+    $ManifestPath = Join-Path $SmokeOutDir "smoke_manifest.json"
+    $Manifest = Get-Content -Raw -Encoding UTF8 $ManifestPath | ConvertFrom-Json
+    $ReportsDir = Join-Path $EvidenceDir "standalone-reports"
+    New-Item -ItemType Directory -Force -Path $ReportsDir | Out-Null
+    $DefaultHtmlCopy = Join-Path $ReportsDir "default_report.html"
+    $CustomHtmlCopy = Join-Path $ReportsDir "custom_report.html"
+    Copy-Item -Force -LiteralPath $Manifest.reports.default.html -Destination $DefaultHtmlCopy
+    Copy-Item -Force -LiteralPath $Manifest.reports.custom.html -Destination $CustomHtmlCopy
+    Copy-Item -Force -LiteralPath $ManifestPath -Destination (Join-Path $EvidenceDir "smoke_manifest.json")
+
+    # 6. Verify copied standalone default and custom HTML reports offline in Edge (and Chrome if installed)
+    Write-Host "=== Verifying copied standalone reports offline in Edge and Chrome ==="
+    $PdfDir = Join-Path $EvidenceDir "pdfs"
+    python tools/verify_windows_bundle.py verify-offline-html `
+        --html $DefaultHtmlCopy `
+        --browsers msedge chrome `
+        --optional chrome `
+        --label-mode default `
+        --pdf-dir $PdfDir `
+        --output (Join-Path $EvidenceDir "offline_default.json")
+    if ($LASTEXITCODE -ne 0) { throw 'Offline browser verification failed for default-label report.' }
+
+    python tools/verify_windows_bundle.py verify-offline-html `
+        --html $CustomHtmlCopy `
+        --browsers msedge chrome `
+        --optional chrome `
+        --label-mode custom `
+        --pdf-dir $PdfDir `
+        --output (Join-Path $EvidenceDir "offline_custom.json")
+    if ($LASTEXITCODE -ne 0) { throw 'Offline browser verification failed for custom-label report.' }
+} finally {
+    Remove-Item -LiteralPath $SmokeOutDir -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-Write-Host "=== Running frozen synthetic smoke generator from foreign CWD ==="
-& $SmokeExe @SmokeArgs
-if ($LASTEXITCODE -ne 0) { throw 'Frozen synthetic smoke generation failed.' }
-
-Copy-Item -Force (Join-Path $SmokeOutDir "smoke_manifest.json") (Join-Path $EvidenceDir "smoke_manifest.json")
-$Manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $SmokeOutDir "smoke_manifest.json") | ConvertFrom-Json
-
-# 6. Verify copied standalone default and custom HTML reports offline in Edge (and Chrome if installed)
-Write-Host "=== Verifying copied standalone reports offline in Edge and Chrome ==="
-$PdfDir = Join-Path $EvidenceDir "pdfs"
-python tools/verify_windows_bundle.py verify-offline-html `
-    --html $Manifest.reports.default.html `
-    --browsers msedge chrome `
-    --optional chrome `
-    --label-mode default `
-    --pdf-dir $PdfDir `
-    --output (Join-Path $EvidenceDir "offline_default.json")
-if ($LASTEXITCODE -ne 0) { throw 'Offline browser verification failed for default-label report.' }
-
-python tools/verify_windows_bundle.py verify-offline-html `
-    --html $Manifest.reports.custom.html `
-    --browsers msedge chrome `
-    --optional chrome `
-    --label-mode custom `
-    --pdf-dir $PdfDir `
-    --output (Join-Path $EvidenceDir "offline_custom.json")
-if ($LASTEXITCODE -ne 0) { throw 'Offline browser verification failed for custom-label report.' }
 
 # 7. Stage a clean copy of the production distribution outside the repository for Task 59 launcher check
 $CleanStage = Join-Path $env:TEMP "WorkflowTransferDashboard-verify-$GitShort"
@@ -202,8 +150,8 @@ $Summary = [ordered]@{
     bundle_dir = $BundleDir
     clean_stage_dir = $CleanStage
     evidence_dir = $EvidenceDir
-    default_report_html = $Manifest.reports.default.html
-    custom_report_html = $Manifest.reports.custom.html
+    default_report_html = $DefaultHtmlCopy
+    custom_report_html = $CustomHtmlCopy
     manual_checks_remaining = @(
         "Launch $CleanStage\WorkflowTransferDashboard.exe, start normal sign-in flow, confirm clean cancellation (Task 59).",
         "Open copied default HTML in Edge/Chrome, click Save PDF / Print, cancel real print dialog, confirm selections and controls restore, then print again.",
