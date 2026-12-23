@@ -24,7 +24,7 @@ from workflow_dashboard.dashboard_components import (
 from workflow_dashboard.dashboard_html import render_dashboard
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
 from .browser_probes import install_browser_probes
-from .test_dashboard_pdf import _open, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open
 
 
 AS_OF = pd.Timestamp('2027-01-06T16:00:00Z')

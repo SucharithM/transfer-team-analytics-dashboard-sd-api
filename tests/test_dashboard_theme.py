@@ -10,7 +10,7 @@ from workflow_dashboard.dashboard_observations import (
     observation_table_html as _table_html,
 )
 
-from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _report
 
 
 @pytest.mark.parametrize("width", [1440, 390])

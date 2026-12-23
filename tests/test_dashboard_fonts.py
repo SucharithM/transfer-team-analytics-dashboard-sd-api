@@ -2,7 +2,7 @@
 
 import pytest
 
-from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _report
 
 
 @pytest.mark.parametrize('scenario', ['sample', 'empty'])

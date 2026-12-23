@@ -3,7 +3,7 @@ import pandas as pd
 from playwright.sync_api import expect
 from workflow_dashboard.dashboard_html import render_dashboard
 from .test_age_idle_action_matrix import _case, _analytics
-from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _select_tab
 
 
 def test_observation_filters_combine_and_print_all_rows(page, tmp_path):
@@ -96,7 +96,9 @@ def test_observation_columns_sort_with_missing_values_last(page, tmp_path):
     )
     _open(page, path)
     _select_tab(page, 'exceptions-panel')
-    ids = lambda: page.locator('.observation-table tbody tr td[data-field="record_id"]').all_inner_texts()
+    def ids():
+        return page.locator('.observation-table tbody tr td[data-field="record_id"]').all_inner_texts()
+
     # Default sort is Case age descending with missing last.
     assert ids() == ['A-1', 'C-1', 'B-1']
     # Sort by Idle time (numeric defaults to descending).
@@ -193,7 +195,9 @@ def test_overview_review_all_action_clears_filters_and_preserves_sort_order(page
     page.locator('th[data-field="record_id"] .table-sort-button').click()
     page.locator('th[data-field="record_id"] .table-sort-button').click()
     expect(page.locator('th[data-field="record_id"]')).to_have_attribute('aria-sort', 'descending')
-    ids = lambda: page.locator('.observation-table tbody tr:visible td[data-field="record_id"]').all_inner_texts()
+    def ids():
+        return page.locator('.observation-table tbody tr:visible td[data-field="record_id"]').all_inner_texts()
+
     assert ids() == ['Beta-1', 'Alpha-2', 'Alpha-1']
 
     rows = page.locator('.observation-table tbody tr:visible')

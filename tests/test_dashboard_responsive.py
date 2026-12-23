@@ -1,6 +1,6 @@
 """Mobile navigation and overview behavior."""
 from playwright.sync_api import expect
-from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _report
 
 
 def test_mobile_navigation_and_supporting_metrics(page, tmp_path):

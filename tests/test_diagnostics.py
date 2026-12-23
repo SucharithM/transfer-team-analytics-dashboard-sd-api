@@ -18,10 +18,7 @@ from workflow_dashboard import (
 from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.generation import generate_dashboard
 from .test_browser_auth import install_fake_browser, Pipe, TOKEN
-from .test_desktop_recovery import (
-    complete,
-    harness,  # noqa: F401  # pytest fixture
-)
+from .test_desktop_recovery import complete
 
 PRIVATE_VALUES = (
     TOKEN,
@@ -223,6 +220,19 @@ def test_code_files_includes_all_script_assets_and_matches_frozen_manifest(
     monkeypatch.setattr(logs, "__file__", str(frozen_root / "diagnostics.py"))
     monkeypatch.setattr(logs.sys, "frozen", True, raising=False)
     assert logs.code_fingerprint() == source_fp
+
+
+def test_code_files_matches_package_sources_on_disk():
+    pkg_root = Path(logs.__file__).resolve().parent
+    on_disk = {
+        path.relative_to(pkg_root).as_posix()
+        for path in pkg_root.rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix in {".py", ".js", ".css"}
+    }
+    assert len(logs.CODE_FILES) == len(set(logs.CODE_FILES))
+    assert set(logs.CODE_FILES) == on_disk
 
 
 def test_logging_sink_failure_does_not_change_generation(tmp_path):

@@ -25,8 +25,6 @@ from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
     _open,
     _select_tab,
-    browser,  # noqa: F401  # pytest fixture
-    page,  # noqa: F401  # pytest fixture
 )
 from .test_dashboard_interactions import _settled
 

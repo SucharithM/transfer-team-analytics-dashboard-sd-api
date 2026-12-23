@@ -44,9 +44,9 @@ def test_report_labels_are_shared_by_cli_desktop_and_rendered_copy(tmp_path, mon
     settings = tmp_path / 'settings.toml'
     for key in labels:
         monkeypatch.delenv(f'WORKFLOW_{key.upper()}', raising=False)
-    env.write_text(''.join(f'WORKFLOW_{k.upper()}="{v}"\n' for k, v in labels.items()))
+    env.write_text(''.join(f'WORKFLOW_{k.upper()}="{v}"\n' for k, v in labels.items()), encoding="utf-8")
     settings.write_text('workflow_filter = "Example"\n' +
-                        ''.join(f'{k} = "{v}"\n' for k, v in labels.items()))
+                        ''.join(f'{k} = "{v}"\n' for k, v in labels.items()), encoding="utf-8")
     cli = load_config(env_file=env)
     desktop = desktop_config(settings)
     for config in (cli, desktop):
@@ -77,7 +77,7 @@ def test_report_labels_are_shared_by_cli_desktop_and_rendered_copy(tmp_path, mon
 @pytest.mark.parametrize('value', ['"   "', '123'])
 def test_desktop_rejects_invalid_report_labels(tmp_path, key, value):
     settings = tmp_path / 'settings.toml'
-    settings.write_text(f'workflow_filter = "Example"\n{key} = {value}\n')
+    settings.write_text(f'workflow_filter = "Example"\n{key} = {value}\n', encoding="utf-8")
     with pytest.raises(ValueError, match=key):
         desktop_config(settings)
 

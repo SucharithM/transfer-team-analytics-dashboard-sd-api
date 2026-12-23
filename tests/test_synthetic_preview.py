@@ -12,6 +12,8 @@ from workflow_dashboard.config import DashboardConfig
 from workflow_dashboard.normalization import normalize_records
 from workflow_dashboard.time_utils import dashboard_timestamp
 
+from .test_dashboard_pdf import _open, _settled
+
 AS_OF = pd.Timestamp('2026-11-12T17:00:00Z')
 
 
@@ -96,7 +98,7 @@ def test_invalid_arguments_create_nothing(tmp_path, args):
 def test_isolated_volume_preview(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     sentinel = 'SENTINEL_PRIVATE_CONFIG'
-    (tmp_path / '.env').write_text('WORKFLOW_DASHBOARD_TITLE=' + sentinel)
+    (tmp_path / '.env').write_text('WORKFLOW_DASHBOARD_TITLE=' + sentinel, encoding="utf-8")
     for key in ('WORKFLOW_DASHBOARD_TITLE', 'WORKFLOW_API_TOKEN', 'WORKFLOW_API_URL', 'WORKFLOW_TEAM_MEMBERS', 'WORKFLOW_HISTORY_DB'):
         monkeypatch.setenv(key, sentinel)
     def forbidden(*a, **kw):
@@ -128,11 +130,6 @@ def test_isolated_volume_preview(monkeypatch, tmp_path):
     with sqlite3.connect(again['outputs']['history_db']) as db:
         assert db.execute('SELECT count(*) FROM snapshot_metrics').fetchone()[0] == 1
     assert generate_records(100, 42, AS_OF, 'empty') == []
-
-
-# Reuse the project's opt-in, offline browser setup.
-from .test_dashboard_pdf import browser, page, _open  # noqa: E402,F401
-from .test_dashboard_interactions import _settled  # noqa: E402
 
 
 @pytest.mark.parametrize('scenario', ['mixed', 'edge'])

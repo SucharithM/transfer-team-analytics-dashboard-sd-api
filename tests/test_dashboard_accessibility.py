@@ -1,7 +1,7 @@
 """Data alternatives and keyboard visibility for offline reports."""
 from .test_dashboard_pdf import _select_tab
 from workflow_dashboard import theme
-from .test_dashboard_pdf import _open, _report, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _report
 
 
 def test_help_keyboard_focus_uses_opaque_ring(page, tmp_path):

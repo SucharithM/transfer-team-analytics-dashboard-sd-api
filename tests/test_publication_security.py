@@ -78,7 +78,7 @@ def test_insecure_endpoints_are_rejected_before_network_or_browser(monkeypatch, 
 
 def test_private_roster_is_only_loaded_from_explicit_local_configuration(tmp_path):
     env = tmp_path / ".env"
-    env.write_text('WORKFLOW_TEAM_MEMBERS=["Synthetic, Local Staff"]\n')
+    env.write_text('WORKFLOW_TEAM_MEMBERS=["Synthetic, Local Staff"]\n', encoding="utf-8")
     assert load_config(env_file=env).team_members == ("Synthetic, Local Staff",)
     assert DashboardConfig().team_members[0] == "Staff Member A"
 
@@ -101,7 +101,7 @@ def test_desktop_settings_are_ignored_and_example_stays_synthetic(monkeypatch, t
 
 def test_published_fixture_is_explicitly_synthetic():
     path = Path(__file__).resolve().parents[1] / "data/sample_api_response.json"
-    fixture = json.loads(path.read_text())
+    fixture = json.loads(path.read_text(encoding="utf-8"))
     assert fixture["Item1"] == len(fixture["Item2"]) == 15
     for row in fixture["Item2"]:
         assert row["packageID"].startswith("demo-package-")
@@ -115,7 +115,7 @@ def test_explicit_private_desktop_profile_preserves_history_namespace(tmp_path):
     settings = tmp_path / "settings.toml"
     local_data = tmp_path / "previous-app-data"
     settings.write_text('workflow_filter = "Synthetic Workflow"\napi_url = "https://configured.example.test/packages"\n'
-                        + 'data_directory = ' + json.dumps(str(local_data)) + '\nteam_members = ["Synthetic Local Staff"]\n')
+                        + 'data_directory = ' + json.dumps(str(local_data)) + '\nteam_members = ["Synthetic Local Staff"]\n', encoding="utf-8")
     config = desktop_config(settings)
     assert config.history_db_path == local_data / "history/workflow_history.sqlite"
     assert config.team_members == ("Synthetic Local Staff",)

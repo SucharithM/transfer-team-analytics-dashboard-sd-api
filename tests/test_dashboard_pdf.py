@@ -10,7 +10,7 @@ import re
 
 import pandas as pd
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 from workflow_dashboard.analytics import build_analytics
 from workflow_dashboard.config import DashboardConfig
@@ -20,6 +20,7 @@ from workflow_dashboard.dashboard_assets import (
 )
 from workflow_dashboard.dashboard_html import render_dashboard
 
+from .browser_probes import install_browser_probes as _install_browser_probes
 from .test_analytics_cohorts import GENERATED_AT, sample_cases
 from .test_outputs import _history_frames
 
@@ -198,41 +199,9 @@ def test_report_policy_blocks_added_scripts_and_connections(
     page.wait_for_function("() => window.cspViolations.includes('connect-src')")
 
 
-@pytest.fixture
-def browser():
-    channel = os.environ.get("DASHBOARD_PDF_BROWSER")
-    if not channel:
-        pytest.skip(
-            "Set DASHBOARD_PDF_BROWSER=chrome or msedge to run real browser checks"
-        )
-    with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(channel=channel, ignore_default_args=["--hide-scrollbars"])
-        yield instance
-        instance.close()
-
-
-@pytest.fixture
-def page(browser):
-    context = browser.new_context(
-        viewport={"width": 1440, "height": 1000}, offline=True
-    )
-    value = context.new_page()
-    errors = []
-    value.on("pageerror", lambda error: errors.append(str(error)))
-    value.add_init_script(
-        "window.printCalls = 0; window.print = () => { window.printCalls++; };"
-    )
-    yield value
-    assert not errors
-    context.close()
-
-
 def _open_raw(page, path, *, fragment=""):
     """Navigate without waiting for chart readiness or tab initialization."""
     page.goto(path.resolve().as_uri() + fragment)
-
-
-from .browser_probes import install_browser_probes as _install_browser_probes
 
 
 def _open(page, path):
@@ -246,6 +215,7 @@ def _open(page, path):
         }"""
     )
     page.wait_for_function("() => document.body.classList.contains('tabs-ready')")
+    _settled(page)
 
 
 def _open_navigation(page):
@@ -468,6 +438,7 @@ def test_offline_pdf_layout_and_restore(page, tmp_path, scenario):
         'e => getComputedStyle(e).breakBefore') == 'auto'
     # Exercise landscape's actual printable width, including formerly scrolling tables.
     page.set_viewport_size({"width": 980, "height": 740})
+    _settled(page)
     assert page.locator('.kpi-grid').evaluate(
         'e => getComputedStyle(e).gridTemplateColumns.split(" ").length') == 4
     assert page.locator("#save-pdf").is_hidden()
@@ -1571,6 +1542,7 @@ def test_print_observation_cells_headers_metadata_drilldowns_and_native_scaling(
     _prepare(page)
     page.emulate_media(media="print")
     page.set_viewport_size({"width": 980, "height": 740})
+    _settled(page)
 
     # 1. Snapshot Generated timestamp prints on page 1.
     expect(page.locator(".print-generated-at")).to_be_visible()

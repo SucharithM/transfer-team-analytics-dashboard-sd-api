@@ -14,8 +14,6 @@ from .test_dashboard_pdf import (
     _prepare,
     _report,
     _settled,
-    browser,  # noqa: F401  # pytest fixture
-    page,  # noqa: F401  # pytest fixture
 )
 
 
@@ -359,6 +357,7 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
     final_max = page.evaluate('Math.max(0, document.documentElement.scrollHeight - innerHeight)')
     assert page.evaluate('scrollY') <= final_max + 1
     assert all(samples[index + 1]["y"] <= samples[index]["y"] + 2 for index in range(len(samples) - 1))
+    _settled(page)
     assert page.locator('#exceptions-panel').bounding_box()['y'] >= 0
     page.evaluate("""() => {
       ['operations-panel', 'risk-panel', 'staff-panel', 'trends-panel', 'operations-panel', 'aging-panel']

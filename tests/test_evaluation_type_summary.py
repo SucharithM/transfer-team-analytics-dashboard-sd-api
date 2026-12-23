@@ -15,7 +15,7 @@ from workflow_dashboard.dashboard_sections import (
     evaluation_type_count_pill as _evaluation_type_count_pill,
     evaluation_type_summary_html as _evaluation_type_summary_html,
 )
-from .test_dashboard_pdf import _open, _select_tab, browser, page  # noqa: F401
+from .test_dashboard_pdf import _open, _select_tab
 from .test_dashboard_interactions import _settled
 
 

@@ -109,63 +109,6 @@ class Root:
         self.looped = True
 
 
-@pytest.fixture
-def harness(monkeypatch, tmp_path):
-    selections, dialogs, workers, launches, widgets = [], [], [], [], []
-    def choose(**kwargs):
-        dialogs.append(kwargs)
-        return selections.pop(0)
-    def make(*args, **kwargs):
-        widget = Widget(*args, **kwargs)
-        widgets.append(widget)
-        return widget
-    fake_tk = SimpleNamespace(
-        Tk=Root, StringVar=Variable, Text=make, TclError=RuntimeError,
-        Toplevel=lambda parent: Root(),
-        ttk=SimpleNamespace(Frame=make, Label=make, Progressbar=make, Button=make, Combobox=make, Scrollbar=make),
-        filedialog=SimpleNamespace(askdirectory=choose),
-        messagebox=SimpleNamespace(showerror=lambda *args, **kwargs: pytest.fail("invalid settings")),
-    )
-    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
-    class Thread:
-        def __init__(self, target, args=(), daemon=None):
-            self.target, self.args = target, args
-        def start(self):
-            (launches if self.target.__name__ == "perform" else workers).append(self)
-        def run(self):
-            self.target(*self.args)
-    monkeypatch.setattr(desktop, "threading", SimpleNamespace(
-        Thread=Thread, Event=threading.Event, Lock=threading.Lock,
-    ))
-    app_data = tmp_path / "app"
-    monkeypatch.setattr(desktop, "application_directory", lambda: app_data)
-    config = DashboardConfig(
-        workflow_filter=WORKFLOW, output_dir=app_data / "outputs",
-        history_db_path=app_data / "history" / "workflow_history.sqlite",
-    )
-    root = Root()
-    app = desktop.DesktopApp(root, config)
-    chosen = tmp_path / "Exports with spaces — 学生"
-    chosen.mkdir()
-    dated = chosen / "2026-10-01_Thursday"
-    result = {"records": 4314, "outputs": {
-        "html": str(dated / "dashboard.html"), "excel": str(dated / "dashboard.xlsx"),
-        "csv": str(dated / "records.csv"), "history_db": str(config.history_db_path),
-    }}
-    def success(*args, **kwargs):
-        kwargs["progress"]("fetching")
-        kwargs["progress"]("generating")
-        dated.mkdir(exist_ok=True)
-        Path(result["outputs"]["html"]).write_text("<html>Test</html>")
-        return result
-    monkeypatch.setattr(desktop, "fetch_and_generate", success)
-    return SimpleNamespace(
-        app=app, root=root, config=config, chosen=chosen, result=result,
-        selections=selections, dialogs=dialogs, workers=workers, launches=launches,
-        widgets=widgets, app_data=app_data, fake_tk=fake_tk,
-    )
-
-
 def complete(harness):
     harness.workers.pop(0).run()
     harness.root.tick()

@@ -20,8 +20,6 @@ from .test_dashboard_pdf import (
     _open_raw,
     _report,
     _settled,
-    browser,  # noqa: F401  # pytest fixture
-    page,  # noqa: F401  # pytest fixture
 )
 
 
@@ -81,6 +79,7 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
     assert sidebar_link.bounding_box()['height'] >= 36
     assert sidebar_link.evaluate('link => getComputedStyle(link).alignItems') == 'center'
     _select_tab(page, 'operations-panel')
+    _settled(page)
     link = page.locator('[data-tab-list="operations"] a').first
     assert link.evaluate(
         'link => getComputedStyle(link).alignItems'
@@ -104,6 +103,7 @@ def test_compact_tabs_keep_large_touch_targets(browser, tmp_path):
         _open(page, _report(tmp_path / 'touch-tabs.html'))
         _select_tab(page, 'operations-panel')
         _open_navigation(page)
+        _settled(page)
         for group in ['sections', 'operations']:
             link = page.locator(f'[data-tab-list="{group}"] a').first
             assert link.bounding_box()['height'] >= 44
@@ -256,6 +256,7 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
     assert plot.evaluate('plot => plot._fullLayout.height') >= 280
     _select_tab(page, 'operations-panel')
     _select_tab(page, 'case-metrics-panel')
+    _settled(page)
     if width >= 1280:
         assert page.locator('.case-metrics-grid').bounding_box()['height'] > 500
     if artifact_dir:
@@ -271,6 +272,7 @@ def test_all_observations_scroll_and_print_without_changing_selection(page, tmp_
     page.locator('.kpi-link').click()
     expect(page.locator('#problem-rows-table tbody tr')).to_have_count(120)
     expect(page.locator('#problem-rows-table .table-summary')).to_have_text('Showing 120 of 120 observations')
+    _settled(page)
     scroll = page.locator('#problem-rows-table .table-scroll')
     assert scroll.bounding_box()['height'] <= 640
     assert scroll.evaluate('table => table.scrollHeight > table.clientHeight')
@@ -340,6 +342,7 @@ def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
         card.locator('summary').click()
         assert card.locator('.chart-data-table tbody tr:visible').count() > 0
     _select_tab(page, 'risk-panel')
+    _settled(page)
     risk = page.locator('#plot-age-idle-action-matrix')
     assert risk.evaluate('p => p._fullLayout.height') == 480
     assert risk.evaluate('p => p._fullLayout.showlegend') is False
@@ -465,8 +468,6 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
 def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path):
     page.set_viewport_size({"width": 1440, "height": 900})
     _open(page, _report(tmp_path / "view-data.html"))
-    # Until Plotly fits the visible panel, temporary scrollbars can inflate card heights.
-    _settled(page)
     left = page.locator(".overview-charts > .chart-container").nth(0)
     right = page.locator(".overview-charts > .chart-container").nth(1)
     left_rest = left.bounding_box()["height"]

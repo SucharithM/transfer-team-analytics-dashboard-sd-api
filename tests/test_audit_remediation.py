@@ -51,7 +51,7 @@ from workflow_dashboard.history import (
 )
 from workflow_dashboard.normalization import normalize_records, select_workflow_population
 
-from .test_desktop_recovery import complete, harness  # noqa: F401
+from .test_desktop_recovery import complete
 
 
 def _fake_jwt(claims: dict[str, object]) -> str:
@@ -205,6 +205,50 @@ def test_no_posix_only_strftime_directives_in_application_source():
                 assert "%-" not in node.args[0].value, f"{path.name}: {node.args[0].value}"
 
 
+def test_all_text_file_io_specifies_explicit_utf8_encoding():
+    root = Path(__file__).resolve().parents[1]
+    paths = [root / "desktop_launcher.py"]
+    for directory in ("workflow_dashboard", "tools", "packaging", "tests"):
+        paths.extend((root / directory).rglob("*.py"))
+    paths.extend((root / "packaging").rglob("*.spec"))
+
+    missing = []
+    for path in sorted(paths):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if "encoding" in keywords:
+                continue
+
+            if isinstance(function, ast.Attribute):
+                if function.attr in {"read_text", "write_text"}:
+                    missing.append(f"{path.relative_to(root)}:{node.lineno} {function.attr}()")
+                    continue
+                if function.attr != "open":
+                    continue
+                if isinstance(function.value, ast.Name) and function.value.id in {
+                    "os", "webbrowser", "page", "window",
+                }:
+                    continue
+                mode_index = 0
+            elif isinstance(function, ast.Name) and function.id == "open":
+                mode_index = 1
+            else:
+                continue
+
+            mode = keywords.get("mode")
+            if mode is None and len(node.args) > mode_index:
+                mode = node.args[mode_index]
+            if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "b" in mode.value:
+                continue
+            missing.append(f"{path.relative_to(root)}:{node.lineno} open()")
+
+    assert not missing, "Text I/O calls missing encoding=\n" + "\n".join(missing)
+
+
 def test_single_digit_day_labels_render_cleanly(tmp_path):
     as_of = pd.Timestamp("2026-07-08T16:00:00Z")
     records = [
@@ -354,7 +398,7 @@ def test_unknown_api_fields_are_excluded_from_routine_exports_and_opt_in_raw(tmp
         assert stat.S_IMODE(raw_path.stat().st_mode) == 0o600
 
 
-def test_windows_broad_access_warning_surfaces_nonblocking_notice(monkeypatch, harness):  # noqa: F811
+def test_windows_broad_access_warning_surfaces_nonblocking_notice(monkeypatch, harness):
     monkeypatch.setattr(desktop, "check_windows_broad_access", lambda directory: True)
     monkeypatch.setattr(
         desktop,

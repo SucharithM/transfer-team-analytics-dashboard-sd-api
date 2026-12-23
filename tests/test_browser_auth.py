@@ -88,7 +88,8 @@ def test_nonsecret_configuration_never_imports_credentials_into_environment(
     env.write_text(
         f"WORKFLOW_API_URL={DEFAULT_API_URL}\n"
         f"WORKFLOW_API_TOKEN={TOKEN}\n"
-        f"WORKFLOW_DASHBOARD_TITLE=Configured title\n"
+        f"WORKFLOW_DASHBOARD_TITLE=Configured title\n",
+        encoding="utf-8",
     )
     config = load_config(env_file=env)
     assert config.api_token is None
@@ -136,7 +137,10 @@ def install_fake_browser(
                 from greenlet import greenlet
 
                 original = handler
-                handler = lambda *args: greenlet(original).switch(*args)
+
+                def handler(*args):
+                    return greenlet(original).switch(*args)
+
             handlers.setdefault(event, []).append(handler)
 
         obj.on = on
@@ -154,7 +158,8 @@ def install_fake_browser(
         nonlocal callback
         register(event, handler)
         if event == "request":
-            callback = lambda request: context.emit("request", request)
+            def callback(request):
+                return context.emit("request", request)
 
     def goto(url, **kwargs):
         assert url == "https://tenant.example.test"
@@ -621,7 +626,7 @@ def test_service_rejects_credentials_before_writing_files(tmp_path):
 
 def test_desktop_settings_cannot_load_credentials(tmp_path):
     settings = tmp_path / "settings.toml"
-    settings.write_text(f'api_token = "{TOKEN}"\n')
+    settings.write_text(f'api_token = "{TOKEN}"\n', encoding="utf-8")
     with pytest.raises(ValueError) as error:
         desktop.desktop_config(settings)
     assert TOKEN not in str(error.value)
@@ -823,7 +828,7 @@ def test_cli_rejects_portal_url_override_before_browser_start(
     from workflow_dashboard import __main__ as cli
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n")
+    (tmp_path / ".env").write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n", encoding="utf-8")
     monkeypatch.setenv("WORKFLOW_API_URL", "https://tenant.example.test/central/submissions")
     monkeypatch.setattr(
         auth.mp, "get_context", lambda *args: pytest.fail("browser worker initialized")
@@ -840,7 +845,7 @@ def test_cli_rejects_portal_url_override_before_browser_start(
 @pytest.mark.parametrize("override", [None, DEFAULT_API_URL.replace("tenant.", "other.")])
 def test_browser_preflight_accepts_configured_packages_path(override, monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
-    env_file.write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n")
+    env_file.write_text(f"WORKFLOW_API_URL={DEFAULT_API_URL}\n", encoding="utf-8")
     if override is None:
         monkeypatch.delenv("WORKFLOW_API_URL", raising=False)
     else:
@@ -868,7 +873,7 @@ def test_cli_defaults_to_browser_and_fixture_does_not_launch_it(
         == "env"
     )
     fixture = tmp_path / "fixture.json"
-    fixture.write_text('{"total": 0, "records": []}')
+    fixture.write_text('{"total": 0, "records": []}', encoding="utf-8")
     monkeypatch.setattr(
         cli, "browser_fetch", lambda *args, **kwargs: pytest.fail("browser launched")
     )
