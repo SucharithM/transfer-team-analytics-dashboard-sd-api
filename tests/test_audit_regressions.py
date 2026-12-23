@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
-from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard import __version__
+from workflow_dashboard.config import DashboardConfig, load_config
 from workflow_dashboard.desktop import desktop_config
 from workflow_dashboard.charts.aging import aging_by_step_chart as _aging_by_step_chart
 from workflow_dashboard.generation import generate_dashboard
@@ -66,7 +67,79 @@ def test_invalid_backlog_threshold_is_rejected(value):
 
 def test_desktop_rejects_invalid_backlog_before_signin(tmp_path):
     settings = tmp_path / 'settings.toml'
-    settings.write_text('workflow_filter="Example"\nbacklog_age_days=-1\n')
+    settings.write_text('workflow_filter="Example"\nbacklog_age_days=-1\n', encoding='utf-8')
     with pytest.raises(ValueError, match='backlog_age_days'):
         desktop_config(settings)
     assert replace(DashboardConfig(), backlog_age_days=0).backlog_age_days == 0
+
+
+@pytest.mark.parametrize('field,value', [
+    ('stale_idle_days', 0),
+    ('stale_idle_days', True),
+    ('old_age_days', -1),
+    ('old_age_days', '14'),
+])
+def test_invalid_integer_thresholds_are_rejected(field, value):
+    with pytest.raises(ValueError, match=field):
+        DashboardConfig(**{field: value})
+
+
+@pytest.mark.parametrize('raw_take', ['abc', '0', '-5'])
+def test_load_config_rejects_invalid_api_take(monkeypatch, tmp_path, raw_take):
+    monkeypatch.setenv('WORKFLOW_API_TAKE', raw_take)
+    with pytest.raises(ValueError, match='WORKFLOW_API_TAKE'):
+        load_config(env_file=tmp_path / 'missing.env')
+
+
+def test_load_config_threshold_overrides_and_default_definition_hash(monkeypatch, tmp_path):
+    env_file = tmp_path / 'missing.env'
+    for var in (
+        'WORKFLOW_API_TAKE',
+        'WORKFLOW_BACKLOG_AGE_DAYS',
+        'WORKFLOW_STALE_IDLE_DAYS',
+        'WORKFLOW_OLD_AGE_DAYS',
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    default_cfg = load_config(env_file=env_file)
+    assert default_cfg.backlog_age_days == 7.0
+    assert default_cfg.stale_idle_days == 3
+    assert default_cfg.old_age_days == 14
+    sample_df = pd.DataFrame({'workflow_name': ['Example']})
+    default_def = build_metric_definition(default_cfg, sample_df, source='api')
+    assert default_def.metric_definition_version == 15
+    assert default_def.definition_hash == build_metric_definition(
+        DashboardConfig(), sample_df, source='api'
+    ).definition_hash
+    assert default_def.definition_hash == (
+        '22b0b28cc3d1de77a95cbd8b8f87f00dda65868c91ee6f10c1fc55959aa74a88'
+    )
+
+    monkeypatch.setenv('WORKFLOW_BACKLOG_AGE_DAYS', '0')
+    monkeypatch.setenv('WORKFLOW_STALE_IDLE_DAYS', '5')
+    monkeypatch.setenv('WORKFLOW_OLD_AGE_DAYS', '21')
+    custom_cfg = load_config(env_file=env_file)
+    assert custom_cfg.backlog_age_days == 0.0
+    assert custom_cfg.stale_idle_days == 5
+    assert custom_cfg.old_age_days == 21
+
+
+@pytest.mark.parametrize('var,value', [
+    ('WORKFLOW_BACKLOG_AGE_DAYS', '-1'),
+    ('WORKFLOW_BACKLOG_AGE_DAYS', 'nan'),
+    ('WORKFLOW_BACKLOG_AGE_DAYS', 'abc'),
+    ('WORKFLOW_STALE_IDLE_DAYS', '0'),
+    ('WORKFLOW_OLD_AGE_DAYS', '-2'),
+])
+def test_load_config_rejects_invalid_threshold_env_vars(monkeypatch, tmp_path, var, value):
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValueError, match=var):
+        load_config(env_file=tmp_path / 'missing.env')
+
+
+def test_user_agent_matches_package_version(tmp_path):
+    expected_ua = f'workflow-operations-dashboard/{__version__}'
+    assert load_config(env_file=tmp_path / 'missing.env').headers['User-Agent'] == expected_ua
+    settings = tmp_path / 'settings.toml'
+    settings.write_text('workflow_filter="Example"\n', encoding='utf-8')
+    assert desktop_config(settings).headers['User-Agent'] == expected_ua

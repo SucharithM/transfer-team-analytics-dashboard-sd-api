@@ -53,6 +53,14 @@ def save_output_directory(preferences_file: Path, directory: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
+# Mirror generation.MAX_DASHBOARD_SLUG_LENGTH without importing pandas/plotly.
+_MAX_DASHBOARD_SLUG_LENGTH = 50
+_PROBE_DAY_FOLDER = "2026-09-30_Wednesday"
+_PROBE_FILENAME = (
+    "a" * _MAX_DASHBOARD_SLUG_LENGTH + "_2026-09-30_12-00-00-000000_EDT.xlsx"
+)
+
+
 def validate_output_directory(directory: Path) -> Path:
     """Check the operations publication needs, leaving no probe files behind.
 
@@ -62,9 +70,12 @@ def validate_output_directory(directory: Path) -> Path:
     if not directory.is_dir():
         raise NotADirectoryError("Choose an existing output folder")
     with tempfile.TemporaryDirectory(prefix=".dashboard-access-", dir=directory) as probe:
-        source = Path(probe) / "write-check"
+        nested = Path(probe) / _PROBE_DAY_FOLDER
+        nested.mkdir()
+        target = nested / _PROBE_FILENAME
+        source = target.with_suffix(".tmp")
         source.write_bytes(b"dashboard folder check\n")
-        source.replace(Path(probe) / "rename-check")
+        source.replace(target)
     return directory
 
 

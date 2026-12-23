@@ -12,6 +12,7 @@ import pandas as pd
 from .config import DashboardConfig
 from .dashboard_content import (
     COMMON,
+    DEFAULT_PRESENTATION_CONTEXT,
     EXCEPTION_REASON_TEXT,
     KPI_CONTENT,
     KpiKey,
@@ -72,7 +73,7 @@ class AnalyticsBundle:
     exception_counts: pd.DataFrame
     chart_tables: dict[str, pd.DataFrame]
     snapshot_metrics: dict[str, Any]
-    presentation: PresentationContext = PresentationContext()
+    presentation: PresentationContext = DEFAULT_PRESENTATION_CONTEXT
 
 
 def _fmt_count(value: int | float | None) -> str:

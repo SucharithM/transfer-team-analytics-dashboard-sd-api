@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal, Mapping
+from typing import Literal
 
 from .config import DEFAULT_OFFICE_NAME, DEFAULT_TEAM_NAME, DEFAULT_UNIVERSITY_NAME
 
@@ -74,6 +75,9 @@ class PresentationContext:
             old_age_days=self.old_age_days,
             stale_idle_days=self.stale_idle_days,
         )
+
+
+DEFAULT_PRESENTATION_CONTEXT = PresentationContext()
 
 
 @dataclass(frozen=True)

@@ -394,7 +394,7 @@ def trend_meta_html(plot_id: str, summary: str, legend: str = "") -> str:
 def trend_controls_parts(
     views: dict[str, go.Figure],
     key: str,
-    context: content.PresentationContext = content.PresentationContext(),
+    context: content.PresentationContext = content.DEFAULT_PRESENTATION_CONTEXT,
 ) -> tuple[str, str]:
     """Return (header_controls_html, json_payload_script_html)."""
     years = [year for year in views if year != "all"]
@@ -436,7 +436,7 @@ def trend_controls_parts(
 def trend_controls(
     views: dict[str, go.Figure],
     key: str,
-    context: content.PresentationContext = content.PresentationContext(),
+    context: content.PresentationContext = content.DEFAULT_PRESENTATION_CONTEXT,
 ) -> str:
     controls, script = trend_controls_parts(views, key, context)
     return controls + script
@@ -446,7 +446,7 @@ def staff_activity_controls_parts(
     views: dict[str, go.Figure],
     summaries: dict[str, str],
     default_key: str,
-    context: content.PresentationContext = content.PresentationContext(),
+    context: content.PresentationContext = content.DEFAULT_PRESENTATION_CONTEXT,
 ) -> tuple[str, str]:
     """Return (header_controls_html, json_payload_script_html) for staff activity."""
     if len(views) <= 1:
@@ -503,7 +503,7 @@ def chart_card(
     count_pill: str = "",
     lead_html: str = "",
     show_completion_note: bool = False,
-    context: content.PresentationContext = content.PresentationContext(),
+    context: content.PresentationContext = content.DEFAULT_PRESENTATION_CONTEXT,
 ) -> str:
     chart_copy = content.CHART_CONTENT[chart_key].formatted(context)
     note = ""
@@ -633,7 +633,7 @@ def overview_actions_html(analytics: AnalyticsBundle) -> str:
 
 
 def process_guide_html(
-    context: content.PresentationContext = content.PresentationContext(),
+    context: content.PresentationContext = content.DEFAULT_PRESENTATION_CONTEXT,
 ) -> str:
     legend = content.WORKFLOW_LEGEND
     role_key = role_legend_html([item.title for item in legend.items])
