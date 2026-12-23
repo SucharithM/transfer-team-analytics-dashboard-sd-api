@@ -23,12 +23,10 @@
   --primary-soft: #edf3fa;
   --primary-border: #c5d6ea;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-hover: 0 2px 6px rgba(15, 23, 42, 0.06);
   --warning-text: #854d0e;
   --error-text: #8c2d25;
   --dialog-backdrop: rgba(17, 24, 39, 0.45);
   --dialog-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
-  --help-border: #e2e8f0;
   --help-hover: #edf3fa;
   --focus-ring: #00396e;
   --tooltip-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
@@ -71,7 +69,6 @@
   --font-size-md: 13px;
   --font-size-body: 14px;
   --font-size-label: 15px;
-  --font-size-subtitle: 16px;
   --font-size-heading: 16px;
   --font-size-section: 20px;
   --font-size-display: 28px;
@@ -165,7 +162,6 @@
   --chart-height-line: 310;
   --chart-height-daily: 330;
   --chart-height-overview-completions: 340;
-  --chart-height-heatmap: 380;
   --chart-height-risk: 480;
   --chart-height-trend: 320;
   --chart-height-trend-hero: 340;
@@ -187,8 +183,6 @@
   --chart-margin-staff-volume: 12 24 38 156;
   --chart-margin-staff-heatmap: 36 88 44 168;
   --chart-margin-line: 15 36 44 72;
-  --chart-margin-completion: 53 36 57 72;
-  --chart-margin-monthly: 15 36 57 72;
   --chart-margin-aging: 44 108 38 230;
   --chart-margin-matrix: 62 96 24 230;
   --chart-margin-risk: 36 28 52 68;
@@ -210,7 +204,6 @@
   --workbook-column-min: 12;
   --workbook-column-max: 48;
   --workbook-column-padding: 2;
-  --workbook-payload-width: 64;
   --workbook-summary-widths: 26 18 90 18 18;
 
   /* Native window measurements are pixels; gap pairs are leading/trailing. */
@@ -2614,10 +2607,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
     position: static;
     height: auto;
     border-radius: 12px;
-  }
-  .tabs-ready [data-tab-list="sections"] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px;
   }
 }
 @media (pointer: coarse) {
@@ -2955,6 +2946,16 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
     margin: 4px 0 0;
     width: 100%;
   }
+  .dashboard-tabs .kpi-grid {
+    grid-auto-rows: auto;
+  }
+  .tabs-ready [data-tab-list="sections"] {
+    display: flex;
+  }
+  #toggle-report-navigation {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
 }
 @media (max-width: 720px) {
   .legend-phases,
@@ -3144,8 +3145,8 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
   right: 0;
   height: 8px;
 }
-.pdf-export-control:not(.tooltip-dismissed):hover .pdf-export-hint,
-.pdf-export-control:not(.tooltip-dismissed):focus-within .pdf-export-hint {
+.pdf-export-control:hover .pdf-export-hint,
+.pdf-export-control:focus-within .pdf-export-hint {
   visibility: visible;
   opacity: 1;
 }
@@ -4073,22 +4074,6 @@ th[aria-sort="descending"] .table-sort-icon .sort-up {
 .scrollable-chart:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: -3px;
-}
-@media (max-width: 900px) {
-  .tabs-ready .dashboard-sidebar {
-    gap: 8px;
-    padding: 8px;
-  }
-  .dashboard-tabs .kpi-grid {
-    grid-auto-rows: auto;
-  }
-  .tabs-ready [data-tab-list="sections"] {
-    display: flex;
-  }
-  #toggle-report-navigation {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
 }
 @media (max-width: 520px) {
   .scrollable-chart .js-plotly-plot,
