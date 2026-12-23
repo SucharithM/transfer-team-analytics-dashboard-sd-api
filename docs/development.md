@@ -17,12 +17,15 @@ rules only).
 and pull request (including Dependabot PRs) with two independent jobs on
 Python 3.13:
 
-- **`test` (`ubuntu-latest`)**: installs `requirements-bootstrap.txt` then
-  `requirements-dev.txt`, and runs `ruff check .`, `python -m pytest -q -rs`,
+- **`test` (`ubuntu-latest`)** caches public pip downloads and installs
+  `requirements-bootstrap.txt` followed by `requirements-dev.txt`. It verifies
+  that Chrome launches with its sandbox enabled, runs the full pytest suite
+  with `DASHBOARD_PDF_BROWSER=chrome`, and runs `ruff check .`,
   `python tools/check_publication.py --working-tree`, and `git diff --check`.
-- **`windows` (`windows-latest`)**: installs build/dev dependencies and runs
-  `packaging/verify_windows_release.ps1` using synthetic temporary history only
-  (no real history DBs, secrets, or uploaded artifacts).
+- **`windows` (`windows-latest`)** caches public pip downloads, installs
+  build/dev dependencies, and runs `packaging/verify_windows_release.ps1` using
+  synthetic temporary history only (no real history DBs, secrets, or uploaded
+  artifacts).
 
 ## Windows test directory
 
