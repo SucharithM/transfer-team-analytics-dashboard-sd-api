@@ -1228,14 +1228,34 @@ def _exception_counts(exceptions: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def build_analytics(
+@dataclass(frozen=True)
+class _AnalyticsCore:
+    in_the_works: pd.DataFrame
+    backlog: pd.DataFrame
+    fully_processed: pd.DataFrame
+    undated_completed_count: int
+    reached_end_today: int
+    exceptions: pd.DataFrame
+    age_valid_count: int
+    age_total_count: int
+    candidate_median_age: float | None
+    valid_idle_mask: pd.Series
+    idle_valid_count: int
+    idle_total_count: int
+    candidate_median_idle: float | None
+    submitters: pd.Series
+    owner_workload: pd.DataFrame
+    closed_by_month: pd.DataFrame
+    snapshot_metrics: dict[str, Any]
+
+
+def _build_analytics_core(
     df: pd.DataFrame,
     *,
     config: DashboardConfig,
     generated_at: pd.Timestamp,
-    source: str = "fixture",
-) -> AnalyticsBundle:
-    """Build all current-state metrics and chart-ready tables."""
+) -> _AnalyticsCore:
+    """Shared cohort, duration, exception, and history-table core."""
 
     in_the_works = (
         df[~df["is_terminal"]].copy()
@@ -1319,26 +1339,118 @@ def build_analytics(
     )
     oldest_age = valid_age_values.max() if not valid_age_values.empty else None
     submitters = _submitter_names(df)
-    submitted_by_workload = _submitter_counts(submitters)
-    submitted_by_date_activity = _submitted_by_date_activity(
-        df, submitters, generated_at
-    )
-    daily_closures = _daily_closures(fully_processed, generated_at)
+    owner_workload = _submitter_counts(submitters.loc[in_the_works.index])
     closed_by_month = _closed_by_month(
         fully_processed,
         generated_at,
         minimum_completeness=config.minimum_completion_completeness,
     )
+    snapshot_metrics = {
+        "total_records": int(len(df)),
+        "in_the_works_count": int(len(in_the_works)),
+        "backlog_count": int(len(backlog)),
+        "terminal_count": int(len(fully_processed)),
+        "completed_today_count": reached_end_today,
+        "fully_processed_count": int(len(fully_processed)),
+        "reached_end_today_count": reached_end_today,
+        "median_age_days": None if pd.isna(median_age) else float(median_age),
+        "age_valid_count": age_valid_count,
+        "age_total_count": age_total_count,
+        "median_idle_days": (None if pd.isna(median_idle) else float(median_idle)),
+        "idle_valid_count": idle_valid_count,
+        "idle_total_count": idle_total_count,
+        "oldest_age_days": None if pd.isna(oldest_age) else float(oldest_age),
+        "exception_count": int(len(exceptions)),
+    }
+    return _AnalyticsCore(
+        in_the_works=in_the_works,
+        backlog=backlog,
+        fully_processed=fully_processed,
+        undated_completed_count=undated_completed_count,
+        reached_end_today=reached_end_today,
+        exceptions=exceptions,
+        age_valid_count=age_valid_count,
+        age_total_count=age_total_count,
+        candidate_median_age=candidate_median_age,
+        valid_idle_mask=valid_idle_mask,
+        idle_valid_count=idle_valid_count,
+        idle_total_count=idle_total_count,
+        candidate_median_idle=candidate_median_idle,
+        submitters=submitters,
+        owner_workload=owner_workload,
+        closed_by_month=closed_by_month,
+        snapshot_metrics=snapshot_metrics,
+    )
+
+
+def build_snapshot_analytics(
+    df: pd.DataFrame,
+    *,
+    config: DashboardConfig,
+    generated_at: pd.Timestamp,
+    source: str = "fixture",
+) -> AnalyticsBundle:
+    """Build only the snapshot metrics and history tables persisted to SQLite."""
+
+    core = _build_analytics_core(df, config=config, generated_at=generated_at)
+    return AnalyticsBundle(
+        dashboard_title=config.dashboard_title,
+        team_members=config.team_members,
+        generated_at=generated_at,
+        kpis=[],
+        in_the_works=core.in_the_works,
+        backlog=core.backlog,
+        exceptions=core.exceptions,
+        exception_counts=pd.DataFrame(columns=["reason", "count"]),
+        chart_tables={
+            "owner_workload": core.owner_workload,
+            "closed_by_month": core.closed_by_month,
+        },
+        snapshot_metrics=core.snapshot_metrics,
+        presentation=PresentationContext(
+            university_name=config.university_name,
+            office_name=config.office_name,
+            team_name=config.team_name,
+            backlog_age_days=config.backlog_age_days,
+            old_age_days=config.old_age_days,
+            stale_idle_days=config.stale_idle_days,
+            status_filters=tuple(config.status_filters),
+            source=source,
+            undated_completed_count=core.undated_completed_count,
+        ),
+    )
+
+
+def build_analytics(
+    df: pd.DataFrame,
+    *,
+    config: DashboardConfig,
+    generated_at: pd.Timestamp,
+    source: str = "fixture",
+) -> AnalyticsBundle:
+    """Build all current-state metrics and chart-ready tables."""
+
+    core = _build_analytics_core(df, config=config, generated_at=generated_at)
+    in_the_works = core.in_the_works
+    backlog = core.backlog
+    fully_processed = core.fully_processed
+    exceptions = core.exceptions
+
+    submitted_by_workload = _submitter_counts(core.submitters)
+    submitted_by_date_activity = _submitted_by_date_activity(
+        df, core.submitters, generated_at
+    )
+    daily_closures = _daily_closures(fully_processed, generated_at)
     wait_value, wait_warning = _median_kpi_display(
-        candidate_median_age,
-        valid_count=age_valid_count,
-        total_count=age_total_count,
+        core.candidate_median_age,
+        valid_count=core.age_valid_count,
+        total_count=core.age_total_count,
         minimum_completeness=config.minimum_wait_completeness,
     )
     idle_value, idle_warning = _median_kpi_display(
-        candidate_median_idle,
-        valid_count=idle_valid_count,
-        total_count=idle_total_count,
+        core.candidate_median_idle,
+        valid_count=core.idle_valid_count,
+        total_count=core.idle_total_count,
         minimum_completeness=config.minimum_idle_completeness,
     )
 
@@ -1353,7 +1465,7 @@ def build_analytics(
         ),
         _build_kpi(
             "cases_closed_today",
-            _fmt_count(reached_end_today),
+            _fmt_count(core.reached_end_today),
         ),
         _build_kpi(
             "total_cases_closed",
@@ -1362,16 +1474,16 @@ def build_analytics(
         _build_kpi(
             "typical_wait_time",
             wait_value,
-            valid_count=age_valid_count,
-            total_count=age_total_count,
+            valid_count=core.age_valid_count,
+            total_count=core.age_total_count,
             minimum_completeness=_fmt_percentage(config.minimum_wait_completeness),
             warning_caption=wait_warning,
         ),
         _build_kpi(
             "typical_idle_time",
             idle_value,
-            valid_count=idle_valid_count,
-            total_count=idle_total_count,
+            valid_count=core.idle_valid_count,
+            total_count=core.idle_total_count,
             minimum_completeness=_fmt_percentage(config.minimum_idle_completeness),
             warning_caption=idle_warning,
         ),
@@ -1417,32 +1529,14 @@ def build_analytics(
             in_the_works,
             config=config,
             generated_at=generated_at,
-            valid_idle_mask=valid_idle_mask,
+            valid_idle_mask=core.valid_idle_mask,
         ),
-        "owner_workload": _submitter_counts(submitters.loc[in_the_works.index]),
+        "owner_workload": core.owner_workload,
         "submitted_by_workload": submitted_by_workload,
         "submitted_by_date_activity": submitted_by_date_activity,
         "daily_closures": daily_closures,
-        "closed_by_month": closed_by_month,
+        "closed_by_month": core.closed_by_month,
         "exception_counts": _exception_counts(exceptions),
-    }
-
-    snapshot_metrics = {
-        "total_records": int(len(df)),
-        "in_the_works_count": int(len(in_the_works)),
-        "backlog_count": int(len(backlog)),
-        "terminal_count": int(len(fully_processed)),
-        "completed_today_count": reached_end_today,
-        "fully_processed_count": int(len(fully_processed)),
-        "reached_end_today_count": reached_end_today,
-        "median_age_days": None if pd.isna(median_age) else float(median_age),
-        "age_valid_count": age_valid_count,
-        "age_total_count": age_total_count,
-        "median_idle_days": (None if pd.isna(median_idle) else float(median_idle)),
-        "idle_valid_count": idle_valid_count,
-        "idle_total_count": idle_total_count,
-        "oldest_age_days": None if pd.isna(oldest_age) else float(oldest_age),
-        "exception_count": int(len(exceptions)),
     }
 
     return AnalyticsBundle(
@@ -1455,7 +1549,7 @@ def build_analytics(
         exceptions=exceptions,
         exception_counts=chart_tables["exception_counts"],
         chart_tables=chart_tables,
-        snapshot_metrics=snapshot_metrics,
+        snapshot_metrics=core.snapshot_metrics,
         presentation=PresentationContext(
             university_name=config.university_name,
             office_name=config.office_name,
@@ -1465,6 +1559,6 @@ def build_analytics(
             stale_idle_days=config.stale_idle_days,
             status_filters=tuple(config.status_filters),
             source=source,
-            undated_completed_count=undated_completed_count,
+            undated_completed_count=core.undated_completed_count,
         ),
     )

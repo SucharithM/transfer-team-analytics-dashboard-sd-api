@@ -7,8 +7,9 @@ import pytest
 from playwright.sync_api import expect
 
 from tools.synthetic_preview import generate_records, historical_population, main, preview
-from workflow_dashboard.analytics import build_analytics
+from workflow_dashboard.analytics import build_analytics, build_snapshot_analytics
 from workflow_dashboard.config import DashboardConfig
+from workflow_dashboard.history import build_metric_definition, prepare_snapshot
 from workflow_dashboard.normalization import normalize_records
 from workflow_dashboard.time_utils import dashboard_timestamp
 
@@ -49,6 +50,32 @@ def test_records_repeatability_and_coverage():
     stressed = build_analytics(edge, config=DashboardConfig(), generated_at=AS_OF)
     assert stressed.snapshot_metrics['median_age_days'] is None
     assert stressed.snapshot_metrics['median_idle_days'] is None
+
+
+@pytest.mark.parametrize('scenario', ['mixed', 'edge'])
+def test_build_snapshot_analytics_matches_full_build_analytics_for_history(scenario):
+    config = DashboardConfig()
+    rows = generate_records(500, 42, AS_OF, scenario)
+    frame = normalize_records(rows, config, generated_at=AS_OF)
+    definition = build_metric_definition(config, frame, source='fixture')
+    historical_at = AS_OF - pd.Timedelta(days=14)
+    past = historical_population(frame, historical_at, report_at=AS_OF, seed=42)
+
+    full_snap = prepare_snapshot(
+        build_analytics(past, config=config, generated_at=historical_at),
+        definition,
+        source='fixture',
+    )
+    fast_snap = prepare_snapshot(
+        build_snapshot_analytics(past, config=config, generated_at=historical_at),
+        definition,
+        source='fixture',
+    )
+
+    assert fast_snap.metrics == full_snap.metrics
+    assert fast_snap.owner_counts == full_snap.owner_counts
+    assert fast_snap.monthly_completion == full_snap.monthly_completion
+    assert fast_snap.snapshot_date == full_snap.snapshot_date
 
 
 @pytest.mark.parametrize('as_of', ['2027-01-01T03:00:00Z', '2027-01-02T17:00:00Z'])

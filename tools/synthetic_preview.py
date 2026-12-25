@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from workflow_dashboard.analytics import build_analytics
+from workflow_dashboard.analytics import build_snapshot_analytics
 from workflow_dashboard.api_client import records_from_source
 from workflow_dashboard.config import DashboardConfig, DEFAULT_TEAM_MEMBERS
 from workflow_dashboard.dashboard_content import WORKFLOW_STEP_ORDER
@@ -161,7 +161,7 @@ def preview(*, records=5000, scenario="mixed", seed=42, as_of=None, output_dir=P
             historical_at = pd.Timestamp(f"{date}T12:00:00", tz="America/New_York")
             historical_at = historical_at.tz_convert("UTC")
             frame = historical_population(normalized, historical_at, report_at=as_of, seed=seed)
-            analytics = build_analytics(frame, config=config, generated_at=historical_at)
+            analytics = build_snapshot_analytics(frame, config=config, generated_at=historical_at)
             prepared_history.append(
                 prepare_snapshot(analytics, definition, source="fixture")
             )
