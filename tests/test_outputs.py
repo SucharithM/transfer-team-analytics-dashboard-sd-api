@@ -473,3 +473,160 @@ def test_prepare_time_series_shares_eastern_dedup_and_new_year_seven_day_window(
     assert "<td>2027-01-01</td><td>3</td>" in disclosure
     assert "2027-01-03" not in disclosure
     pd.testing.assert_frame_equal(history, original_history)
+
+
+def test_workbook_streaming_ooxml_handles_empty_special_chars_dates_and_styles(
+    tmp_path,
+) -> None:
+    import datetime as dt
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from workflow_dashboard import theme
+    from workflow_dashboard.analytics import build_analytics
+    from workflow_dashboard.config import DashboardConfig
+
+    # 1. Empty workbook: all sheets parse cleanly as XML and load via openpyxl.
+    empty_df = sample_cases().iloc[:0].copy()
+    empty_analytics = build_analytics(
+        empty_df, config=DashboardConfig(), generated_at=GENERATED_AT
+    )
+    empty_path = tmp_path / "empty.xlsx"
+    export_workbook(
+        df=empty_df,
+        analytics=empty_analytics,
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=empty_path,
+    )
+    with zipfile.ZipFile(empty_path, "r") as archive:
+        for member in archive.namelist():
+            if member.endswith(".xml") or member.endswith(".rels"):
+                ET.fromstring(archive.read(member))
+    wb_empty = load_workbook(empty_path)
+    try:
+        assert len(wb_empty.sheetnames) == 12
+        assert wb_empty["Normalized Records"].max_row == 1
+        assert "NormalizedRecordsTable" in wb_empty["Normalized Records"].tables
+        assert wb_empty["Normalized Records"].tables["NormalizedRecordsTable"].ref.endswith("2")
+    finally:
+        wb_empty.close()
+
+    # 2. Special chars, whitespace preservation, control chars, >32k strings,
+    # pre-1900 & DST dates, formulas, booleans, decimals, and exact style parity.
+    cases = sample_cases().copy()
+    long_text = "A" * 33000
+    padded_text = "  leading & <trailing> \t\n spaces  "
+    control_text = "Clean\x00\x0bText"
+    cases.loc[cases.index[0], "item_label"] = padded_text
+    cases.loc[cases.index[1], "item_label"] = control_text
+    cases.loc[cases.index[2], "item_label"] = long_text
+    cases.loc[cases.index[3], "item_label"] = "=SUM(A1:A2)"
+    # Pre-1900-03-01 timestamp (tests Excel 1900 leap-year bug parity) and DST edge.
+    cases.loc[cases.index[0], "submitted_at"] = pd.Timestamp("1900-02-15T12:00:00Z")
+    cases.loc[cases.index[1], "submitted_at"] = pd.Timestamp("2026-03-08T07:30:00Z")
+    analytics = build_analytics(cases, config=DashboardConfig(), generated_at=GENERATED_AT)
+    history, owners = _history_frames(analytics)
+    history["snapshot_date"] = [dt.date(2026, 7, 20)]
+
+    rich_path = tmp_path / "rich.xlsx"
+    export_workbook(
+        df=cases,
+        analytics=analytics,
+        history=history,
+        owner_history=owners,
+        output_path=rich_path,
+    )
+    with zipfile.ZipFile(rich_path, "r") as archive:
+        sheet2_xml = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
+        assert 'xml:space="preserve"' in sheet2_xml
+        for member in archive.namelist():
+            if member.endswith(".xml") or member.endswith(".rels"):
+                ET.fromstring(archive.read(member))
+
+    wb = load_workbook(rich_path, data_only=False)
+    try:
+        ws = wb["Normalized Records"]
+        headers = {cell.value: cell.column for cell in next(ws.iter_rows(max_row=1))}
+        item_col = headers["item_label"]
+        sub_col = headers["submitted_at"]
+        age_col = headers["age_days"]
+        term_col = headers["is_terminal"]
+
+        assert ws.cell(row=2, column=item_col).value == padded_text
+        assert ws.cell(row=3, column=item_col).value == "CleanText"
+        assert ws.cell(row=4, column=item_col).value == "A" * 32000
+        assert ws.cell(row=5, column=item_col).value == "=SUM(A1:A2)"
+        assert ws.cell(row=5, column=item_col).data_type == "s"
+        assert ws.cell(row=2, column=item_col).alignment.wrap_text is True
+        assert not ws.cell(row=2, column=headers["package_id"]).alignment.wrap_text
+        assert ws.cell(row=2, column=headers["package_id"]).alignment.vertical == "top"
+        assert ws.cell(row=2, column=sub_col).number_format == "yyyy-mm-dd hh:mm"
+        # 1900-02-15 12:00 UTC -> 1900-02-15 07:00 EST
+        assert ws.cell(row=2, column=sub_col).value == dt.datetime(1900, 2, 15, 7, 0)
+        # 2026-03-08 07:30 UTC -> 2026-03-08 03:30 EDT (after spring-forward)
+        assert ws.cell(row=3, column=sub_col).value == dt.datetime(2026, 3, 8, 3, 30)
+        assert ws.cell(row=2, column=age_col).number_format == "0.0"
+        assert isinstance(ws.cell(row=2, column=term_col).value, bool)
+        assert ws.freeze_panes == "A2"
+        assert ws.sheet_view.showGridLines is False
+        assert ws.cell(row=1, column=1).font.bold is True
+        assert ws.cell(row=2, column=1).border.bottom.style == "thin"
+
+        # Non-_at datetime (Daily Closures.closed_date) & date (History Trends.snapshot_date)
+        daily_ws = wb["Daily Closures"]
+        if daily_ws.max_row >= 2:
+            assert isinstance(daily_ws.cell(row=2, column=1).value, dt.datetime)
+            assert daily_ws.cell(row=2, column=1).number_format == "yyyy-mm-dd h:mm:ss"
+        hist_ws = wb["History Trends"]
+        hist_headers = {c.value: c.column for c in next(hist_ws.iter_rows(max_row=1))}
+        snap_cell = hist_ws.cell(row=2, column=hist_headers["snapshot_date"])
+        assert snap_cell.number_format == "yyyy-mm-dd"
+        assert isinstance(snap_cell.value, (dt.date, dt.datetime))
+
+        # Every non-empty cell across all 12 sheets carries configured font and zero formulas.
+        for sheet in wb:
+            for row in sheet.iter_rows():
+                for cell in row:
+                    assert cell.data_type != "f", (sheet.title, cell.coordinate)
+                    if cell.value is not None:
+                        assert cell.font.name == theme.value("workbook-font-family"), (
+                            sheet.title,
+                            cell.coordinate,
+                        )
+
+        # Direct cell-by-cell parity against openpyxl's reference _write_dataframe path.
+        from openpyxl import Workbook
+        from workflow_dashboard.excel_export import _excel_ready, _write_dataframe
+
+        ref_wb = Workbook()
+        ref_ws = ref_wb.active
+        _write_dataframe(
+            ref_ws,
+            _excel_ready(cases),
+            table_name="NormalizedRecordsTable",
+            apply_sheet_layout=True,
+        )
+        ref_path = tmp_path / "ref.xlsx"
+        ref_wb.save(ref_path)
+        ref_loaded = load_workbook(ref_path, data_only=False)
+        try:
+            ref_sheet = ref_loaded.active
+            assert ws.max_row == ref_sheet.max_row
+            assert ws.max_column == ref_sheet.max_column
+            for r in range(1, ws.max_row + 1):
+                for c in range(1, ws.max_column + 1):
+                    got = ws.cell(row=r, column=c)
+                    exp = ref_sheet.cell(row=r, column=c)
+                    assert got.value == exp.value, (r, c, got.value, exp.value)
+                    assert got.data_type == exp.data_type, (r, c, got.data_type, exp.data_type)
+                    assert got.number_format == exp.number_format, (r, c, got.number_format, exp.number_format)
+                    assert got.font.name == exp.font.name
+                    assert got.font.size == exp.font.size
+                    assert got.font.bold == exp.font.bold
+                    assert got.alignment.vertical == exp.alignment.vertical
+                    assert bool(got.alignment.wrap_text) == bool(exp.alignment.wrap_text)
+                    assert got.border.bottom.style == exp.border.bottom.style
+        finally:
+            ref_loaded.close()
+    finally:
+        wb.close()

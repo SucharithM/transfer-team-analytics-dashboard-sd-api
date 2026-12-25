@@ -36,7 +36,14 @@ def test_csv_plain_text_and_missing_values_are_preserved():
 
 def test_saved_workbook_contains_literal_source_values_and_title(tmp_path):
     df = sample_cases()
-    df.loc[df.index[0], "item_label"] = '=HYPERLINK("https://example.test","example")'
+    formulas = [
+        '=HYPERLINK("https://example.test","example")',
+        "+1+1",
+        "-1+1",
+        "@SUM(A1)",
+    ]
+    for idx, formula in enumerate(formulas):
+        df.loc[df.index[idx], "item_label"] = formula
     analytics = replace(build_sample_analytics(), dashboard_title="=1+1")
     history, owners = _history_frames(analytics)
     path = export_workbook(df=df, analytics=analytics, history=history, owner_history=owners, output_path=tmp_path / "audit.xlsx")
@@ -44,7 +51,8 @@ def test_saved_workbook_contains_literal_source_values_and_title(tmp_path):
     assert workbook.worksheets[0]["A1"].value == "=1+1"
     assert workbook.worksheets[0]["A1"].data_type == "s"
     values = [cell for sheet in workbook for row in sheet for cell in row]
-    assert any(cell.value == df.loc[df.index[0], "item_label"] and cell.data_type == "s" for cell in values)
+    for formula in formulas:
+        assert any(cell.value == formula and cell.data_type == "s" for cell in values)
     assert not any(cell.data_type == "f" for cell in values)
     workbook.close()
 
