@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 
 from . import __version__, theme
-from .config import DashboardConfig, is_secure_api_url
+from .config import DashboardConfig, MAX_API_CONCURRENCY, is_secure_api_url
 from .desktop_preferences import (
     initial_output_directory,
     load_output_directory,
@@ -46,7 +46,8 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
         if not isinstance(data_directory, str) or not Path(data_directory).is_absolute():
             raise ValueError("The local data directory must be an absolute path")
         root = Path(data_directory)
-    allowed = {"api_url", "dashboard_title", "workflow_filter", "api_take", "status_filters", "team_members",
+    allowed = {"api_url", "dashboard_title", "workflow_filter", "api_take", "api_concurrency",
+               "status_filters", "team_members",
                "university_name", "office_name", "team_name",
                "backlog_age_days", "stale_idle_days", "old_age_days", "request_timeout_seconds",
                "minimum_wait_completeness", "minimum_idle_completeness", "minimum_completion_completeness",
@@ -62,6 +63,13 @@ def desktop_config(settings_path: Path | None = None) -> DashboardConfig:
                  "max_response_bytes", "max_pages", "max_records", "fetch_timeout_seconds"):
         if name in values and (type(values[name]) is not int or values[name] < 1):
             raise ValueError(f"{name} must be a positive integer")
+    if "api_concurrency" in values and (
+        type(values["api_concurrency"]) is not int
+        or not (1 <= values["api_concurrency"] <= MAX_API_CONCURRENCY)
+    ):
+        raise ValueError(
+            f"api_concurrency must be an integer from 1 through {MAX_API_CONCURRENCY}"
+        )
     for name in ("workflow_filter", "history_scope"):
         if name in values and (not isinstance(values[name], str) or not values[name].strip()):
             raise ValueError(f"{name} must be nonempty text")

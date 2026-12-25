@@ -5,6 +5,7 @@ from __future__ import annotations
 import multiprocessing as mp
 import os
 import re
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -289,13 +290,22 @@ def _fetch_with_browser(
 
         # Start the dedicated fetch budget at the phase change, not during sign-in.
         fetch_deadline = time.monotonic() + config.fetch_timeout_seconds
+        fetching_notified = False
+        fetching_lock = threading.Lock()
 
         def check_cancel():
+            nonlocal fetching_notified
             if cancel.is_set():
                 raise BrowserAuthError("cancelled")
             if time.monotonic() >= fetch_deadline:
                 raise BrowserAuthError("timeout")
-            send(("progress", "fetching"))
+            should_notify = False
+            with fetching_lock:
+                if not fetching_notified:
+                    fetching_notified = True
+                    should_notify = True
+            if should_notify:
+                send(("progress", "fetching"))
 
         client = WorkflowApiClient(
             config,
@@ -350,9 +360,12 @@ def _worker(
     ):
         os.environ.pop(name, None)
 
+    pipe_lock = threading.Lock()
+
     def progress(message):
         try:
-            send_pipe.send(message)
+            with pipe_lock:
+                send_pipe.send(message)
         except (OSError, EOFError):
             raise BrowserAuthError("cancelled") from None
 
@@ -398,7 +411,8 @@ def _worker(
     # Send outside exception handlers so a transport failure cannot expose
     # credential-bearing traceback context.
     try:
-        send_pipe.send(outcome)
+        with pipe_lock:
+            send_pipe.send(outcome)
     except (OSError, EOFError):
         pass
     finally:

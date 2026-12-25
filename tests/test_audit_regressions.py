@@ -143,3 +143,36 @@ def test_user_agent_matches_package_version(tmp_path):
     settings = tmp_path / 'settings.toml'
     settings.write_text('workflow_filter="Example"\n', encoding='utf-8')
     assert desktop_config(settings).headers['User-Agent'] == expected_ua
+
+
+@pytest.mark.parametrize('value', [0, -1, 17, True, '4'])
+def test_invalid_api_concurrency_is_rejected(value):
+    with pytest.raises(ValueError, match='api_concurrency'):
+        DashboardConfig(api_concurrency=value)
+
+
+@pytest.mark.parametrize('raw', ['0', '-2', '17', 'abc'])
+def test_load_config_rejects_invalid_api_concurrency(monkeypatch, tmp_path, raw):
+    monkeypatch.setenv('WORKFLOW_API_CONCURRENCY', raw)
+    with pytest.raises(ValueError, match='WORKFLOW_API_CONCURRENCY'):
+        load_config(env_file=tmp_path / 'missing.env')
+
+
+def test_desktop_and_cli_api_concurrency_validation_and_v15_hash(monkeypatch, tmp_path):
+    monkeypatch.setenv('WORKFLOW_API_CONCURRENCY', '8')
+    cfg = load_config(env_file=tmp_path / 'missing.env')
+    assert cfg.api_concurrency == 8
+    sample_df = pd.DataFrame({'workflow_name': ['Example']})
+    assert build_metric_definition(cfg, sample_df, source='api').definition_hash == (
+        '22b0b28cc3d1de77a95cbd8b8f87f00dda65868c91ee6f10c1fc55959aa74a88'
+    )
+
+    valid_settings = tmp_path / 'valid.toml'
+    valid_settings.write_text('workflow_filter="Example"\napi_concurrency = 6\n', encoding='utf-8')
+    assert desktop_config(valid_settings).api_concurrency == 6
+
+    for bad_line in ('api_concurrency = 0', 'api_concurrency = 17', 'api_concurrency = true', 'api_concurrency = "4"'):
+        bad_settings = tmp_path / 'bad.toml'
+        bad_settings.write_text(f'workflow_filter="Example"\n{bad_line}\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='api_concurrency'):
+            desktop_config(bad_settings)

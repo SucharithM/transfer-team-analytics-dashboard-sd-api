@@ -1092,3 +1092,63 @@ def test_edge_signin_restores_automation_launch_flag(monkeypatch, channel):
         expected["args"] = ["--enable-automation"]
     assert launches == [expected]
     assert result["fetch"]["pagination_validated"]
+
+
+def test_worker_concurrent_fetch_coalesces_fetching_progress_and_serializes_pipe(
+    monkeypatch,
+):
+    install_fake_browser(monkeypatch)
+    monkeypatch.setattr(auth.os, "setsid", lambda: None, raising=False)
+
+    class ConcurrentCheckPipe(Pipe):
+        def __init__(self):
+            super().__init__()
+            self._in_send = False
+
+        def send(self, value):
+            assert not self._in_send, "Concurrent unsynchronized pipe send detected"
+            self._in_send = True
+            try:
+                time.sleep(0.002)
+                super().send(value)
+            finally:
+                self._in_send = False
+
+    def fake_get(self, url, **kwargs):
+        params = dict(kwargs.get("params") or [])
+        offset = int(params.get("offset", 0))
+        take = int(params.get("take", 2))
+        batch = [{"packageID": f"case-{idx}"} for idx in range(offset, min(offset + take, 12))]
+        body = json.dumps({"Item1": 12, "Item2": batch}).encode("utf-8")
+        return SimpleNamespace(
+            status_code=200,
+            headers={},
+            raise_for_status=lambda: None,
+            iter_content=lambda chunk_size=65536: iter([body]),
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    pipe = ConcurrentCheckPipe()
+    ready = threading.Event()
+    ready.set()
+    auth._worker(
+        DashboardConfig(api_take=2, api_concurrency=4),
+        pipe,
+        threading.Event(),
+        ready,
+        "msedge",
+        False,
+        600,
+        diagnostics_enabled=True,
+    )
+    progress_messages = [m for m in pipe.messages if m[0] == "progress"]
+    assert progress_messages == [("progress", "signin"), ("progress", "fetching")]
+    assert pipe.messages[-1][0] == "result"
+    result_payload = pipe.messages[-1][1]
+    assert [r["packageID"] for r in result_payload["records"]] == [
+        f"case-{i}" for i in range(12)
+    ]
+    diagnostic_events = [m[1] for m in pipe.messages if m[0] == "diagnostic"]
+    assert len([e for e in diagnostic_events if e["code"] == "api.response"]) == 6
+    assert TOKEN not in json.dumps(pipe.messages)

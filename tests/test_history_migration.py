@@ -117,6 +117,7 @@ def test_definition_hash_is_canonical_and_ignores_unrelated_config(tmp_path) -> 
         config,
         api_token="secret-two",
         api_take=500,
+        api_concurrency=8,
         status_filters=tuple(reversed(config.status_filters)),
         team_members=("Different, Person",),
         terminal_steps=tuple(reversed(config.terminal_steps)),
@@ -142,6 +143,7 @@ def test_definition_hash_is_canonical_and_ignores_unrelated_config(tmp_path) -> 
     assert first.values["population"]["workflow_filter"] == "workflow a"
     assert "secret-one" not in first.definition_json
     assert "api_take" not in first.definition_json
+    assert "api_concurrency" not in first.definition_json
 
 
 @pytest.mark.parametrize(

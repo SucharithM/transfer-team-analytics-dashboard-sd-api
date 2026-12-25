@@ -179,27 +179,29 @@ class Emitter:
         self.sink, self.bounded = sink, bounded
         self.started = getattr(sink, 'started', time.monotonic())
         self.sent = 0
+        self._lock = threading.RLock()
 
     def record(self, code, *, error=None, **details):
         try:
-            if self.bounded and self.sent >= MAX_EVENTS:
-                return
-            if error is not None:
-                details = {**exception_details(error), **details}
-            if self.bounded and self.sent == MAX_EVENTS - 1:
-                code, details = 'diagnostics.truncated', {}
-            event = validate_event({'code': code,
-                'source': 'worker' if self.bounded else 'desktop',
-                'utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                'elapsed_ms': max(0, int((time.monotonic() - self.started) * 1000)),
-                'details': details})
-            if event is None:
-                event = validate_event({'code': 'diagnostics.unavailable',
+            with self._lock:
+                if self.bounded and self.sent >= MAX_EVENTS:
+                    return
+                if error is not None:
+                    details = {**exception_details(error), **details}
+                if self.bounded and self.sent == MAX_EVENTS - 1:
+                    code, details = 'diagnostics.truncated', {}
+                event = validate_event({'code': code,
                     'source': 'worker' if self.bounded else 'desktop',
                     'utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                    'elapsed_ms': 0, 'details': {}})
-            self.sent += 1
-            self.sink(event)
+                    'elapsed_ms': max(0, int((time.monotonic() - self.started) * 1000)),
+                    'details': details})
+                if event is None:
+                    event = validate_event({'code': 'diagnostics.unavailable',
+                        'source': 'worker' if self.bounded else 'desktop',
+                        'utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                        'elapsed_ms': 0, 'details': {}})
+                self.sent += 1
+                self.sink(event)
         except Exception:
             # No fallback logger: even its exception could contain private data.
             pass

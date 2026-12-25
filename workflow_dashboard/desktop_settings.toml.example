@@ -14,6 +14,8 @@ team_members = ["Staff Member A", "Staff Member B", "Staff Member C", "Staff Mem
 # Report export folders are selected separately in the desktop app.
 # data_directory = 'C:\WorkflowTransferDashboard'
 api_take = 100
+# Optional concurrent API page requests (1-16, default 4; set 1 for sequential fetching).
+# api_concurrency = 4
 status_filters = ["NeedsReview", "InProgress", "Completed"]
 minimum_wait_completeness = 0.95
 minimum_idle_completeness = 0.95

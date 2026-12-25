@@ -36,6 +36,8 @@ DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB per API page
 DEFAULT_MAX_PAGES = 250
 DEFAULT_MAX_RECORDS = 25_000
 DEFAULT_FETCH_TIMEOUT_SECONDS = 900  # 15 minutes
+DEFAULT_API_CONCURRENCY = 4
+MAX_API_CONCURRENCY = 16
 
 
 def is_secure_api_url(url: str) -> bool:
@@ -112,6 +114,7 @@ class DashboardConfig:
     api_url: str = DEFAULT_API_URL
     api_token: str | None = field(default=None, repr=False)
     api_take: int = 100
+    api_concurrency: int = DEFAULT_API_CONCURRENCY
     status_filters: tuple[str, ...] = DEFAULT_STATUS_FILTERS
     workflow_filter: str | None = None
     dashboard_title: str = DEFAULT_DASHBOARD_TITLE
@@ -159,6 +162,12 @@ class DashboardConfig:
             int_val = getattr(self, name)
             if type(int_val) is not int or int_val < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if type(self.api_concurrency) is not int or not (
+            1 <= self.api_concurrency <= MAX_API_CONCURRENCY
+        ):
+            raise ValueError(
+                f"api_concurrency must be an integer from 1 through {MAX_API_CONCURRENCY}"
+            )
         if self.history_scope is not None:
             if not isinstance(self.history_scope, str):
                 raise ValueError("history_scope must be nonsecret text")
@@ -231,6 +240,15 @@ def load_config(
         get("WORKFLOW_STATUS_FILTERS"), DEFAULT_STATUS_FILTERS
     )
     api_take = _positive_int("WORKFLOW_API_TAKE", get("WORKFLOW_API_TAKE"), 100)
+    api_concurrency = _positive_int(
+        "WORKFLOW_API_CONCURRENCY",
+        get("WORKFLOW_API_CONCURRENCY"),
+        DEFAULT_API_CONCURRENCY,
+    )
+    if api_concurrency > MAX_API_CONCURRENCY:
+        raise ValueError(
+            f"WORKFLOW_API_CONCURRENCY must be an integer from 1 through {MAX_API_CONCURRENCY}"
+        )
     backlog_age_days = _non_negative_float(
         "WORKFLOW_BACKLOG_AGE_DAYS", get("WORKFLOW_BACKLOG_AGE_DAYS"), 7.0
     )
@@ -264,6 +282,7 @@ def load_config(
         api_url=get("WORKFLOW_API_URL", DEFAULT_API_URL),
         api_token=token,
         api_take=api_take,
+        api_concurrency=api_concurrency,
         status_filters=status_filters,
         workflow_filter=get("WORKFLOW_FILTER"),
         dashboard_title=get("WORKFLOW_DASHBOARD_TITLE", DEFAULT_DASHBOARD_TITLE),

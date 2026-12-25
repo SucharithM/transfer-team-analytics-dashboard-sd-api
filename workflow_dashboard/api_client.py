@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
+import contextvars
 import hashlib
 import json
+import math
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +26,8 @@ RECORD_LIST_KEYS = ("Item2", "items", "records", "results", "data", "packages", 
 # Explicit overall-total keys only; ambiguous "count" is excluded.
 TOTAL_KEYS = ("Item1", "total", "totalCount", "recordsTotal")
 _JWT_SCOPE_CLAIMS = ("iss", "tid", "oid", "sub", "aud")
+_DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 0.25
+_MAX_RATE_LIMIT_BACKOFF_SECONDS = 5.0
 
 
 class ApiConfigurationError(RuntimeError):
@@ -295,6 +301,24 @@ def _read_bounded_json(
         ) from exc
 
 
+def _retry_after_seconds(response: Any) -> float | None:
+    """Parse a numeric Retry-After header in seconds, or return None if absent/non-numeric."""
+
+    headers = getattr(response, "headers", None)
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if raw is None:
+        return None
+    try:
+        parsed = float(str(raw).strip())
+    except ValueError:
+        return None
+    if not math.isfinite(parsed) or parsed < 0:
+        return None
+    return parsed
+
+
 class WorkflowApiClient:
     """Reusable keep-alive client for offset/take workflow APIs."""
 
@@ -312,12 +336,41 @@ class WorkflowApiClient:
         self._before_request = before_request
         self._deadline = deadline
         self._auth = _BearerAuth(self._bearer_token) if self._bearer_token else None
-        self._session: requests.Session | None = None
+        self._session_local = threading.local()
+        self._sessions_lock = threading.Lock()
+        self._sessions: list[requests.Session] = []
+        self._callback_lock = threading.Lock()
+        self._closed = False
 
     def _get_session(self) -> requests.Session:
-        if self._session is None:
-            self._session = requests.Session()
-        return self._session
+        session = getattr(self._session_local, "session", None)
+        if session is None:
+            session = requests.Session()
+            with self._sessions_lock:
+                if self._closed:
+                    session.close()
+                    raise ApiConfigurationError("API client is closed.")
+                self._sessions.append(session)
+            self._session_local.session = session
+        return session
+
+    def _run_before_request(self) -> None:
+        if self._before_request is not None:
+            with self._callback_lock:
+                self._before_request()
+
+    def _sleep_backoff(self, delay_seconds: float, *, deadline: float) -> None:
+        clamped = min(max(0.0, delay_seconds), _MAX_RATE_LIMIT_BACKOFF_SECONDS)
+        target = min(time.monotonic() + clamped, deadline)
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                raise TimeoutError("API fetch deadline exceeded.")
+            remaining = target - now
+            if remaining <= 0:
+                break
+            self._run_before_request()
+            time.sleep(min(0.05, remaining))
 
     @operation("api.request")
     def fetch_page(
@@ -330,9 +383,9 @@ class WorkflowApiClient:
             raise ApiConfigurationError(
                 "Configure an HTTPS API endpoint without credentials, query parameters, or fragments."
             )
-        if self._before_request is not None:
-            self._before_request()
-        if not self._bearer_token:
+        self._run_before_request()
+        token = self._bearer_token
+        if not token:
             raise ApiConfigurationError("WORKFLOW_API_TOKEN is required for --source api")
 
         deadline = self._deadline
@@ -351,15 +404,17 @@ class WorkflowApiClient:
             for k, v in self.config.headers.items()
             if k.casefold() != "authorization"
         }
-        if self._auth is None:
-            self._auth = _BearerAuth(self._bearer_token)
+        auth = self._auth
+        if auth is None:
+            auth = _BearerAuth(token)
+            self._auth = auth
 
         session = self._get_session()
         response = session.get(
             self.config.api_url,
             headers=headers,
             params=params,
-            auth=self._auth,
+            auth=auth,
             timeout=timeout,
             allow_redirects=False,
             stream=True,
@@ -378,7 +433,7 @@ class WorkflowApiClient:
                 deadline=deadline,
             )
             # Check the entire decoded envelope before inspection or export can consume it.
-            if contains_secret(raw, self._bearer_token):
+            if contains_secret(raw, token):
                 raise ApiCredentialDisclosureError(
                     "The API response contained authentication material and was rejected."
                 )
@@ -387,13 +442,17 @@ class WorkflowApiClient:
             response.close()
 
     def close(self) -> None:
-        """Release the session and credential references."""
+        """Release all thread sessions and credential references."""
         if self._auth is not None:
             self._auth.clear()
             self._auth = None
-        if self._session is not None:
-            self._session.close()
-            self._session = None
+        with self._sessions_lock:
+            self._closed = True
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        for session in sessions:
+            session.close()
+        self._session_local = threading.local()
         self._bearer_token = None
 
     @staticmethod
@@ -424,27 +483,26 @@ class WorkflowApiClient:
                 )
 
     def _fetch_all_records_once(
-        self, *, attempt: int, deadline: float
+        self,
+        *,
+        attempt: int,
+        deadline: float,
+        concurrency: int | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Fetch and validate one complete pagination pass within configured bounds."""
 
-        offset = 0
         take = self.config.api_take
+        effective_concurrency = (
+            self.config.api_concurrency if concurrency is None else concurrency
+        )
         records: list[dict[str, Any]] = []
         record_ids: set[str] = set()
         total: int | None = None
         pages = 0
         previous_last_id: str | None = None
 
-        while True:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("API fetch deadline exceeded.")
-            if pages >= self.config.max_pages:
-                raise ApiResourceLimitError(
-                    f"Pagination exceeded the configured limit of {self.config.max_pages} pages"
-                )
-
-            page = self.fetch_page(offset=offset, take=take)
+        def apply_page(page: PagePayload, *, page_offset: int) -> bool:
+            nonlocal total, pages, previous_last_id
             pages += 1
             self._validate_page_payload(page, page_number=pages)
             if page.total is not None:
@@ -471,7 +529,7 @@ class WorkflowApiClient:
                         f"Pagination ended at {len(record_ids)} unique records; "
                         f"reported total is {total}"
                     )
-                break
+                return True
 
             if len(records) + len(page.records) > self.config.max_records:
                 raise ApiResourceLimitError(
@@ -492,7 +550,7 @@ class WorkflowApiClient:
 
             if previous_last_id is not None and page_ids[0] == previous_last_id:
                 raise PaginationIntegrityError(
-                    f"Page-boundary overlap at offset {offset}: package ID "
+                    f"Page-boundary overlap at offset {page_offset}: package ID "
                     f"{page_ids[0]} is both the prior page's last record and "
                     "the current page's first record"
                 )
@@ -515,13 +573,189 @@ class WorkflowApiClient:
                         f"reported total {total}"
                     )
                 if len(record_ids) == total:
-                    break
+                    return True
                 if len(page.records) < take:
                     raise PaginationIntegrityError(
                         f"Page {pages} returned only {len(page.records)} records "
                         f"while {total - len(record_ids)} reported records remain"
                     )
+            return False
 
+        # Always fetch page 0 synchronously to establish total and uniform page sizing.
+        if time.monotonic() >= deadline:
+            raise TimeoutError("API fetch deadline exceeded.")
+        if pages >= self.config.max_pages:
+            raise ApiResourceLimitError(
+                f"Pagination exceeded the configured limit of {self.config.max_pages} pages"
+            )
+        page0 = self.fetch_page(offset=0, take=take)
+        done = apply_page(page0, page_offset=0)
+        offset = len(page0.records)
+
+        if (
+            not done
+            and effective_concurrency > 1
+            and total is not None
+            and len(page0.records) == take
+        ):
+            offsets = list(range(take, total, take))
+            if len(offsets) >= 2:
+                if 1 + len(offsets) > self.config.max_pages:
+                    raise ApiResourceLimitError(
+                        f"Pagination exceeded the configured limit of {self.config.max_pages} pages"
+                    )
+                max_workers = min(effective_concurrency, len(offsets))
+                stop_event = threading.Event()
+                buffered: dict[int, PagePayload] = {}
+                in_flight: dict[concurrent.futures.Future[tuple[int, PagePayload | None]], int] = {}
+                next_submit_idx = 0
+                next_validate_idx = 0
+                rate_limited = False
+                rate_limit_retry_after: float | None = None
+                overfilled_fallback = False
+                fatal_error: BaseException | None = None
+
+                def fetch_offset(req_offset: int) -> tuple[int, PagePayload | None]:
+                    if stop_event.is_set():
+                        return req_offset, None
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("API fetch deadline exceeded.")
+                    return req_offset, self.fetch_page(offset=req_offset, take=take)
+
+                def drain_done(
+                    completed: set[
+                        concurrent.futures.Future[tuple[int, PagePayload | None]]
+                    ],
+                ) -> None:
+                    nonlocal rate_limited, rate_limit_retry_after, fatal_error
+                    ordered = sorted(completed, key=lambda fut: in_flight[fut])
+                    for fut in ordered:
+                        req_offset = in_flight.pop(fut)
+                        try:
+                            _, payload = fut.result()
+                        except requests.HTTPError as exc:
+                            status = (
+                                exc.response.status_code
+                                if exc.response is not None
+                                else None
+                            )
+                            if status == 429:
+                                rate_limited = True
+                                stop_event.set()
+                                parsed_retry = _retry_after_seconds(exc.response)
+                                if parsed_retry is not None and (
+                                    rate_limit_retry_after is None
+                                    or parsed_retry > rate_limit_retry_after
+                                ):
+                                    rate_limit_retry_after = parsed_retry
+                            else:
+                                stop_event.set()
+                                if fatal_error is None:
+                                    fatal_error = exc
+                        except BaseException as exc:
+                            stop_event.set()
+                            if fatal_error is None:
+                                fatal_error = exc
+                        else:
+                            if payload is not None:
+                                buffered[req_offset] = payload
+
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max_workers
+                ) as executor:
+                    while (
+                        not done
+                        and next_validate_idx < len(offsets)
+                        and not rate_limited
+                        and not overfilled_fallback
+                        and fatal_error is None
+                    ):
+                        while (
+                            not stop_event.is_set()
+                            and len(in_flight) < max_workers
+                            and next_submit_idx < len(offsets)
+                            and (next_submit_idx - next_validate_idx) < max_workers * 2
+                        ):
+                            req_offset = offsets[next_submit_idx]
+                            ctx = contextvars.copy_context()
+                            fut = executor.submit(ctx.run, fetch_offset, req_offset)
+                            in_flight[fut] = req_offset
+                            next_submit_idx += 1
+
+                        if not in_flight:
+                            break
+                        completed, _ = concurrent.futures.wait(
+                            in_flight,
+                            return_when=concurrent.futures.FIRST_COMPLETED,
+                        )
+                        drain_done(completed)
+
+                        if fatal_error is not None:
+                            break
+
+                        while (
+                            not done
+                            and next_validate_idx < len(offsets)
+                            and offsets[next_validate_idx] in buffered
+                        ):
+                            cur_offset = offsets[next_validate_idx]
+                            page = buffered.pop(cur_offset)
+                            try:
+                                done = apply_page(page, page_offset=cur_offset)
+                            except BaseException as exc:
+                                stop_event.set()
+                                fatal_error = exc
+                                break
+                            next_validate_idx += 1
+                            if not done and len(page.records) > take:
+                                overfilled_fallback = True
+                                stop_event.set()
+                                break
+
+                    # Drain remaining in-flight futures so no fatal error is lost.
+                    if in_flight:
+                        stop_event.set()
+                        completed, _ = concurrent.futures.wait(in_flight)
+                        drain_done(completed)
+
+                if fatal_error is not None:
+                    raise fatal_error
+
+                # Apply any remaining contiguous prefix buffered before fallback.
+                while (
+                    not done
+                    and not overfilled_fallback
+                    and next_validate_idx < len(offsets)
+                    and offsets[next_validate_idx] in buffered
+                ):
+                    cur_offset = offsets[next_validate_idx]
+                    page = buffered.pop(cur_offset)
+                    done = apply_page(page, page_offset=cur_offset)
+                    next_validate_idx += 1
+                    if not done and len(page.records) > take:
+                        overfilled_fallback = True
+                        break
+
+                if rate_limited and not done:
+                    delay = (
+                        rate_limit_retry_after
+                        if rate_limit_retry_after is not None
+                        else _DEFAULT_RATE_LIMIT_BACKOFF_SECONDS
+                    )
+                    self._sleep_backoff(delay, deadline=deadline)
+                    offset = len(records)
+                elif overfilled_fallback and not done:
+                    offset = len(records)
+
+        while not done:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("API fetch deadline exceeded.")
+            if pages >= self.config.max_pages:
+                raise ApiResourceLimitError(
+                    f"Pagination exceeded the configured limit of {self.config.max_pages} pages"
+                )
+            page = self.fetch_page(offset=offset, take=take)
+            done = apply_page(page, page_offset=offset)
             offset += len(page.records)
 
         return records, {
@@ -552,7 +786,11 @@ class WorkflowApiClient:
             for attempt in (1, 2):
                 try:
                     return self._fetch_all_records_once(
-                        attempt=attempt, deadline=effective_deadline
+                        attempt=attempt,
+                        deadline=effective_deadline,
+                        concurrency=(
+                            self.config.api_concurrency if attempt == 1 else 1
+                        ),
                     )
                 except ApiResourceLimitError:
                     emit("api.validate.failed")
