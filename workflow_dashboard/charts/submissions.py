@@ -124,8 +124,8 @@ def submitted_by_workload_chart(
         linecolor=theme.value("chart-baseline"),
         ticks="",
     )
-    for y_label, total, share in zip(y_labels, totals, shares):
-        fig.add_annotation(
+    annotations = [
+        dict(
             x=total,
             y=y_label,
             xref="x",
@@ -136,6 +136,9 @@ def submitted_by_workload_chart(
             xshift=8,
             font=dict(color=TEXT, size=theme.number("chart-label-size")),
         )
+        for y_label, total, share in zip(y_labels, totals, shares)
+    ]
+    fig.update_layout(annotations=annotations)
 
     missing_indices = [
         idx
@@ -307,48 +310,56 @@ def build_staff_heatmap_figure(
         if dense
         else theme.number("chart-small-label-size")
     )
+    annotations: list[dict[str, object]] = []
     for y_label, counts, intensities in zip(y_labels, count_rows, z_rows):
         for col_label, count, intensity in zip(col_labels, counts, intensities):
             if count <= 0:
                 continue
-            fig.add_annotation(
-                x=col_label,
-                y=y_label,
-                xref="x",
-                yref="y",
-                text=f"{count:,}",
-                showarrow=False,
-                font=dict(
-                    color=on_accent if intensity >= 0.62 else TEXT,
-                    size=cell_font_size,
-                ),
+            annotations.append(
+                dict(
+                    x=col_label,
+                    y=y_label,
+                    xref="x",
+                    yref="y",
+                    text=f"{count:,}",
+                    showarrow=False,
+                    font=dict(
+                        color=on_accent if intensity >= 0.62 else TEXT,
+                        size=cell_font_size,
+                    ),
+                )
             )
 
-    fig.add_annotation(
-        x=1.02,
-        y=1.02,
-        xref="paper",
-        yref="paper",
-        text="<b>Total</b>",
-        showarrow=False,
-        xanchor="left",
-        yanchor="bottom",
-        font=dict(color=MUTED, size=theme.number("chart-label-size")),
-    )
-    for y_label, row_total in zip(y_labels, row_totals):
-        fig.add_annotation(
+    annotations.append(
+        dict(
             x=1.02,
-            y=y_label,
+            y=1.02,
             xref="paper",
-            yref="y",
-            text=f"<b>{row_total:,}</b>" if row_total > 0 else "0",
+            yref="paper",
+            text="<b>Total</b>",
             showarrow=False,
             xanchor="left",
-            font=dict(
-                color=TEXT if row_total > 0 else MUTED,
-                size=theme.number("chart-label-size"),
-            ),
+            yanchor="bottom",
+            font=dict(color=MUTED, size=theme.number("chart-label-size")),
         )
+    )
+    for y_label, row_total in zip(y_labels, row_totals):
+        annotations.append(
+            dict(
+                x=1.02,
+                y=y_label,
+                xref="paper",
+                yref="y",
+                text=f"<b>{row_total:,}</b>" if row_total > 0 else "0",
+                showarrow=False,
+                xanchor="left",
+                font=dict(
+                    color=TEXT if row_total > 0 else MUTED,
+                    size=theme.number("chart-label-size"),
+                ),
+            )
+        )
+    fig.update_layout(annotations=annotations)
 
     missing_indices = [
         idx

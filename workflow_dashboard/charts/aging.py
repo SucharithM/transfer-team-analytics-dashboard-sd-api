@@ -121,8 +121,8 @@ def aging_by_step_chart(
         linecolor=theme.value("chart-baseline"),
         ticks="",
     )
-    for label, value, text in zip(labels, values, display):
-        fig.add_annotation(
+    annotations: list[dict[str, object]] = [
+        dict(
             x=1.02,
             y=label,
             xref="paper",
@@ -135,6 +135,8 @@ def aging_by_step_chart(
                 size=theme.number("chart-label-size"),
             ),
         )
+        for label, value, text in zip(labels, values, display)
+    ]
     if overall_age_days is not None and pd.notna(overall_age_days):
         median_x = float(overall_age_days)
         fig.add_shape(
@@ -163,17 +165,20 @@ def aging_by_step_chart(
         ratio = median_x / (max_x * 1.08)
         anchor = "left" if ratio <= 0.18 else ("right" if ratio >= 0.82 else "center")
         median_text = f"Overall median: {format_one_decimal(median_x, suffix=' days')}"
-        fig.add_annotation(
-            x=median_x,
-            y=1.03,
-            xref="x",
-            yref="paper",
-            text=median_text,
-            showarrow=False,
-            xanchor=anchor,
-            yanchor="bottom",
-            font=dict(color=TEXT, size=theme.number("chart-font-size")),
+        annotations.append(
+            dict(
+                x=median_x,
+                y=1.03,
+                xref="x",
+                yref="paper",
+                text=median_text,
+                showarrow=False,
+                xanchor=anchor,
+                yanchor="bottom",
+                font=dict(color=TEXT, size=theme.number("chart-font-size")),
+            )
         )
+    fig.update_layout(annotations=annotations)
     return fig
 
 
@@ -341,6 +346,7 @@ def workflow_aging_matrix_chart(
     )
     band_boundaries = {3.0: 0.5, 7.0: 1.5, 14.0: 2.5, 30.0: 3.5, 60.0: 4.5}
     divider_x = band_boundaries.get(float(backlog_age_days))
+    annotations: list[dict[str, object]] = []
     if divider_x is not None:
         fig.add_shape(
             type="line",
@@ -353,48 +359,57 @@ def workflow_aging_matrix_chart(
             layer="above",
             line=dict(color=PRIMARY_DARK, width=1.5, dash="dash"),
         )
-        fig.add_annotation(
-            x=(divider_x - 0.5) / 2,
-            y=1.16,
-            xref="x",
-            yref="paper",
-            text=f"Under {backlog_age_days:g} days",
-            showarrow=False,
-            xanchor="center",
-            yanchor="bottom",
-            font=dict(color=MUTED, size=theme.number("chart-small-label-size")),
+        annotations.append(
+            dict(
+                x=(divider_x - 0.5) / 2,
+                y=1.16,
+                xref="x",
+                yref="paper",
+                text=f"Under {backlog_age_days:g} days",
+                showarrow=False,
+                xanchor="center",
+                yanchor="bottom",
+                font=dict(color=MUTED, size=theme.number("chart-small-label-size")),
+            )
         )
-        fig.add_annotation(
-            x=(divider_x + len(AGING_BAND_LABELS) - 0.5) / 2,
-            y=1.16,
-            xref="x",
-            yref="paper",
-            text=f"{backlog_age_days:g}+ days",
-            showarrow=False,
-            xanchor="center",
-            yanchor="bottom",
-            font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
+        annotations.append(
+            dict(
+                x=(divider_x + len(AGING_BAND_LABELS) - 0.5) / 2,
+                y=1.16,
+                xref="x",
+                yref="paper",
+                text=f"{backlog_age_days:g}+ days",
+                showarrow=False,
+                xanchor="center",
+                yanchor="bottom",
+                font=dict(color=PRIMARY_DARK, size=theme.number("chart-small-label-size")),
+            )
         )
-    fig.add_annotation(
-        x=1.02,
-        y=1.02,
-        xref="paper",
-        yref="paper",
-        text=f"<b>{content.CHART_LABELS.step_total}</b>",
-        showarrow=False,
-        xanchor="left",
-        yanchor="bottom",
-        font=dict(color=MUTED, size=theme.number("chart-label-size")),
-    )
-    for step_name, step_total in zip(step_names, steps["step_total"]):
-        fig.add_annotation(
+    annotations.append(
+        dict(
             x=1.02,
-            y=step_name,
+            y=1.02,
             xref="paper",
-            yref="y",
-            text=f"<b>{int(step_total):,}</b>",
+            yref="paper",
+            text=f"<b>{content.CHART_LABELS.step_total}</b>",
             showarrow=False,
             xanchor="left",
-            font=dict(color=TEXT, size=theme.number("chart-font-size")),
+            yanchor="bottom",
+            font=dict(color=MUTED, size=theme.number("chart-label-size")),
         )
+    )
+    for step_name, step_total in zip(step_names, steps["step_total"]):
+        annotations.append(
+            dict(
+                x=1.02,
+                y=step_name,
+                xref="paper",
+                yref="y",
+                text=f"<b>{int(step_total):,}</b>",
+                showarrow=False,
+                xanchor="left",
+                font=dict(color=TEXT, size=theme.number("chart-font-size")),
+            )
+        )
+    fig.update_layout(annotations=annotations)
     return fig

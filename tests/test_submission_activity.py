@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pandas as pd
 import pytest
 from playwright.sync_api import expect
@@ -14,6 +16,7 @@ from workflow_dashboard.dashboard_content import (
     SUBMISSION_ACTIVITY_NOTE,
 )
 from workflow_dashboard.charts.submissions import (
+    build_staff_heatmap_figure as _build_staff_heatmap_figure,
     submitted_by_date_activity_views as _submitted_by_date_activity_views,
     submitted_by_workload_chart as _submitted_by_workload_chart,
 )
@@ -881,3 +884,42 @@ def test_staff_heatmap_failed_react_rolls_back_and_withholds_ready_when_rollback
     assert plot.evaluate("p => p.dataset.pdfReady") == "true"
     assert plot.evaluate("p => p.data[0].x.length") == 30
     assert group.locator('[role="status"]').inner_text().strip() == ""
+
+
+def test_build_staff_heatmap_figure_batches_annotations_linearly() -> None:
+    staff_order = [f"Staff Member {idx:02d}" for idx in range(15)]
+    col_labels = [f"M{col:02d}" for col in range(36)]
+    col_hover_labels = [f"Month {col:02d}" for col in range(36)]
+    count_rows = [
+        [1 if (row_i == 0 and col_i == 0) else (row_i + 1) * (col_i + 1) for col_i in range(36)]
+        for row_i in range(15)
+    ]
+
+    started = time.perf_counter()
+    fig = _build_staff_heatmap_figure(
+        count_rows,
+        col_labels,
+        col_hover_labels,
+        staff_order,
+        period_label="All years",
+        granularity="monthly",
+        x_title="Month",
+    )
+    elapsed = time.perf_counter() - started
+
+    # 15 * 36 nonzero cell annotations + 1 Total header + 15 row totals = 556.
+    assert len(fig.layout.annotations) == 15 * 36 + 1 + 15
+    assert elapsed < 1.0
+    cell_anns = [ann for ann in fig.layout.annotations if ann.xref == "x"]
+    assert len(cell_anns) == 15 * 36
+    # Low-intensity cell keeps dark TEXT; peak cell switches to light on-accent text.
+    assert cell_anns[0].text == "1"
+    assert cell_anns[0].font.color == theme.value("text")
+    assert cell_anns[-1].text == f"{15 * 36:,}"
+    assert cell_anns[-1].font.color == theme.value("on-accent")
+    total_header = fig.layout.annotations[15 * 36]
+    assert total_header.text == "<b>Total</b>"
+    row_total_anns = list(fig.layout.annotations[15 * 36 + 1 :])
+    assert [ann.text for ann in row_total_anns] == [
+        f"<b>{sum(row):,}</b>" for row in count_rows
+    ]
