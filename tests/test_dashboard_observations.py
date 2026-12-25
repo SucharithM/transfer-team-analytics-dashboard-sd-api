@@ -3,7 +3,7 @@ import pandas as pd
 from playwright.sync_api import expect
 from workflow_dashboard.dashboard_html import render_dashboard
 from .test_age_idle_action_matrix import _case, _analytics
-from .test_dashboard_pdf import _open, _select_tab
+from .test_dashboard_pdf import _open, _select_tab, _settled
 
 
 def test_observation_filters_combine_and_print_all_rows(page, tmp_path):
@@ -131,17 +131,22 @@ def test_observation_table_fills_wide_viewports_and_gates_sticky_divider(page, t
     )
     _open(page, path)
     _select_tab(page, 'exceptions-panel')
+    _settled(page)
     scroll = page.locator('#problem-rows-table .table-scroll')
     table = page.locator('.observation-table')
 
     # Wide desktop: table fills 100% of scroll container with zero horizontal scroll or sticky divider.
     page.set_viewport_size({'width': 2560, 'height': 1080})
-    assert table.evaluate('t => t.getBoundingClientRect().width') >= scroll.evaluate('s => s.clientWidth') - 1
+    _settled(page)
+    assert scroll.evaluate(
+        's => s.querySelector(".observation-table").getBoundingClientRect().width >= s.clientWidth - 1'
+    )
     assert scroll.evaluate('s => s.scrollWidth <= s.clientWidth + 1')
     assert not scroll.evaluate('s => s.classList.contains("is-scrolled-x")')
 
     # Standard desktop: divider is hidden at scrollLeft=0, appears when scrolled horizontally.
     page.set_viewport_size({'width': 1440, 'height': 900})
+    _settled(page)
     assert not scroll.evaluate('s => s.classList.contains("is-scrolled-x")')
     scroll.evaluate('s => { s.scrollLeft = 240; s.dispatchEvent(new Event("scroll")); }')
     assert scroll.evaluate('s => s.classList.contains("is-scrolled-x")')
@@ -338,4 +343,65 @@ def test_submitter_filter_and_sort_group_variants_using_full_population(page, tm
     assert sorted(
         page.locator('#staff-volume-drilldown-rows td:first-child').all_inner_texts()
     ) == ['Obs-Alex-1', 'Obs-Alex-2']
+
+
+def test_observation_triage_and_reason_tag_semantic_colors(page, tmp_path):
+    cases = [
+        _case('Timing-1', age_days=30, idle_days=8, owner='Alex Smith'),
+        _case('Data-1', age_days=2, idle_days=1, owner=None),
+    ]
+    path = render_dashboard(
+        df=pd.DataFrame(cases),
+        analytics=_analytics(cases),
+        history=pd.DataFrame(),
+        owner_history=pd.DataFrame(),
+        output_path=tmp_path / 'semantic-colors.html',
+    )
+    _open(page, path)
+    _select_tab(page, 'exceptions-panel')
+
+    all_btn = page.locator('[data-reason-filter=""]')
+    timing_btn = page.locator('[data-reason-kind="timing"].observation-triage-button').first
+    data_btn = page.locator('[data-reason-kind="data"].observation-triage-button').first
+
+    # Unselected timing dot uses warm amber (--status-review-text); data dot uses rust-red (--action-risk-text).
+    assert timing_btn.locator('.observation-triage-dot').evaluate(
+        'el => getComputedStyle(el).backgroundColor'
+    ) == 'rgb(124, 74, 18)'
+    assert data_btn.locator('.observation-triage-dot').evaluate(
+        'el => getComputedStyle(el).backgroundColor'
+    ) == 'rgb(140, 45, 37)'
+    # "All observations" stays primary blue when selected.
+    assert all_btn.evaluate('el => getComputedStyle(el).borderColor') == 'rgb(0, 57, 110)'
+
+    # Selecting a timing chip applies warm amber tint, border, text, and dot.
+    timing_btn.click()
+    expect(timing_btn).to_have_attribute('aria-pressed', 'true')
+    expect(timing_btn).to_have_css('background-color', 'rgb(254, 246, 231)')
+    expect(timing_btn).to_have_css('border-color', 'rgb(124, 74, 18)')
+    expect(timing_btn).to_have_css('color', 'rgb(124, 74, 18)')
+    expect(timing_btn.locator('.observation-triage-dot')).to_have_css(
+        'background-color', 'rgb(124, 74, 18)'
+    )
+
+    # Selecting a data chip applies rust-red tint, border, text, and dot.
+    data_btn.click()
+    expect(data_btn).to_have_attribute('aria-pressed', 'true')
+    expect(data_btn).to_have_css('background-color', 'rgb(253, 244, 243)')
+    expect(data_btn).to_have_css('border-color', 'rgb(140, 45, 37)')
+    expect(data_btn).to_have_css('color', 'rgb(140, 45, 37)')
+    expect(data_btn.locator('.observation-triage-dot')).to_have_css(
+        'background-color', 'rgb(140, 45, 37)'
+    )
+
+    # Table reason badges mirror the exact same amber (timing) and rust-red (data) semantics.
+    all_btn.click()
+    timing_tag = page.locator('.observation-reason-tag[data-reason-kind="timing"]').first
+    data_tag = page.locator('.observation-reason-tag[data-reason-kind="data"]').first
+    assert timing_tag.evaluate(
+        'el => ({ bg: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color })'
+    ) == {'bg': 'rgb(254, 246, 231)', 'color': 'rgb(124, 74, 18)'}
+    assert data_tag.evaluate(
+        'el => ({ bg: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color })'
+    ) == {'bg': 'rgb(253, 244, 243)', 'color': 'rgb(140, 45, 37)'}
 

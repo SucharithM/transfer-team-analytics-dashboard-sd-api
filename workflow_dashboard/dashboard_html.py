@@ -289,7 +289,19 @@ def _plot_components(
             scripts.register_fragment(controls_script)
         if key == "age_idle_action_matrix" and fig.data:
             div_html = (
-                '<div class="risk-chart-frame"><div class="risk-plot-scroll" tabindex="0" '
+                '<div class="risk-chart-frame">'
+                '<div class="risk-zoom-toolbar" id="risk-zoom-toolbar" hidden>'
+                '<button type="button" id="toggle-risk-zoom" class="risk-zoom-button" '
+                'aria-pressed="false" aria-controls="plot-age-idle-action-matrix">'
+                '<svg class="risk-zoom-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+                '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/>'
+                "</svg>"
+                '<span class="risk-zoom-label">Zoom chart</span>'
+                "</button>"
+                '<button type="button" id="reset-risk-zoom" class="risk-zoom-reset" '
+                'hidden aria-controls="plot-age-idle-action-matrix">Reset view</button>'
+                "</div>"
+                '<div class="risk-plot-scroll" tabindex="0" '
                 'role="region" aria-label="Risk plot; scroll horizontally on narrow screens">'
                 + div_html
                 + "</div>"
@@ -451,7 +463,7 @@ def render_dashboard(
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="{policy}">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{html.escape(analytics.dashboard_title)}</title>
   <style>
 {theme.STYLESHEET}
@@ -465,8 +477,32 @@ def render_dashboard(
   {open_case_data_script}
   <main class="dashboard-shell">
     <div class="dashboard-tabs" id="dashboard-tabs">
-    <aside class="dashboard-sidebar" aria-label="Report navigation">
-      <button type="button" id="toggle-report-navigation" class="guide-button" aria-controls="sections-tabs report-utilities" aria-expanded="true" hidden>Sections: <span id="current-report-section">Dashboard Overview</span></button>
+    <div class="mobile-nav-bar" id="mobile-nav-bar" hidden>
+      <button type="button" id="toggle-report-navigation" class="mobile-nav-trigger" aria-controls="report-navigation-drawer" aria-expanded="false" hidden>
+        <span class="mobile-nav-hamburger" aria-hidden="true">
+          <svg class="mobile-nav-icon" viewBox="0 0 24 24" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </span>
+        <span class="mobile-nav-label-group">
+          <span class="mobile-nav-kicker">Menu</span>
+          <span id="current-report-section" class="mobile-nav-current">Dashboard Overview</span>
+        </span>
+        <svg class="mobile-nav-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="m4.5 6 3.5 3.5L11.5 6"/>
+        </svg>
+      </button>
+    </div>
+    <div class="mobile-nav-backdrop" id="mobile-nav-backdrop" hidden></div>
+    <aside class="dashboard-sidebar" id="report-navigation-drawer" aria-label="Report navigation">
+      <div class="drawer-header" id="drawer-header" hidden>
+        <span class="drawer-title">Sections</span>
+        <button type="button" id="close-report-navigation" class="drawer-close-button" aria-label="Close navigation">
+          <svg class="guide-close-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="m6 6 12 12M6 18 18 6"/>
+          </svg>
+        </button>
+      </div>
       {main_tabs}
       <div class="sidebar-utilities" id="report-utilities">
         <div class="pdf-export">

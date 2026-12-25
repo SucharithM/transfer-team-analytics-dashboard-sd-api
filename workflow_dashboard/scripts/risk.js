@@ -92,12 +92,21 @@
     const plot = document.getElementById(plotId);
     if (!plot || typeof plot.on !== "function" || boundPlots.has(plot)) return;
     boundPlots.add(plot);
+    let lastRealClickId = null;
+    let lastRealClickTime = 0;
     plot.on("plotly_click", (event) => {
       const point = event.points && event.points[0];
       const packageId = point && point.customdata && point.customdata[0];
       if (!packageId) return;
+      const packageIdStr = String(packageId);
+      if (event.event) {
+        const now = performance.now();
+        if (packageIdStr === lastRealClickId && now - lastRealClickTime < 350) return;
+        lastRealClickId = packageIdStr;
+        lastRealClickTime = now;
+      }
       const selected = rows.find(
-        (record) => record.record_id === String(packageId)
+        (record) => record.record_id === packageIdStr
       );
       if (selected) {
         renderRows([selected], "Selected case", selected.action_bucket);

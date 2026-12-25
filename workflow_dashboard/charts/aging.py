@@ -329,6 +329,7 @@ def workflow_aging_matrix_chart(
         side="top",
         categoryorder="array",
         categoryarray=list(AGING_BAND_LABELS),
+        tickangle=0,
         tickfont=dict(color=TEXT, size=theme.number("chart-label-size")),
         showgrid=False,
         automargin=True,
@@ -362,7 +363,7 @@ def workflow_aging_matrix_chart(
         annotations.append(
             dict(
                 x=(divider_x - 0.5) / 2,
-                y=1.16,
+                y=1.18,
                 xref="x",
                 yref="paper",
                 text=f"Under {backlog_age_days:g} days",
@@ -375,7 +376,7 @@ def workflow_aging_matrix_chart(
         annotations.append(
             dict(
                 x=(divider_x + len(AGING_BAND_LABELS) - 0.5) / 2,
-                y=1.16,
+                y=1.18,
                 xref="x",
                 yref="paper",
                 text=f"{backlog_age_days:g}+ days",

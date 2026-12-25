@@ -399,9 +399,10 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
       const r = document.createRange(); r.selectNodeContents(h.querySelector('span') || h);
       return r.getClientRects().length === 1 && h.scrollWidth <= h.clientWidth;
     })""")
+    expected_record_id = 108 if width <= 640 else 144
     assert table.locator('col').evaluate_all(
         'cols => cols.map(c => c.getBoundingClientRect().width)'
-    ) == [144, 240, 256, 112, 112, 248, 132, 164, 204, 204]
+    ) == [expected_record_id, 240, 256, 112, 112, 248, 132, 164, 204, 204]
     assert table.locator('.observation-reason-tag').count() == 6
     assert table.locator('.observation-step').count() == 6
     assert table.locator('.observation-status').count() == 6
@@ -475,12 +476,14 @@ def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, cached_r
 
     left.locator("summary").click()
     assert left.bounding_box()["height"] > left_rest + 80
-    assert abs(right.bounding_box()["height"] - right_rest) <= 2
+    assert right.bounding_box()["height"] <= right_rest + 2
+    assert not right.locator(".chart-data").evaluate("d => d.open")
 
     left.locator("summary").click()
     right.locator("summary").click()
     assert right.bounding_box()["height"] > right_rest + 80
-    assert abs(left.bounding_box()["height"] - left_rest) <= 2
+    assert left.bounding_box()["height"] <= left_rest + 2
+    assert not left.locator(".chart-data").evaluate("d => d.open")
 
     _select_tab(page, "trends-panel")
     _settled(page)

@@ -128,7 +128,10 @@
       });
       visible.forEach(group => { group.host.style.height = (sizes.get(group) || targets.get(group)) + 'px'; });
       const group = groups.get(panel.dataset.tabPanel);
-      const barBottom = group.list.dataset.tabList === 'sections' ? Number.parseFloat(getComputedStyle(shell).getPropertyValue('--masthead-height')) || 0 : group.list.getBoundingClientRect().bottom;
+      const barBottom = group.list.dataset.tabList === 'sections'
+        ? (Number.parseFloat(getComputedStyle(shell).getPropertyValue('--primary-tabs-height')) ||
+           Number.parseFloat(getComputedStyle(shell).getPropertyValue('--masthead-height')) || 0)
+        : group.list.getBoundingClientRect().bottom;
       const rect = target.getBoundingClientRect();
       // Normal switches never scroll. Only retrieve content above a sticky bar,
       // or deliberately navigate to a deep-link/drilldown target.

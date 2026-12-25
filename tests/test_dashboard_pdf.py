@@ -231,8 +231,14 @@ def _open_navigation(page):
 def _select_tab(page, target):
     page.wait_for_function("() => document.getElementById('toggle-report-navigation').hidden === !matchMedia('(max-width: 900px)').matches")
     link = page.locator('#tab-' + target)
-    if not link.is_visible():
-        _open_navigation(page)
+    in_drawer = link.evaluate("el => Boolean(el.closest('.dashboard-sidebar'))")
+    if in_drawer:
+        if not link.is_visible():
+            _open_navigation(page)
+    else:
+        toggle = page.locator('#toggle-report-navigation')
+        if toggle.is_visible() and toggle.get_attribute('aria-expanded') == 'true':
+            page.locator('#close-report-navigation').click()
     link.click()
 
 

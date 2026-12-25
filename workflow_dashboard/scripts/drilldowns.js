@@ -278,12 +278,21 @@
       const plot = document.getElementById(plotId);
       if (!plot || typeof plot.on !== "function" || boundPlots.has(plot)) return;
       boundPlots.add(plot);
+      let lastRealClickOwner = null;
+      let lastRealClickTime = 0;
       plot.on("plotly_click", (event) => {
         const point = event.points && event.points[0];
         const owner = point && point.customdata && point.customdata[0];
         if (!owner) return;
-        if (controller.getSelected() === String(owner)) controller.close(false);
-        else controller.render(String(owner), "all", true);
+        const ownerKey = String(owner);
+        if (event.event) {
+          const now = performance.now();
+          if (ownerKey === lastRealClickOwner && now - lastRealClickTime < 350) return;
+          lastRealClickOwner = ownerKey;
+          lastRealClickTime = now;
+        }
+        if (controller.getSelected() === ownerKey) controller.close(false);
+        else controller.render(ownerKey, "all", true);
       });
     };
     bindPlotClick();

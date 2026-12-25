@@ -616,6 +616,7 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(
 
     # Open Evaluation Types drilldown for No-Rule (1 open, 1 backlog) and switch to Backlog filter.
     _select_tab(page, "evaluation-types-panel")
+    _settled(page)
     eval_trigger = page.locator('.eval-type-trigger[data-eval-type="No-Rule"]')
     eval_trigger.click()
     eval_drilldown = page.locator("#evaluation-type-drilldown")
@@ -626,6 +627,7 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(
 
     # Switch to Submission Activity and open Staff Member A (2 open, 1 backlog): filter starts on "all".
     _select_tab(page, "staff-panel")
+    _settled(page)
     select = page.locator("#staff-volume-inspect")
     select.select_option("Staff Member A")
     staff_drilldown = page.locator("#staff-volume-drilldown")
@@ -640,6 +642,7 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(
 
     _select_tab(page, "overview-panel")
     _select_tab(page, "evaluation-types-panel")
+    _settled(page)
     expect(eval_drilldown).to_be_visible()
     expect(page.locator('[data-eval-filter="backlog"]')).to_have_attribute("aria-pressed", "true")
 
@@ -656,6 +659,7 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(
 
     # Staff drilldown stays open until closed, and closing restores focus to the dropdown.
     _select_tab(page, "staff-panel")
+    _settled(page)
     expect(staff_drilldown).to_be_visible()
     page.locator("#staff-volume-drilldown-clear").click()
     expect(staff_drilldown).to_be_hidden()

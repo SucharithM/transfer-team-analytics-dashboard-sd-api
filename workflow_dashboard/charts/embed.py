@@ -41,6 +41,18 @@ SCROLLABLE_FIGURE_KEYS: frozenset[str] = frozenset(
         "submitted_by_workload",
         "submitted_by_date_activity",
         "aging_by_step",
+        "workflow_aging_matrix",
+    }
+)
+
+MOBILE_FIT_FIGURE_KEYS: frozenset[str] = frozenset(
+    {
+        "overview_completions",
+        "recent_closures",
+        "daily_closures",
+        "closed_by_month",
+        "backlog_trend",
+        "age_trend",
     }
 )
 
@@ -86,8 +98,13 @@ def embed_figure(
     if scripts is not None:
         scripts.register_fragment(plot_html)
     if key in SCROLLABLE_FIGURE_KEYS:
+        classes = (
+            "scrollable-chart scrollable-chart-fit"
+            if key in MOBILE_FIT_FIGURE_KEYS
+            else "scrollable-chart"
+        )
         return (
-            '<div class="scrollable-chart" tabindex="0" role="region" '
+            f'<div class="{classes}" tabindex="0" role="region" '
             'aria-label="Chart; scroll horizontally on narrow screens">'
             + plot_html
             + "</div>"
