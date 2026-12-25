@@ -1,11 +1,11 @@
 """Data alternatives and keyboard visibility for offline reports."""
 from .test_dashboard_pdf import _select_tab
 from workflow_dashboard import theme
-from .test_dashboard_pdf import _open, _report
+from .test_dashboard_pdf import _open
 
 
-def test_help_keyboard_focus_uses_opaque_ring(page, tmp_path):
-    _open(page, _report(tmp_path / 'focus.html'))
+def test_help_keyboard_focus_uses_opaque_ring(page, cached_report_paths):
+    _open(page, cached_report_paths['sample'])
     for _ in range(20):
         page.keyboard.press('Tab')
         if page.locator('.info-button:focus-visible').count():
@@ -40,17 +40,16 @@ def test_data_disclosure_preserves_values_and_escapes_labels():
     assert '>0</td>' in markup
 
 
-def test_categorical_data_matches_the_chart(page, tmp_path):
-    _open(page, _report(tmp_path / 'data.html', 'stress'))
+def test_categorical_data_matches_the_chart(page, cached_report_paths):
+    _open(page, cached_report_paths['stress'])
     disclosure = page.locator('[data-chart-data="plot-overview-steps"]')
     disclosure.locator('summary').click()
     assert disclosure.locator('tbody tr:visible').count() == 1
     assert disclosure.locator('tbody td').last.inner_text() == '120'
 
 
-def test_trend_data_tracks_year_selection(page, tmp_path):
-    from .test_trend_years import _report as trend_report
-    _open(page, trend_report(tmp_path / 'years.html'))
+def test_trend_data_tracks_year_selection(page, cached_trend_report_path):
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
     disclosure = page.locator('[data-chart-data="plot-daily-closures"]')
     disclosure.locator('summary').click()
@@ -62,8 +61,8 @@ def test_trend_data_tracks_year_selection(page, tmp_path):
     assert '1.0' in disclosure.inner_text()
 
 
-def test_heatmap_alternatives_include_counts_and_exclusions(tmp_path):
-    markup = _report(tmp_path / 'matrices.html', 'stress').read_text(encoding='utf-8')
+def test_heatmap_alternatives_include_counts_and_exclusions(cached_report_paths):
+    markup = cached_report_paths['stress'].read_text(encoding='utf-8')
     assert 'data-chart-data="plot-workflow-aging-matrix"' in markup
     assert '<th scope="col">Excluded age</th>' in markup
     assert 'data-chart-data="plot-submitted-by-date-activity"' in markup

@@ -16,7 +16,7 @@ try {
     $env:DASHBOARD_PDF_BROWSER = 'msedge'
     python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); browser = p.chromium.launch(channel='msedge', chromium_sandbox=True, args=['--enable-automation']); browser.close(); p.stop()"
     if ($LASTEXITCODE -ne 0) { throw 'Sandboxed Edge could not launch for release verification. Install Microsoft Edge and permit sandboxed browser automation, then rerun. No executable will be built.' }
-    python -m pytest -q --basetemp=build/pytest-temp
+    python -m pytest -q -n auto --maxprocesses=4 --basetemp=build/pytest-temp
     if ($LASTEXITCODE -ne 0) { throw 'Release tests, including Edge browser checks, failed; no executable will be built.' }
 }
 finally {

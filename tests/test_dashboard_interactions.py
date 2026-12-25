@@ -12,13 +12,12 @@ from .test_dashboard_pdf import (
     _open,
     _open_raw,
     _prepare,
-    _report,
     _settled,
 )
 
 
-def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_staff_charts_show_submitters_outside_the_configured_roster(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, "operations-panel")
     expect(page.locator("#plot-owner-workload .ytick").get_by_text(
         "Outside, Person", exact=True
@@ -35,9 +34,9 @@ def test_staff_charts_show_submitters_outside_the_configured_roster(page, tmp_pa
 
 
 @pytest.mark.parametrize('width', [1440, 2560])
-def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp_path, width):
+def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, cached_report_paths, width):
     page.set_viewport_size({'width': width, 'height': 900})
-    _open(page, _report(tmp_path / 'scrollbar.html'))
+    _open(page, cached_report_paths['sample'])
     for section, scrolling in [('evaluation-types-panel', False), ('trends-panel', True),
                                ('evaluation-types-panel', False)]:
         _select_tab(page, '' + section)
@@ -59,9 +58,9 @@ def test_scrollbar_space_is_only_used_when_the_section_needs_scrolling(page, tmp
 
 
 @pytest.mark.parametrize("width", [1440, 720, 390])
-def test_process_guide_modal_is_available_from_every_section(page, tmp_path, width):
+def test_process_guide_modal_is_available_from_every_section(page, cached_report_paths, width):
     page.set_viewport_size({"width": width, "height": 700 if width == 390 else 900})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     _open_navigation(page)
     trigger = page.get_by_role('button', name='Process guide', exact=True)
     guide = page.get_by_role('dialog', name='Process guide')
@@ -129,9 +128,9 @@ def test_process_guide_modal_is_available_from_every_section(page, tmp_path, wid
 
 
 @pytest.mark.parametrize('width,height', [(1440, 900), (1024, 600), (2560, 1440), (3840, 2160)])
-def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, tmp_path, width, height):
+def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, cached_report_paths, width, height):
     page.set_viewport_size({'width': width, 'height': height})
-    _open(page, _report(tmp_path / 'sidebar.html'))
+    _open(page, cached_report_paths['sample'])
     sidebar = page.locator('.dashboard-sidebar')
     timestamp = sidebar.locator('.sidebar-generated-at')
     expect(timestamp).to_contain_text('Generated ')
@@ -165,8 +164,8 @@ def test_sidebar_fills_viewport_with_utilities_at_bottom_while_scrolling(page, t
         assert sidebar.locator('[data-tab-list="sections"]').bounding_box()['y'] >= 0
 
 
-def test_print_closes_the_modal_and_includes_the_complete_guide(page, tmp_path):
-    _open(page, _report(tmp_path / 'report.html'))
+def test_print_closes_the_modal_and_includes_the_complete_guide(page, cached_report_paths):
+    _open(page, cached_report_paths['sample'])
     _select_tab(page, 'staff-panel')
     _settled(page)
     page.locator('#show-workflow-guide').click()
@@ -199,9 +198,9 @@ def _assert_framed(page, tip):
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (1024, 720), (390, 700)])
-def test_kpi_tooltips_fit_edges_and_overlay_the_tabs(page, tmp_path, width, height):
+def test_kpi_tooltips_fit_edges_and_overlay_the_tabs(page, cached_report_paths, width, height):
     page.set_viewport_size({"width": width, "height": height})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     _show_metrics(page)
     for trigger in page.locator(".kpi .info-button").all():
         trigger.scroll_into_view_if_needed()
@@ -224,9 +223,9 @@ def test_kpi_tooltips_fit_edges_and_overlay_the_tabs(page, tmp_path, width, heig
         page.screenshot(path=str(Path(artifact_dir) / f"tooltip-{width}.png"))
 
 
-def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
+def test_tooltips_flip_track_scroll_and_stay_hoverable(page, cached_report_paths):
     page.set_viewport_size({"width": 1440, "height": 400})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     # Allow this geometry check to place a card against either viewport edge.
     page.add_style_tag(content='#overview-panel { min-height: 1200px; padding-top: 200px; }')
     trigger = page.locator(".kpi .info-button").first
@@ -257,9 +256,9 @@ def test_tooltips_flip_track_scroll_and_stay_hoverable(page, tmp_path):
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, width):
+def test_chart_table_and_long_tooltips_escape_card_clipping(page, cached_report_paths, width):
     page.set_viewport_size({"width": width, "height": 700})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, 'operations-panel')
     for tab in ("case-metrics-panel", "aging-panel", "risk-panel", "evaluation-types-panel",
                 "trends-panel", "trends-history-panel", "staff-panel", "exceptions-panel"):
@@ -286,8 +285,8 @@ def test_chart_table_and_long_tooltips_escape_card_clipping(page, tmp_path, widt
     expect(tip).to_be_hidden()
 
 
-def test_touch_tooltip_toggle_and_outside_dismissal(browser, tmp_path):
-    path = _report(tmp_path / "report.html")
+def test_touch_tooltip_toggle_and_outside_dismissal(browser, cached_report_paths):
+    path = cached_report_paths["sample"]
     with browser.new_context(has_touch=True, is_mobile=True, offline=True,
                              viewport={"width": 390, "height": 700}) as context:
         value = context.new_page()
@@ -305,9 +304,9 @@ def test_touch_tooltip_toggle_and_outside_dismissal(browser, tmp_path):
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_normal_tab_switches_do_not_move_the_page(page, tmp_path, width):
+def test_normal_tab_switches_do_not_move_the_page(page, cached_report_paths, width):
     page.set_viewport_size({"width": width, "height": 900})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop - 300, behavior: 'instant'})")
     for tab in ("trends-panel", "exceptions-panel", "operations-panel", "aging-panel", "case-metrics-panel"):
         before = page.evaluate("({y: scrollY, top: document.querySelector('[data-tab-list=sections]').getBoundingClientRect().top})")
@@ -336,8 +335,8 @@ def test_normal_tab_switches_do_not_move_the_page(page, tmp_path, width):
             expect(page.locator("#tab-" + tab)).to_be_focused()
 
 
-def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, "trends-panel")
     _settled(page)
     page.evaluate("window.scrollTo({top: document.querySelector('.dashboard-tabs').offsetTop + 250, behavior: 'instant'})")
@@ -372,9 +371,9 @@ def test_deep_switch_aligns_once_and_rapid_clicks_settle_on_latest(page, tmp_pat
     assert page.locator("#plot-workflow-aging-matrix").evaluate("plot => Math.abs(plot._fullLayout.width - plot.clientWidth)") < 2
 
 
-def test_reduced_motion_and_print_finish_pending_transitions(page, tmp_path):
+def test_reduced_motion_and_print_finish_pending_transitions(page, cached_report_paths):
     page.emulate_media(reduced_motion="reduce")
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, "staff-panel")
     _settled(page)
     assert page.evaluate("document.getAnimations().length") == 0
@@ -440,8 +439,8 @@ def test_overview_risk_action_opens_matching_list_and_restores_history(page, tmp
     expect(page.locator('#problem-rows-table')).to_be_focused()
 
 
-def test_empty_overview_actions_do_not_offer_unavailable_risk_cases(page, tmp_path):
-    _open(page, _report(tmp_path / 'empty-actions.html', 'empty'))
+def test_empty_overview_actions_do_not_offer_unavailable_risk_cases(page, cached_report_paths):
+    _open(page, cached_report_paths['empty'])
     risk = page.locator('.overview-action-risk')
     expect(risk).to_have_attribute('aria-disabled', 'true')
     assert risk.get_attribute('href') is None
@@ -451,8 +450,8 @@ def test_empty_overview_actions_do_not_offer_unavailable_risk_cases(page, tmp_pa
     expect(page.locator('#problem-rows-table .empty-table')).to_be_visible()
 
 
-def test_empty_sidebar_reaches_bottom_on_large_displays(page, tmp_path):
-    _open(page, _report(tmp_path / 'empty-sidebar.html', 'empty'))
+def test_empty_sidebar_reaches_bottom_on_large_displays(page, cached_report_paths):
+    _open(page, cached_report_paths['empty'])
     for width, height in ((2560, 1440), (3840, 2160)):
         page.set_viewport_size({'width': width, 'height': height})
         for section in ('overview-panel', 'trends-panel', 'exceptions-panel'):
@@ -577,11 +576,11 @@ def test_evaluation_type_table_sorting_and_drilldown(page, tmp_path):
 
 
 def test_standalone_html_works_offline_from_isolated_directory_without_requests_or_csp_errors(
-    browser, tmp_path
+    browser, tmp_path, cached_report_paths
 ):
     import shutil
 
-    source = _report(tmp_path / "build" / "report.html")
+    source = cached_report_paths["sample"]
     isolated_dir = tmp_path / "isolated-empty-dir"
     isolated_dir.mkdir()
     standalone = isolated_dir / "standalone-report.html"
@@ -690,9 +689,9 @@ def test_special_characters_render_as_text_across_tables_drilldowns_and_disclosu
 
 
 def test_overview_review_all_action_has_explicit_marker_and_empty_report_stays_usable(
-    page, tmp_path
+    page, cached_report_paths
 ):
-    _open(page, _report(tmp_path / "empty-review-all.html", "empty"))
+    _open(page, cached_report_paths["empty"])
     review_all = page.locator('.overview-action[href="#problem-rows-table"]')
     kpi_link = page.locator('.kpi-link[href="#problem-rows-table"]')
     expect(review_all).to_have_attribute("data-reset-observations", "true")
@@ -713,9 +712,9 @@ def test_overview_review_all_action_has_explicit_marker_and_empty_report_stays_u
     ],
 )
 def test_delayed_creation_binds_risk_and_staff_clicks_once_in_either_order(
-    page, tmp_path, release_order
+    page, cached_report_paths, release_order
 ):
-    path = _report(tmp_path / "delayed-clicks.html")
+    path = cached_report_paths["sample"]
     install_browser_probes(
         page,
         plotly_rules=[

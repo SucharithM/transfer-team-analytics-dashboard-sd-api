@@ -12,12 +12,11 @@ import pytest
 from workflow_dashboard import theme
 
 from .test_analytics_cohorts import build_sample_analytics, sample_cases
-from .test_dashboard_pdf import _report
 from .test_outputs import _history_frames
 
 
-def test_report_embeds_the_stylesheet_and_has_no_authored_inline_styles(tmp_path):
-    markup = _report(tmp_path / "theme.html").read_text(encoding="utf-8")
+def test_report_embeds_the_stylesheet_and_has_no_authored_inline_styles(cached_report_paths):
+    markup = cached_report_paths["sample"].read_text(encoding="utf-8")
     assert f"<style>\n{theme.STYLESHEET}\n  </style>" in markup
     assert '<link rel="stylesheet"' not in markup
     # Plotly generates its own styles; application markup only supplies data/classes.

@@ -25,11 +25,10 @@ from workflow_dashboard.diagnostics import SCHEMA, code_fingerprint
 from workflow_dashboard.history import build_metric_definition, store_snapshot
 
 from .test_analytics_cohorts import sample_cases
-from .test_dashboard_pdf import _report
 
 
-def test_reset_observations_selector_matches_one_rendered_link(tmp_path):
-    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+def test_reset_observations_selector_matches_one_rendered_link(cached_report_paths):
+    markup = cached_report_paths["sample"].read_text(encoding="utf-8")
     attribute = RESET_OBSERVATIONS_SELECTOR.removeprefix("[").removesuffix("]")
     assert len(re.findall(rf"<a\b[^>]*\s{re.escape(attribute)}(?=[\s>])", markup)) == 1
 

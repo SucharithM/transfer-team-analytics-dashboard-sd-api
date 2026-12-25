@@ -1,11 +1,11 @@
 """Mobile navigation and overview behavior."""
 from playwright.sync_api import expect
-from .test_dashboard_pdf import _open, _report
+from .test_dashboard_pdf import _open
 
 
-def test_mobile_navigation_and_supporting_metrics(page, tmp_path):
+def test_mobile_navigation_and_supporting_metrics(page, cached_report_paths):
     page.set_viewport_size({'width': 320, 'height': 900})
-    _open(page, _report(tmp_path / 'mobile.html', 'stress'))
+    _open(page, cached_report_paths['stress'])
     toggle = page.locator('#toggle-report-navigation')
     expect(toggle).to_have_attribute('aria-expanded', 'false')
     assert page.locator('.kpi:visible').count() == 4
@@ -26,9 +26,9 @@ def test_mobile_navigation_and_supporting_metrics(page, tmp_path):
     expect(page.locator('#tab-overview-panel')).to_be_visible()
 
 
-def test_escape_dismisses_tooltip_before_mobile_menu(page, tmp_path):
+def test_escape_dismisses_tooltip_before_mobile_menu(page, cached_report_paths):
     page.set_viewport_size({'width': 390, 'height': 900})
-    _open(page, _report(tmp_path / 'escape.html'))
+    _open(page, cached_report_paths['sample'])
     toggle = page.locator('#toggle-report-navigation')
     toggle.click()
     page.locator('#save-pdf').focus()

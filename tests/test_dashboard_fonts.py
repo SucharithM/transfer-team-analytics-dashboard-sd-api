@@ -2,14 +2,14 @@
 
 import pytest
 
-from .test_dashboard_pdf import _open, _report
+from .test_dashboard_pdf import _open
 
 
 @pytest.mark.parametrize('scenario', ['sample', 'empty'])
 @pytest.mark.parametrize('width', [1440, 390])
-def test_dashboard_text_and_chart_tooltips_share_the_body_font(page, tmp_path, scenario, width):
+def test_dashboard_text_and_chart_tooltips_share_the_body_font(page, cached_report_paths, scenario, width):
     page.set_viewport_size({'width': width, 'height': 1000})
-    _open(page, _report(tmp_path / 'fonts.html', scenario))
+    _open(page, cached_report_paths[scenario])
     mismatches = page.evaluate('''() => {
       const family = getComputedStyle(document.body).fontFamily;
       const normalize = font => font.replaceAll('"', '');

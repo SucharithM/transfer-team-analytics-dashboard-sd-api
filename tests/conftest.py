@@ -13,6 +13,47 @@ from workflow_dashboard.config import DashboardConfig
 from .test_desktop_recovery import WORKFLOW, Root, Variable, Widget
 
 
+class _LazyReportCache:
+    """Render immutable scenario HTML reports at most once per worker session."""
+
+    def __init__(self, root: Path, builder):
+        self._root = root
+        self._builder = builder
+        self._paths: dict[str, Path] = {}
+
+    def __getitem__(self, scenario: str) -> Path:
+        path = self._paths.get(scenario)
+        if path is None:
+            path = self._builder(self._root / f"{scenario}.html", scenario)
+            self._paths[scenario] = path
+        return path
+
+
+@pytest.fixture(scope="session")
+def cached_report_paths(tmp_path_factory):
+    from .test_dashboard_pdf import _report
+
+    root = tmp_path_factory.mktemp("cached_reports")
+    return _LazyReportCache(root, _report)
+
+
+@pytest.fixture(scope="session")
+def cached_trend_report_path(tmp_path_factory):
+    from .test_trend_years import _report as trend_report
+
+    root = tmp_path_factory.mktemp("cached_trend_report")
+    return trend_report(root / "trend_years.html")
+
+
+@pytest.fixture(scope="session")
+def cached_staff_report_path(tmp_path_factory):
+    from .test_submission_activity import _render_report as render_staff_report
+
+    root = tmp_path_factory.mktemp("cached_staff_report")
+    _, path = render_staff_report(root)
+    return path
+
+
 @pytest.fixture(scope="session")
 def browser():
     channel = os.environ.get("DASHBOARD_PDF_BROWSER")

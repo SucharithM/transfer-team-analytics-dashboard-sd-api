@@ -181,9 +181,9 @@ def test_copied_standalone_html_from_foreign_cwd_runs_bundled_category_script_of
         assert value.evaluate("window.cspViolations") == []
 
 
-def test_category_toggle_reconciles_failures_partial_mutations_and_rapid_clicks(page, tmp_path):
+def test_category_toggle_reconciles_failures_partial_mutations_and_rapid_clicks(page, cached_report_paths):
     install_browser_probes(page)
-    _open(page, _report(tmp_path / "category-recovery.html"))
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, "risk-panel")
 
     button = page.locator(".action-matrix-card .chart-category-list button").first

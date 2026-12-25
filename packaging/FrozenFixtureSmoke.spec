@@ -37,7 +37,7 @@ a = Analysis(  # noqa: F821 - injected by PyInstaller
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["playwright", "pytest", "_pytest"],
+    excludes=["playwright", "pytest", "_pytest", "xdist", "execnet"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821 - injected by PyInstaller

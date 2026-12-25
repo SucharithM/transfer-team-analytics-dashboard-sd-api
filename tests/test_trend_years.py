@@ -124,9 +124,9 @@ def test_monthly_mtd_bar_uses_distinct_fill_and_border_across_year_slices():
 
 
 @pytest.mark.parametrize('width', [1440, 1051, 1050, 390])
-def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, width):
+def test_independent_year_controls_uniform_layout_and_dates(page, cached_trend_report_path, width):
     page.set_viewport_size({'width': width, 'height': 1000})
-    _open(page, _report(tmp_path / 'years.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
     page.wait_for_function('''() => {
       const plots = [...document.querySelectorAll('#trends-completions-panel .js-plotly-plot')];
@@ -187,8 +187,8 @@ def test_independent_year_controls_uniform_layout_and_dates(page, tmp_path, widt
     expect(group.get_by_role('button', name='2026', exact=True)).to_have_attribute('aria-pressed', 'true')
 
 
-def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
-    _open(page, _report(tmp_path / 'years.html'))
+def test_pdf_preserves_period_and_waits_for_year_update(page, cached_trend_report_path):
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
     group = page.locator('[aria-label="Year for Cases completed by month"]')
     page.evaluate('''() => {
@@ -216,8 +216,8 @@ def test_pdf_preserves_period_and_waits_for_year_update(page, tmp_path):
 
 
 @pytest.mark.parametrize('fail_export', [False, True])
-def test_export_locks_year_controls_until_print_finishes_or_fails(page, tmp_path, fail_export):
-    _open(page, _report(tmp_path / 'export-years.html'))
+def test_export_locks_year_controls_until_print_finishes_or_fails(page, cached_trend_report_path, fail_export):
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
     page.evaluate('''fail => {
       const toImage = Plotly.toImage;
@@ -296,9 +296,9 @@ def test_monthly_labels_clear_the_title_and_fit_after_year_changes(page, tmp_pat
         plot.screenshot(path=str(Path(artifact_dir) / f'monthly-labels-{width}.png'))
 
 
-def test_browser_probes_isolate_react_and_resize_overrides(page, tmp_path):
+def test_browser_probes_isolate_react_and_resize_overrides(page, cached_trend_report_path):
     install_browser_probes(page)
-    _open(page, _report(tmp_path / 'probe-trends.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
 
     # Manual release on Plotly.react
@@ -334,9 +334,9 @@ def test_browser_probes_isolate_react_and_resize_overrides(page, tmp_path):
     assert result == {'resizeErr': 'resize boom', 'syncErr': 'sync boom'}
 
 
-def test_trend_sync_throw_and_monthly_legend_recovery(page, tmp_path):
+def test_trend_sync_throw_and_monthly_legend_recovery(page, cached_trend_report_path):
     install_browser_probes(page)
-    _open(page, _report(tmp_path / 'trend-recovery.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
 
     monthly_card = page.locator('#plot-closed-by-month').locator('xpath=ancestor::div[contains(@class,"chart-container")]')
@@ -373,9 +373,9 @@ def test_trend_sync_throw_and_monthly_legend_recovery(page, tmp_path):
     expect(monthly_card.locator('[data-trend-mtd-legend]')).to_be_visible()
 
 
-def test_hung_chart_update_retires_rebuilds_element_and_ignores_late_completion(page, tmp_path):
+def test_hung_chart_update_retires_rebuilds_element_and_ignores_late_completion(page, cached_trend_report_path):
     install_browser_probes(page, clock=True)
-    _open(page, _report(tmp_path / 'hung-update.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
 
     monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
@@ -438,9 +438,9 @@ def test_hung_chart_update_retires_rebuilds_element_and_ignores_late_completion(
     expect(page.locator('#save-pdf')).to_be_enabled()
 
 
-def test_timed_out_recovery_rebuild_isolates_node_and_allows_clean_retry(page, tmp_path):
+def test_timed_out_recovery_rebuild_isolates_node_and_allows_clean_retry(page, cached_trend_report_path):
     install_browser_probes(page, clock=True)
-    _open(page, _report(tmp_path / 'hung-recovery.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
 
     monthly_group = page.locator('[aria-label="Year for Cases completed by month"]')
@@ -486,9 +486,9 @@ def test_timed_out_recovery_rebuild_isolates_node_and_allows_clean_retry(page, t
     page.evaluate("window.dispatchEvent(new Event('afterprint'))")
 
 
-def test_repeated_timed_out_chart_rebuilds_release_detached_plots_and_resize_listeners(page, tmp_path):
+def test_repeated_timed_out_chart_rebuilds_release_detached_plots_and_resize_listeners(page, cached_trend_report_path):
     install_browser_probes(page, clock=True, track_resize_listeners=True)
-    _open(page, _report(tmp_path / 'listener-cleanup.html'))
+    _open(page, cached_trend_report_path)
     _select_tab(page, 'trends-panel')
 
     baseline = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")

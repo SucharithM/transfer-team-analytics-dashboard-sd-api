@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
+import shutil
 
 import pandas as pd
 import pytest
@@ -139,8 +140,8 @@ def _parse_report_policy(markup: str) -> tuple[dict[str, list[str]], list[str]]:
     return directives, report.scripts
 
 
-def test_report_policy_authorizes_only_the_embedded_scripts(tmp_path):
-    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+def test_report_policy_authorizes_only_the_embedded_scripts(cached_report_paths):
+    markup = cached_report_paths["sample"].read_text(encoding="utf-8")
     assert markup.count('http-equiv="Content-Security-Policy"') == 1
     directives, scripts = _parse_report_policy(markup)
     expected = {_script_hash(script) for script in scripts}
@@ -251,8 +252,8 @@ def _show_metrics(page):
         toggle.click()
 
 
-def test_report_omits_cloud_sharing_button(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_report_omits_cloud_sharing_button(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     assert page.locator(".modebar-btn").count() > 0
     assert page.locator('[data-title="Share chart..."]').count() == 0
 
@@ -310,9 +311,9 @@ def test_custom_labels_wrap_and_print_offline(page, tmp_path):
 
 
 @pytest.mark.parametrize("width", [1440, 1024, 720, 390])
-def test_header_layout_and_tooltip(page, tmp_path, width):
+def test_header_layout_and_tooltip(page, cached_report_paths, width):
     page.set_viewport_size({"width": width, "height": 1000})
-    _open(page, _report(tmp_path / "report.html"))
+    _open(page, cached_report_paths["sample"])
     _open_navigation(page)
     button = page.get_by_role("button", name=PAGE.save_pdf)
     hint = page.locator("#pdf-export-hint")
@@ -364,8 +365,8 @@ def test_header_layout_and_tooltip(page, tmp_path, width):
         )
 
 
-def test_keyboard_loading_feedback_and_print_restore(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_keyboard_loading_feedback_and_print_restore(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     button = page.locator("#save-pdf")
     width = button.bounding_box()["width"]
     # Hold preparation until the loading state can be inspected deterministically.
@@ -412,21 +413,27 @@ def test_keyboard_loading_feedback_and_print_restore(page, tmp_path):
     expect(page.locator(".pdf-export")).to_be_hidden()
 
 
-def test_touch_action_target(browser, tmp_path):
+def test_touch_action_target(browser, cached_report_paths):
     with browser.new_context(
         has_touch=True, is_mobile=True, viewport={"width": 390, "height": 900}
     ) as context:
         touch_page = context.new_page()
-        _open(touch_page, _report(tmp_path / "touch-report.html"))
+        _open(touch_page, cached_report_paths["sample"])
         _open_navigation(touch_page)
         assert touch_page.locator("#save-pdf").bounding_box()["height"] >= 44
 
 
 @pytest.mark.parametrize("scenario", ["sample", "empty", "stress"])
-def test_offline_pdf_layout_and_restore(page, tmp_path, scenario):
-    artifact_dir = Path(os.environ.get("DASHBOARD_PDF_ARTIFACT_DIR", str(tmp_path)))
+def test_offline_pdf_layout_and_restore(page, tmp_path, cached_report_paths, scenario):
+    env_artifact_dir = os.environ.get("DASHBOARD_PDF_ARTIFACT_DIR")
+    artifact_dir = Path(env_artifact_dir) if env_artifact_dir else tmp_path
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    _open(page, _report(artifact_dir / f"{scenario}.html", scenario))
+    report_path = cached_report_paths[scenario]
+    if env_artifact_dir:
+        copied = artifact_dir / f"{scenario}.html"
+        shutil.copy2(report_path, copied)
+        report_path = copied
+    _open(page, report_path)
     _select_tab(page, "risk-panel")
     if scenario != "empty":
         page.locator("[data-action-bucket]:not([disabled])").first.click()
@@ -489,8 +496,8 @@ def test_offline_pdf_layout_and_restore(page, tmp_path, scenario):
     assert page.locator("#save-pdf").is_enabled()
 
 
-def test_preparation_failure_and_duplicate_clicks(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_preparation_failure_and_duplicate_clicks(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     page.evaluate("""() => {
       const original = Plotly.toImage;
       let attempts = 0;
@@ -556,9 +563,9 @@ def test_registered_script_policy_excludes_injected_table_script_statically(
 
 
 def test_print_waits_for_pending_prepare_promises_and_restores_screen_state(
-    page, tmp_path
+    page, cached_report_paths
 ):
-    _open(page, _report(tmp_path / "print-pending.html", "stress"))
+    _open(page, cached_report_paths["stress"])
     _select_tab(page, "exceptions-panel")
     search = page.get_by_label("Search", exact=True)
     search.fill("synthetic-00")
@@ -593,12 +600,12 @@ def test_print_waits_for_pending_prepare_promises_and_restores_screen_state(
 
 
 def test_browser_probes_control_run_records_all_expected_plots_and_controlled_clock(
-    page, tmp_path
+    page, cached_report_paths
 ):
     from workflow_dashboard.charts.embed import FIGURE_ORDER, plot_div_id
 
     _install_browser_probes(page, clock=True)
-    _open(page, _report(tmp_path / "probe-control.html"))
+    _open(page, cached_report_paths["sample"])
 
     expected_ids = [plot_div_id(key) for key in FIGURE_ORDER]
     new_plot_ids = page.evaluate(
@@ -646,13 +653,10 @@ def test_browser_probes_control_run_records_all_expected_plots_and_controlled_cl
 
 
 def test_print_refuses_inconsistent_chart_and_exports_matching_period_after_retry(
-    page, tmp_path
+    page, cached_staff_report_path
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
-    _, path = _render_staff_report(tmp_path)
     _install_browser_probes(page)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
 
     group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
@@ -699,10 +703,10 @@ def test_print_refuses_inconsistent_chart_and_exports_matching_period_after_retr
 
 @pytest.mark.parametrize("stalled_stage", ["pending", "toImage", "decode"])
 def test_print_preparation_enforces_single_deadline_across_stalled_stages(
-    page, tmp_path, stalled_stage
+    page, cached_report_paths, stalled_stage
 ):
     _install_browser_probes(page, clock=True)
-    _open(page, _report(tmp_path / f"stall-{stalled_stage}.html"))
+    _open(page, cached_report_paths["sample"])
 
     if stalled_stage == "pending":
         page.evaluate(
@@ -764,9 +768,9 @@ def test_print_preparation_enforces_single_deadline_across_stalled_stages(
     expect(page.locator("#save-pdf")).to_be_enabled()
 
 
-def test_print_isolates_late_rejection_thrown_print_and_long_open_dialog(page, tmp_path):
+def test_print_isolates_late_rejection_thrown_print_and_long_open_dialog(page, cached_report_paths):
     _install_browser_probes(page, clock=True)
-    _open(page, _report(tmp_path / "print-isolation.html"))
+    _open(page, cached_report_paths["sample"])
 
     # 1. Timeout on stalled toImage, start retry, then late-reject old toImage during retry.
     page.evaluate(
@@ -820,13 +824,10 @@ def test_print_isolates_late_rejection_thrown_print_and_long_open_dialog(page, t
 
 
 def test_print_coordinates_pending_legend_toggles_and_simultaneous_period_changes(
-    page, tmp_path
+    page, cached_staff_report_path
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
-    _, path = _render_staff_report(tmp_path)
     _install_browser_probes(page, clock=True)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
 
     # Open a Risk drilldown so we verify drilldown state survives print coordination.
     _select_tab(page, "risk-panel")
@@ -1053,13 +1054,10 @@ def test_late_rollback_with_identical_month_labels_cannot_corrupt_live_chart_or_
 
 
 def test_late_risk_legend_restyle_after_timeout_cannot_override_newer_toggles_or_print(
-    page, tmp_path
+    page, cached_staff_report_path
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
-    _, path = _render_staff_report(tmp_path)
     _install_browser_probes(page, clock=True, track_resize_listeners=True)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
 
     baseline_listeners = page.evaluate("() => window.__dashboardProbe.resizeListeners.count()")
     _select_tab(page, "risk-panel")
@@ -1271,7 +1269,7 @@ def test_invalid_empty_partial_and_duplicate_plot_inventory_blocks_print_and_pre
     assert page.evaluate("() => document.getElementById('save-pdf').disabled") is False
 
 
-def test_transient_empty_initial_selector_recovers_and_prints_all_fourteen_images(page, tmp_path):
+def test_transient_empty_initial_selector_recovers_and_prints_all_fourteen_images(page, cached_report_paths):
     """Reproduces the exact audit scenario: only the initial chart selector call returns []."""
     page.add_init_script(
         """(() => {
@@ -1287,7 +1285,7 @@ def test_transient_empty_initial_selector_recovers_and_prints_all_fourteen_image
         })();"""
     )
     _install_browser_probes(page)
-    _open_raw(page, _report(tmp_path / "transient-empty-selector.html"))
+    _open_raw(page, cached_report_paths["sample"])
     page.wait_for_function(
         "() => document.getElementById('plot-recent-closures')?.dataset.pdfReady === 'true'"
     )
@@ -1314,13 +1312,10 @@ def test_transient_empty_initial_selector_recovers_and_prints_all_fourteen_image
 
 @pytest.mark.parametrize("late_outcome", ["success", "reject", "timeout"])
 def test_background_layout_recovery_cannot_overwrite_newer_selection(
-    page, tmp_path, late_outcome
+    page, cached_staff_report_path, late_outcome
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
-    _, path = _render_staff_report(tmp_path)
     _install_browser_probes(page, clock=True, track_resize_listeners=True)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     _settled(page)
 
@@ -1440,13 +1435,10 @@ def test_background_layout_recovery_cannot_overwrite_newer_selection(
 
 
 def test_print_waits_for_active_background_layout_recovery_and_captures_repaired_chart(
-    page, tmp_path
+    page, cached_staff_report_path
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
-    _, path = _render_staff_report(tmp_path)
     _install_browser_probes(page, clock=True, track_resize_listeners=True)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     _settled(page)
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
@@ -1501,10 +1493,8 @@ def test_print_waits_for_active_background_layout_recovery_and_captures_repaired
 
 
 def test_print_observation_cells_headers_metadata_drilldowns_and_native_scaling(
-    page, tmp_path
+    page, tmp_path, cached_staff_report_path
 ):
-    from .test_submission_activity import _render_report as _render_staff_report
-
     cases = sample_cases()
     stress_cases = pd.concat([cases.iloc[[0]]] * 40, ignore_index=True)
     stress_cases["record_id"] = [f"synthetic-package-{i:07d}" for i in range(len(stress_cases))]
@@ -1635,9 +1625,8 @@ def test_print_observation_cells_headers_metadata_drilldowns_and_native_scaling(
     page.emulate_media(media="screen")
 
     # 6. Wide staff heatmap (Last 30 days) exports with width >= dataset.minWidth.
-    _, staff_path = _render_staff_report(tmp_path)
     _install_browser_probes(page)
-    _open(page, staff_path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     group = page.locator('[aria-label="Period for Cases submitted by staff and date"]')
     group.get_by_role("button", name="Last 30 days", exact=True).click()

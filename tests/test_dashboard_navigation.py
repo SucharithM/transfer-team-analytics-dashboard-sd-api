@@ -18,13 +18,12 @@ from .browser_probes import install_browser_probes
 from .test_dashboard_pdf import (
     _open,
     _open_raw,
-    _report,
     _settled,
 )
 
 
-def test_navigation_preserves_report_headings_and_components(tmp_path):
-    markup = _report(tmp_path / "report.html").read_text(encoding="utf-8")
+def test_navigation_preserves_report_headings_and_components(cached_report_paths):
+    markup = cached_report_paths["sample"].read_text(encoding="utf-8")
     for section in content.SECTION_CONTENT.values():
         assert f'>{section.title}</h2>' in markup
     for chart in content.CHART_CONTENT.values():
@@ -43,9 +42,9 @@ def test_navigation_preserves_report_headings_and_components(tmp_path):
 
 @pytest.mark.parametrize('width', [3440, 2560, 1680, 1440, 1401, 1280, 1024, 720, 390])
 @pytest.mark.parametrize('scenario', ['sample', 'empty', 'stress'])
-def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, scenario):
+def test_overview_metrics_are_readable_and_responsive(page, cached_report_paths, width, scenario):
     page.set_viewport_size({'width': width, 'height': 1000})
-    _open(page, _report(tmp_path / 'layout.html', scenario))
+    _open(page, cached_report_paths[scenario])
     if width <= 900:
         assert page.locator('.kpi:visible').count() == 4
         _show_metrics(page)
@@ -96,11 +95,11 @@ def test_overview_metrics_are_readable_and_responsive(page, tmp_path, width, sce
         page.locator('[data-tab-list="sections"]').screenshot(path=str(Path(artifact_dir) / f'tabs-{width}.png'))
 
 
-def test_compact_tabs_keep_large_touch_targets(browser, tmp_path):
+def test_compact_tabs_keep_large_touch_targets(browser, cached_report_paths):
     with browser.new_context(has_touch=True, is_mobile=True,
                              viewport={'width': 390, 'height': 700}, offline=True) as context:
         page = context.new_page()
-        _open(page, _report(tmp_path / 'touch-tabs.html'))
+        _open(page, cached_report_paths['sample'])
         _select_tab(page, 'operations-panel')
         _open_navigation(page)
         _settled(page)
@@ -109,8 +108,8 @@ def test_compact_tabs_keep_large_touch_targets(browser, tmp_path):
             assert link.bounding_box()['height'] >= 44
 
 
-def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
-    _open(page, _report(tmp_path / "report.html"))
+def test_navigation_keyboard_and_remembered_drilldown(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     expect(page.locator('#overview-panel')).to_be_visible()
     expect(page.locator('#case-metrics-panel')).to_be_hidden()
     expect(page.locator('#trends-panel')).to_be_hidden()
@@ -160,8 +159,8 @@ def test_navigation_keyboard_and_remembered_drilldown(page, tmp_path):
     expect(page.locator('#tab-trends-history-panel')).to_have_attribute('aria-selected', 'true')
 
 
-def test_deep_links_history_and_view_list(page, tmp_path):
-    path = _report(tmp_path / 'report.html')
+def test_deep_links_history_and_view_list(page, cached_report_paths):
+    path = cached_report_paths['sample']
     _open(page, path)
     _select_tab(page, 'risk-panel')
     _select_tab(page, 'trends-panel')
@@ -225,9 +224,9 @@ def test_drilldown_rounding_matches_chart_and_kpi(page, tmp_path):
 
 
 @pytest.mark.parametrize('width', [1440, 1280, 1024, 720, 390])
-def test_compact_layout_and_plot_resize(page, tmp_path, width):
+def test_compact_layout_and_plot_resize(page, cached_report_paths, width):
     page.set_viewport_size({'width': width, 'height': 900})
-    _open(page, _report(tmp_path / 'report.html'))
+    _open(page, cached_report_paths['sample'])
     _select_tab(page, 'operations-panel')
     columns = 2 if width >= 1280 else 1
     assert page.locator('.case-metrics-grid').evaluate(
@@ -267,8 +266,8 @@ def test_compact_layout_and_plot_resize(page, tmp_path, width):
         page.wait_for_function("() => Math.abs(document.querySelector('.dashboard-sidebar').getBoundingClientRect().top - 60) < 2")
 
 
-def test_all_observations_scroll_and_print_without_changing_selection(page, tmp_path):
-    _open(page, _report(tmp_path / 'stress.html', 'stress'))
+def test_all_observations_scroll_and_print_without_changing_selection(page, cached_report_paths):
+    _open(page, cached_report_paths['stress'])
     page.locator('.kpi-link').click()
     expect(page.locator('#problem-rows-table tbody tr')).to_have_count(120)
     expect(page.locator('#problem-rows-table .table-summary')).to_have_text('Showing 120 of 120 observations')
@@ -291,8 +290,8 @@ def test_all_observations_scroll_and_print_without_changing_selection(page, tmp_
     expect(page.locator('#operations-panel')).to_be_hidden()
 
 
-def test_report_content_remains_readable_without_javascript(browser, tmp_path):
-    path = _report(tmp_path / 'report.html')
+def test_report_content_remains_readable_without_javascript(browser, cached_report_paths):
+    path = cached_report_paths['sample']
     with browser.new_context(java_script_enabled=False, offline=True) as context:
         value = context.new_page()
         value.goto(path.as_uri())
@@ -304,8 +303,8 @@ def test_report_content_remains_readable_without_javascript(browser, tmp_path):
         expect(value.locator('.legend-item:visible')).to_have_count(6)
 
 
-def test_failed_enhancement_restores_the_readable_report(page, tmp_path):
-    path = _report(tmp_path / 'report.html')
+def test_failed_enhancement_restores_the_readable_report(page, cached_report_paths):
+    path = cached_report_paths['sample']
     page.add_init_script("""window.ResizeObserver = class {
       constructor() { window.navigationFailureReached = true; throw new Error('synthetic failure'); }
     };""")
@@ -318,8 +317,8 @@ def test_failed_enhancement_restores_the_readable_report(page, tmp_path):
     assert page.locator('[data-tab-panel="sections"]:visible').count() == 7
 
 
-def test_workload_bar_charts_and_status_kpis_display_shares_and_pills(page, tmp_path):
-    _open(page, _report(tmp_path / 'shares.html'))
+def test_workload_bar_charts_and_status_kpis_display_shares_and_pills(page, cached_report_paths):
+    _open(page, cached_report_paths['sample'])
     _select_tab(page, 'operations-panel')
     expect(page.locator('#plot-status-mix .status-kpi')).not_to_have_count(0)
     expect(page.locator('#plot-status-mix .status-bar-segment')).not_to_have_count(0)
@@ -329,9 +328,9 @@ def test_workload_bar_charts_and_status_kpis_display_shares_and_pills(page, tmp_
 
 
 @pytest.mark.parametrize('width', [1440, 1280, 1024, 720, 390])
-def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
+def test_readable_chart_categories_and_risk_frame(page, cached_report_paths, width):
     page.set_viewport_size({'width': width, 'height': 900})
-    _open(page, _report(tmp_path / 'report.html'))
+    _open(page, cached_report_paths['sample'])
     _select_tab(page, 'operations-panel')
     for panel, plot_id in [('case-metrics-panel', 'plot-in-the-works-by-step'),
                            ('aging-panel', 'plot-aging-by-step')]:
@@ -364,8 +363,8 @@ def test_readable_chart_categories_and_risk_frame(page, tmp_path, width):
             style='.dashboard-tabbar { position: static !important; }')
 
 
-def test_footer_tracks_content_and_returns_to_top(page, tmp_path):
-    _open(page, _report(tmp_path / 'report.html'))
+def test_footer_tracks_content_and_returns_to_top(page, cached_report_paths):
+    _open(page, cached_report_paths['sample'])
     for panel in ['staff-panel', 'exceptions-panel', 'operations-panel']:
         _select_tab(page, panel)
         page.wait_for_function("() => !document.querySelector('.dashboard-tabs').style.minHeight")
@@ -465,9 +464,9 @@ def test_observation_headers_chips_and_contained_scroll(page, tmp_path, width):
     }""")
 
 
-def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path):
+def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, cached_report_paths):
     page.set_viewport_size({"width": 1440, "height": 900})
-    _open(page, _report(tmp_path / "view-data.html"))
+    _open(page, cached_report_paths["sample"])
     left = page.locator(".overview-charts > .chart-container").nth(0)
     right = page.locator(".overview-charts > .chart-container").nth(1)
     left_rest = left.bounding_box()["height"]
@@ -495,7 +494,7 @@ def test_expanding_view_data_does_not_elongate_sibling_chart_card(page, tmp_path
 
 
 @pytest.mark.parametrize('scenario', ['sample', 'empty', 'stress'])
-def test_report_structure_unique_ids_valid_links_and_plotly_order(tmp_path, scenario):
+def test_report_structure_unique_ids_valid_links_and_plotly_order(cached_report_paths, scenario):
     from html.parser import HTMLParser
 
     class StructureParser(HTMLParser):
@@ -536,7 +535,7 @@ def test_report_structure_unique_ids_valid_links_and_plotly_order(tmp_path, scen
             if tag == 'script':
                 self._in_script = False
 
-    markup = _report(tmp_path / f'{scenario}.html', scenario).read_text(encoding='utf-8')
+    markup = cached_report_paths[scenario].read_text(encoding='utf-8')
     parser = StructureParser()
     parser.feed(markup)
 
@@ -578,8 +577,8 @@ def test_report_structure_unique_ids_valid_links_and_plotly_order(tmp_path, scen
     assert bundle_indices[0] < plot_indices[0]
 
 
-def test_navigation_waits_for_delayed_chart_readiness(page, tmp_path):
-    path = _report(tmp_path / 'delayed.html')
+def test_navigation_waits_for_delayed_chart_readiness(page, cached_report_paths):
+    path = cached_report_paths['sample']
     page.add_init_script("""(() => {
       window._tabsReadyBeforeLastPlot = null;
       window._delayedReadyReleased = false;
@@ -618,8 +617,8 @@ def test_navigation_waits_for_delayed_chart_readiness(page, tmp_path):
     expect(page.locator('#trends-panel')).to_be_visible()
 
 
-def test_noscript_report_exposes_kpis_status_visual_disclosures_and_rows(browser, tmp_path):
-    path = _report(tmp_path / 'noscript.html')
+def test_noscript_report_exposes_kpis_status_visual_disclosures_and_rows(browser, cached_report_paths):
+    path = cached_report_paths['sample']
     with browser.new_context(java_script_enabled=False, offline=True) as context:
         value = context.new_page()
         value.goto(path.resolve().as_uri())
@@ -630,8 +629,8 @@ def test_noscript_report_exposes_kpis_status_visual_disclosures_and_rows(browser
         assert value.locator('#problem-rows-table tbody tr:visible').count() > 0
 
 
-def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(page, tmp_path):
-    _open(page, _report(tmp_path / 'category-keyboard.html'))
+def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(page, cached_report_paths):
+    _open(page, cached_report_paths['sample'])
     _select_tab(page, 'risk-panel')
     button = page.locator('.action-matrix-card .chart-category-list button').first
     expect(button).to_have_attribute('aria-pressed', 'true')
@@ -661,8 +660,8 @@ def test_category_toggle_supports_keyboard_pressed_state_and_trace_visibility(pa
     ]
 
 
-def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(page, tmp_path):
-    path = _report(tmp_path / 'probe-delay-modes.html')
+def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(page, cached_report_paths):
+    path = cached_report_paths['sample']
     install_browser_probes(
         page,
         plotly_rules=[
@@ -707,10 +706,10 @@ def test_browser_probes_distinguish_delayed_creation_from_delayed_completion(pag
 
 
 @pytest.mark.parametrize('scenario', ['sample', 'empty'])
-def test_expected_plotly_containers_match_figure_inventory_and_exclude_status_svg(page, tmp_path, scenario):
+def test_expected_plotly_containers_match_figure_inventory_and_exclude_status_svg(page, cached_report_paths, scenario):
     from workflow_dashboard.charts.embed import FIGURE_ORDER, plot_div_id
 
-    _open(page, _report(tmp_path / f'inventory-{scenario}.html', scenario))
+    _open(page, cached_report_paths[scenario])
     expected_ids = [plot_div_id(key) for key in FIGURE_ORDER]
     container_ids = page.evaluate(
         "() => Array.from(document.querySelectorAll('.chart-container .plotly-graph-div'), el => el.id)"
@@ -722,8 +721,8 @@ def test_expected_plotly_containers_match_figure_inventory_and_exclude_status_sv
 
 
 @pytest.mark.parametrize('scenario', ['sample', 'empty'])
-def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_ready(page, tmp_path, scenario):
-    path = _report(tmp_path / f'delayed-create-{scenario}.html', scenario)
+def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_ready(page, cached_report_paths, scenario):
+    path = cached_report_paths[scenario]
     install_browser_probes(
         page,
         plotly_rules=[
@@ -768,8 +767,8 @@ def test_delayed_creation_withholds_tabs_and_print_until_all_expected_plots_read
     expect(page.locator('#save-pdf')).to_be_enabled()
 
 
-def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_pdf(page, tmp_path):
-    path = _report(tmp_path / 'perm-init-fail.html')
+def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_pdf(page, cached_report_paths):
+    path = cached_report_paths['sample']
     install_browser_probes(
         page,
         clock=True,
@@ -803,11 +802,9 @@ def test_permanent_init_failure_preserves_fallback_report_and_blocks_incomplete_
     assert page.evaluate("() => !document.getElementById('save-pdf').disabled") is True
 
 
-def test_staff_and_risk_controls_clicked_before_plot_init_defer_cleanly(page, tmp_path):
-    from .test_submission_activity import _render_report as _render_staff_report
-
+def test_staff_and_risk_controls_clicked_before_plot_init_defer_cleanly(page, cached_staff_report_path):
     # 1. Staff 2025 clicked while Staff heatmap initial newPlot is still held.
-    _, staff_path = _render_staff_report(tmp_path / 'staff-preinit')
+    staff_path = cached_staff_report_path
     install_browser_probes(
         page,
         plotly_rules=[

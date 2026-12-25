@@ -4,7 +4,7 @@ Follow the [README setup](../README.md#setup), then run:
 
 ```bash
 ruff check .
-python -m pytest -q
+python -m pytest -q -n auto --maxprocesses=4
 ```
 
 [`pyproject.toml`](../pyproject.toml) configures pytest (`testpaths = ["tests"]`,
@@ -35,7 +35,7 @@ on each build. To use the same temp directory manually:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path build | Out-Null
-python -m pytest -q --basetemp=build/pytest-temp
+python -m pytest -q -n auto --maxprocesses=4 --basetemp=build/pytest-temp
 ```
 
 ## Browser checks

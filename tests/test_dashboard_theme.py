@@ -10,13 +10,13 @@ from workflow_dashboard.dashboard_observations import (
     observation_table_html as _table_html,
 )
 
-from .test_dashboard_pdf import _open, _report
+from .test_dashboard_pdf import _open
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
+def test_background_hooks_accept_live_variable_gradients(page, cached_report_paths, width):
     page.set_viewport_size({"width": width, "height": 1000})
-    _open(page, _report(tmp_path / "gradient.html"))
+    _open(page, cached_report_paths["sample"])
     page.evaluate("""() => {
       const root = document.documentElement.style;
       root.setProperty('--primary', '#a12345');
@@ -43,8 +43,8 @@ def test_background_hooks_accept_live_variable_gradients(page, tmp_path, width):
     }""")
 
 
-def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path):
-    _open(page, _report(tmp_path / "columns.html"))
+def test_observation_column_widths_and_print_ratios_come_from_css(page, cached_report_paths):
+    _open(page, cached_report_paths["sample"])
     _select_tab(page, 'exceptions-panel')
     # A subset must use only its included columns for minimum width and proportional ratios.
     markup = _table_html(pd.DataFrame({"step_name": ["Review"], "status": ["Needs Review"]}))
@@ -73,8 +73,8 @@ def test_observation_column_widths_and_print_ratios_come_from_css(page, tmp_path
     )
 
 
-def test_median_reference_keeps_its_theme_font_in_chart_exports(page, tmp_path):
-    _open(page, _report(tmp_path / "caption.html", 'stress'))
+def test_median_reference_keeps_its_theme_font_in_chart_exports(page, cached_report_paths):
+    _open(page, cached_report_paths["stress"])
     _select_tab(page, 'operations-panel')
     size = page.evaluate("""async () => {
       const image = await Plotly.toImage('plot-aging-by-step', {format: 'svg', width: 600, height: 380});

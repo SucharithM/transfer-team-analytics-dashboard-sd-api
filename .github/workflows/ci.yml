@@ -84,7 +84,7 @@ jobs:
       - name: Run test suite
         env:
           DASHBOARD_PDF_BROWSER: chrome
-        run: python -m pytest -q -rs
+        run: python -m pytest -q -rs -n auto --maxprocesses=4
 
       - name: Check publication hygiene
         run: python tools/check_publication.py --working-tree

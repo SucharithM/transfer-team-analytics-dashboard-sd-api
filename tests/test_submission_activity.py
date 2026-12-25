@@ -252,10 +252,11 @@ def test_submission_activity_exclusion_note_and_empty_state(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_submission_activity_interactions_and_responsive_layout(page, tmp_path, width) -> None:
-    _, path = _render_report(tmp_path)
+def test_submission_activity_interactions_and_responsive_layout(
+    page, cached_staff_report_path, width
+) -> None:
     page.set_viewport_size({"width": width, "height": 900})
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     _settled(page)
 
@@ -607,10 +608,11 @@ def test_staff_drilldown_uses_shared_open_case_rows_with_canonical_owners(tmp_pa
         assert sum(1 for item in matching if item["is_backlog"]) == summary_row.backlog_count
 
 
-def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(page, tmp_path) -> None:
-    _, path = _render_report(tmp_path)
+def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(
+    page, cached_staff_report_path
+) -> None:
     page.set_viewport_size({"width": 1440, "height": 900})
-    _open(page, path)
+    _open(page, cached_staff_report_path)
 
     # Open Evaluation Types drilldown for No-Rule (1 open, 1 backlog) and switch to Backlog filter.
     _select_tab(page, "evaluation-types-panel")
@@ -660,11 +662,12 @@ def test_shared_drilldowns_keep_independent_state_across_tabs_and_print(page, tm
     assert page.evaluate("document.activeElement?.id") == "staff-volume-inspect"
 
 
-def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page, tmp_path) -> None:
-    _, path = _render_report(tmp_path)
+def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(
+    page, cached_staff_report_path
+) -> None:
     page.set_viewport_size({"width": 1440, "height": 900})
     install_browser_probes(page, clock=True)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     _settled(page)
 
@@ -823,12 +826,11 @@ def test_staff_heatmap_resize_rejection_commits_period_and_recovers_layout(page,
 
 
 def test_staff_heatmap_failed_react_rolls_back_and_withholds_ready_when_rollback_fails(
-    page, tmp_path
+    page, cached_staff_report_path
 ) -> None:
-    _, path = _render_report(tmp_path)
     page.set_viewport_size({"width": 1440, "height": 900})
     install_browser_probes(page)
-    _open(page, path)
+    _open(page, cached_staff_report_path)
     _select_tab(page, "staff-panel")
     _settled(page)
 

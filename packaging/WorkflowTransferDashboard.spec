@@ -75,6 +75,8 @@ a = Analysis(  # noqa: F821 - injected by PyInstaller
         "plotly.matplotlylib",
         "pytest",
         "_pytest",
+        "xdist",
+        "execnet",
     ],
     noarchive=False,
 )
